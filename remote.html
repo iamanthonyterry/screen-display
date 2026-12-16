@@ -41,12 +41,16 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #workspace[data-notes="left"] { flex-direction: row-reverse; }
 #workspace[data-notes="top"] { flex-direction: column-reverse; }
 #workspace[data-notes="bottom"] { flex-direction: column; }
-#workspace[data-notes="right"] #notesPane { border-left: 1px solid var(--line); }
-#workspace[data-notes="left"] #notesPane { border-right: 1px solid var(--line); }
-#workspace[data-notes="top"] #notesPane { border-bottom: 1px solid var(--line); }
-#workspace[data-notes="bottom"] #notesPane { border-top: 1px solid var(--line); }
 body[data-layout="draw"] #notesPane { display: none; }
 body[data-layout="notes"] #drawPane { display: none; }
+#splitter { display: none; flex: 0 0 10px; position: relative; background: var(--line); touch-action: none; z-index: 4; }
+body[data-layout="split"] #splitter { display: block; }
+#splitter::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 2px; background: var(--line-2); }
+#workspace[data-notes="right"] #splitter, #workspace[data-notes="left"] #splitter { cursor: col-resize; }
+#workspace[data-notes="right"] #splitter::after, #workspace[data-notes="left"] #splitter::after { width: 2px; height: 36px; }
+#workspace[data-notes="top"] #splitter, #workspace[data-notes="bottom"] #splitter { cursor: row-resize; }
+#workspace[data-notes="top"] #splitter::after, #workspace[data-notes="bottom"] #splitter::after { width: 36px; height: 2px; }
+#splitter.dragging { background: var(--line-2); }
 #notes { flex: 1; width: 100%; height: 100%; resize: none; border: 0; outline: none; background: transparent; color: var(--text); padding: 48px 14px 14px; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: text; -webkit-user-select: text; touch-action: auto; }
 #notes::placeholder { color: var(--muted); }
 
@@ -96,6 +100,7 @@ body[data-layout="notes"] #drawPane { display: none; }
     <div id="bar" hidden></div>
     <button id="toggleBar" title="Tools" hidden>✎</button>
   </div>
+  <div id="splitter" role="separator" aria-label="Resize split view"></div>
   <div id="notesPane" class="pane">
     <textarea id="notes" placeholder="Notes" aria-label="Notes" spellcheck="false"></textarea>
   </div>
@@ -135,7 +140,7 @@ const CUSTOM = PENS.findIndex(p => p.custom);
 PENS[CUSTOM].color = store.get('customColor', PENS[CUSTOM].color);
 
 const stage = $('stage'), video = $('video');
-const drawPane = $('drawPane'), notesEl = $('notes');
+const drawPane = $('drawPane'), notesPane = $('notesPane'), notesEl = $('notes'), splitter = $('splitter');
 const committed = $('committed'), live = $('live');
 const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
 const NOTES_KEY = 'notes';
@@ -146,8 +151,18 @@ notesEl.addEventListener('input', () => store.set(NOTES_KEY, notesEl.value));
 const layoutBtns = [...$('viewSwitch').querySelectorAll('button')];
 let layoutMode = store.get('layout', 'draw');
 const workspace = $('workspace');
+const SPLIT_MIN = 0.15, SPLIT_MAX = 0.85;
+let splitFrac = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, +store.get('split', 0.5) || 0.5));
+function applySplit() {
+  const split = layoutMode === 'split';
+  drawPane.style.flexGrow = split ? String(splitFrac) : '';
+  notesPane.style.flexGrow = split ? String(1 - splitFrac) : '';
+  const side = workspace.dataset.notes;
+  splitter.setAttribute('aria-orientation', side === 'left' || side === 'right' ? 'vertical' : 'horizontal');
+}
 function applyNotesSide(side) {
   workspace.dataset.notes = ['left', 'right', 'top', 'bottom'].includes(side) ? side : 'right';
+  applySplit();
   layout();
 }
 function applyLayout(mode) {
@@ -159,9 +174,54 @@ function applyLayout(mode) {
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
+  applySplit();
   layout();
 }
 layoutBtns.forEach(b => { b.onclick = () => applyLayout(b.dataset.layout); });
+
+// drag the divider between the draw and notes panes to resize the split
+let splitDrag = null, splitRaf = 0;
+function refreshSplit() {
+  if (splitRaf) return;
+  splitRaf = requestAnimationFrame(() => { splitRaf = 0; layout(); });
+}
+function endSplit(e) {
+  if (!splitDrag || e.pointerId !== splitDrag.id) return;
+  splitDrag = null;
+  splitter.classList.remove('dragging');
+  store.set('split', splitFrac);
+  layout();
+}
+splitter.addEventListener('pointerdown', e => {
+  if (layoutMode !== 'split') return;
+  e.preventDefault();
+  const side = workspace.dataset.notes, horiz = side === 'left' || side === 'right';
+  const r = workspace.getBoundingClientRect();
+  splitDrag = {
+    id: e.pointerId, horiz, rev: side === 'left' || side === 'top',
+    avail: Math.max(1, (horiz ? r.width : r.height) - (horiz ? splitter.offsetWidth : splitter.offsetHeight)),
+    x: e.clientX, y: e.clientY, frac: splitFrac,
+  };
+  splitter.classList.add('dragging');
+  splitter.setPointerCapture(e.pointerId);
+});
+splitter.addEventListener('pointermove', e => {
+  if (!splitDrag || e.pointerId !== splitDrag.id) return;
+  e.preventDefault();
+  const d = splitDrag.horiz ? e.clientX - splitDrag.x : e.clientY - splitDrag.y;
+  const next = splitDrag.frac + (splitDrag.rev ? -d : d) / splitDrag.avail;
+  splitFrac = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, next));
+  applySplit();
+  refreshSplit();
+});
+splitter.addEventListener('pointerup', endSplit);
+splitter.addEventListener('pointercancel', endSplit);
+splitter.addEventListener('dblclick', () => {
+  splitFrac = 0.5;
+  applySplit();
+  store.set('split', splitFrac);
+  layout();
+});
 
 const send = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
 
@@ -391,6 +451,15 @@ async function startRtc() {
 // ---------- connection ----------
 function banner(msg) { $('banner').hidden = !msg; $('banner').textContent = msg || ''; }
 
+function applySettings(m) {
+  if (m.view) view = { w: m.view.w, h: m.view.h };
+  if (m.bg) bg = { mode: m.bg.mode, color: m.bg.color, fit: m.bg.fit, crop: m.bg.crop };
+  if (m.notesSide) applyNotesSide(m.notesSide);
+  applyBg();
+  applySplit();
+  layout();
+}
+
 function onState(m) {
   view = m.view; bg = m.bg;
   strokes = []; active.clear();
@@ -398,7 +467,7 @@ function onState(m) {
     const o = { id: s.id, c: s.c, w: s.w, a: s.a, cap: s.cap, g: s.g || 0, e: s.e, p: s.p };
     if (s.open) active.set(s.id, o); else strokes.push(o);
   }
-  applyBg(); setHidden(m.hidden); if (m.notesSide) applyNotesSide(m.notesSide); layout();
+  applyBg(); setHidden(m.hidden); if (m.notesSide) applyNotesSide(m.notesSide); applySplit(); layout();
 }
 
 function onMessage(m) {
@@ -417,6 +486,7 @@ function onMessage(m) {
       break;
     case 'state': onState(m); startRtcOnce(); break;
     case 'renego': startRtc(); break;
+    case 'settings': applySettings(m); break;
     case 'view': view = { w: m.w, h: m.h }; layout(); break;
     case 'bg': bg = { mode: m.mode, color: m.color, fit: m.fit, crop: m.crop }; applyBg(); break;
     case 'hidden': setHidden(m.v); break;

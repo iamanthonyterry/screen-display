@@ -1,6 +1,6 @@
 {
   "name": "screen-display",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Full-screen video overlay with drawing and MIDI control",
   "main": "main.js",
   "author": "Roses as Humans",
@@ -63,7 +63,7 @@
           "to": "Frameworks/Syphon.framework"
         }
       ],
-      "x64ArchFiles": "Contents/{Frameworks/Syphon.framework/**,Resources/app.asar.unpacked/node_modules/node-syphon/dist/bin/syphon.node}"
+      "x64ArchFiles": "Contents/{Frameworks/Syphon.framework/**,Resources/app.asar.unpacked/node_modules/node-syphon/dist/bin/syphon.node,Resources/app.asar.unpacked/node_modules/@grandi/**}"
     },
     "npmRebuild": false,
     "asarUnpack": [

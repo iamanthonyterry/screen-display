@@ -378,6 +378,9 @@ if (!/^\d{4,8}$/.test(rmt.pin)) { rmt.pin = newPin(); store.set('remotePin', rmt
 const r4 = v => Math.round(v * 1e4) / 1e4;
 const rmtFlat = pts => pts.flatMap(p => [r4(p.x / areaW), r4(p.y / areaH)]);
 const rmtBg = () => ({ mode: bgMode, color: $('bgColor').value, fit: $('fitSelect').value, crop: $('cropSelect').value });
+function rmtSendSettings() {
+  rmtSend({ t: 'settings', view: { w: areaW, h: areaH }, bg: rmtBg(), notesSide: rmt.notesSide });
+}
 const rmtStrokeHead = s => ({ id: s.id, c: s.color, w: r4(s.width / areaW), a: s.alpha, cap: s.cap, g: r4(s.glow / areaW), e: s.erase ? 1 : 0 });
 
 function rmtSend(m) {
@@ -604,6 +607,7 @@ $('notesSide').onchange = e => {
   rmt.notesSide = ['left', 'right', 'top', 'bottom'].includes(e.target.value) ? e.target.value : 'right';
   store.set('notesSide', rmt.notesSide);
   rmtSend({ t: 'notesSide', side: rmt.notesSide });
+  rmtSendSettings();
 };
 
 // ---------- video ----------
@@ -668,6 +672,7 @@ function applyBackground() {
   area.style.background = blank ? $('bgColor').value : '#000';
   video.style.display = blank ? 'none' : '';
   rmtSend({ t: 'bg', ...rmtBg() });
+  rmtSendSettings();
   $('colorRow').style.display = blank ? '' : 'none';
   $('camRow').style.display = $('fitRow').style.display = blank ? 'none' : '';
   $('cropRow').style.display = !blank && $('fitSelect').value === 'crop' ? '' : 'none';
@@ -687,6 +692,7 @@ function applyFit() {
   $('cropRow').style.display = crop && bgMode !== 'blank' ? '' : 'none';
   store.set('fit', fit); store.set('crop', $('cropSelect').value);
   rmtSend({ t: 'bg', ...rmtBg() });
+  rmtSendSettings();
 }
 $('cropSelect').onchange = applyFit;
 $('fitSelect').onchange = applyFit;
@@ -698,6 +704,7 @@ function applyArea() {
   store.set('areaWidth', areaFrac); store.set('areaSide', areaSide);
   $('areaSideRow').style.display = areaFrac >= 1 ? 'none' : '';
   resize();
+  rmtSendSettings();
 }
 $('areaWidth').onchange = $('areaSide').onchange = applyArea;
 $('areaSideRow').style.display = areaFrac >= 1 ? 'none' : '';
