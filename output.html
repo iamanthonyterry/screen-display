@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lifepoint Screen Display Output</title>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+#stage { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000; overflow: hidden; }
+#video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+#ink { position: absolute; inset: 0; transition: opacity .25s; }
+#ink.hidden { opacity: 0; }
+#ink canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" autoplay muted playsinline></video>
+  <div id="ink"><canvas id="committed"></canvas><canvas id="live"></canvas></div>
+</div>
+<script>
+'use strict';
+// Output window: a passive mirror of the main window. The main window sends the same
+// normalized stroke messages the LAN viewer receives; the camera is opened here directly
+// (Chromium shares one capture device between windows), so there is no re-encode.
+const $ = id => document.getElementById(id);
+const stage = $('stage'), video = $('video');
+const committed = $('committed'), live = $('live');
+const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
+
+let view = { w: 16, h: 9 };
+let strokes = [], active = new Map(), hidden = false;
+let camId = null, stream = null, camOn = false;
+
+function drawStroke(ctx, s, preview) {
+  const W = ctx.canvas.width, H = ctx.canvas.height, p = s.p, n = p.length / 2;
+  if (!n) return;
+  ctx.save();
+  ctx.lineCap = s.cap; ctx.lineJoin = 'round';
+  ctx.strokeStyle = ctx.fillStyle = s.c;
+  ctx.globalAlpha = s.a; ctx.lineWidth = s.w * W;
+  if (s.e) {
+    if (preview) return ctx.restore();
+    ctx.globalCompositeOperation = 'destination-out';
+  }
+  if (s.g) { ctx.shadowColor = s.c; ctx.shadowBlur = s.g * W; }
+  const X = i => p[2 * i] * W, Y = i => p[2 * i + 1] * H;
+  if (n === 1) {
+    ctx.beginPath(); ctx.arc(X(0), Y(0), s.w * W / 2, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.moveTo(X(0), Y(0));
+    for (let i = 1; i < n - 1; i++) ctx.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
+    ctx.lineTo(X(n - 1), Y(n - 1));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function eraseSegment(s, a, b) {
+  const W = cctx.canvas.width, H = cctx.canvas.height;
+  cctx.save();
+  cctx.globalCompositeOperation = 'destination-out';
+  cctx.lineCap = cctx.lineJoin = 'round';
+  cctx.lineWidth = s.w * W; cctx.fillStyle = cctx.strokeStyle = '#000';
+  cctx.beginPath();
+  if (b) { cctx.moveTo(a[0] * W, a[1] * H); cctx.lineTo(b[0] * W, b[1] * H); cctx.stroke(); }
+  else { cctx.arc(a[0] * W, a[1] * H, s.w * W / 2, 0, Math.PI * 2); cctx.fill(); }
+  cctx.restore();
+}
+
+function redraw() {
+  cctx.clearRect(0, 0, committed.width, committed.height);
+  for (const s of strokes) drawStroke(cctx, s);
+  scheduleLive();
+}
+
+let rafPending = false;
+function scheduleLive() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    lctx.clearRect(0, 0, live.width, live.height);
+    for (const s of active.values()) drawStroke(lctx, s, true);
+  });
+}
+
+function layout() {
+  const r = view.w / view.h;
+  let w = innerWidth, h = w / r;
+  if (h > innerHeight) { h = innerHeight; w = h * r; }
+  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  const dpr = window.devicePixelRatio || 1;
+  for (const c of [committed, live]) { c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(h * dpr)); }
+  redraw();
+}
+addEventListener('resize', layout);
+
+const CROP_POS = { left: 'left center', right: 'right center', top: 'center top', bottom: 'center bottom', center: 'center center' };
+function applyBg(bg) {
+  const blank = bg.mode === 'blank';
+  stage.style.background = blank ? bg.color : '#000';
+  video.style.display = blank ? 'none' : '';
+  const crop = bg.fit === 'crop';
+  video.style.objectFit = crop ? 'cover' : bg.fit;
+  video.style.objectPosition = crop ? (CROP_POS[bg.crop] || 'center') : '';
+  camOn = !blank;
+  syncCamera();
+}
+
+async function syncCamera() {
+  const want = camOn && camId ? camId : null;
+  if (want === (stream && stream.deviceId)) return;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  video.srcObject = null;
+  if (!want) return;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({
+      video: { deviceId: { exact: want }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+      audio: false,
+    });
+    // the camera may have changed while the request was pending
+    if (want !== (camOn && camId ? camId : null)) { s.getTracks().forEach(t => t.stop()); return; }
+    s.deviceId = want;
+    stream = s;
+    video.srcObject = s;
+  } catch {}
+}
+
+function setHidden(h) { hidden = h; $('ink').classList.toggle('hidden', h); }
+
+function onState(m) {
+  view = m.view;
+  strokes = []; active = new Map();
+  for (const s of m.strokes) {
+    const o = { id: s.id, c: s.c, w: s.w, a: s.a, cap: s.cap, g: s.g || 0, e: s.e, p: s.p };
+    if (s.open) active.set(s.id, o); else strokes.push(o);
+  }
+  camId = m.cam || null;
+  applyBg(m.bg); setHidden(m.hidden); layout();
+}
+
+function onMessage(m) {
+  switch (m.t) {
+    case 'state': onState(m); break;
+    case 'view': view = { w: m.w, h: m.h }; layout(); break;
+    case 'bg': camId = m.cam || null; applyBg(m); break;
+    case 'hidden': setHidden(m.v); break;
+    case 'ss': {
+      const s = { id: m.id, c: m.c, w: m.w, a: m.a, cap: m.cap, g: m.g || 0, e: m.e ? 1 : 0, p: [...m.p] };
+      active.set(s.id, s);
+      if (s.e) eraseSegment(s, [s.p[0], s.p[1]]);
+      scheduleLive();
+      break;
+    }
+    case 'sp': {
+      const s = active.get(m.id);
+      if (!s) break;
+      for (let i = 0; i < m.p.length; i += 2) {
+        if (s.e) eraseSegment(s, [s.p[s.p.length - 2], s.p[s.p.length - 1]], [m.p[i], m.p[i + 1]]);
+        s.p.push(m.p[i], m.p[i + 1]);
+      }
+      if (!s.e) scheduleLive();
+      break;
+    }
+    case 'se': {
+      const s = active.get(m.id);
+      if (!s) break;
+      active.delete(m.id);
+      strokes.push(s);
+      if (!s.e) drawStroke(cctx, s);
+      scheduleLive();
+      break;
+    }
+    case 'clear': strokes = []; active.clear(); redraw(); lctx.clearRect(0, 0, live.width, live.height); break;
+    case 'undo': { const i = strokes.findIndex(s => s.id === m.id); if (i >= 0) { strokes.splice(i, 1); redraw(); } break; }
+  }
+}
+
+if (window.outputView) {
+  window.outputView.onMessage(m => { try { onMessage(m); } catch {} });
+  window.outputView.ready();
+}
+layout();
+</script>
+</body>
+</html>

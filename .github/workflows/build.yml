@@ -25,7 +25,11 @@ jobs:
         with:
           node-version: 20
           cache: npm
-      - run: npm ci
+      # Install scripts are skipped on purpose: node-syphon's postinstall downloads an unpinned
+      # framework. scripts/setup.js runs Electron's installer and fetches the Syphon framework
+      # from a pinned release, verified by SHA-256 (macOS only).
+      - run: npm ci --ignore-scripts
+      - run: npm run setup
       # Tag push: build and publish to a GitHub Release (what the app auto-updates from).
       - if: startsWith(github.ref, 'refs/tags/v')
         run: npm run release:${{ matrix.platform }}

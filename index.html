@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Screen Display</title>
+<title>Lifepoint Screen Display</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -26,7 +26,7 @@
 
   <aside id="panel" hidden>
     <header>
-      <strong>Screen Display</strong>
+      <strong class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Screen Display</strong>
       <button id="closePanel">✕</button>
     </header>
 
@@ -76,6 +76,16 @@
         </select>
       </label>
       <button id="fsBtn">Toggle fullscreen (F)</button>
+    </section>
+
+    <section id="outputSection">
+      <h3>Output <span id="outputStatus"></span></h3>
+      <label>Send to <select id="outputSelect"></select></label>
+      <label id="syphonRow">Syphon <input id="syphonToggle" type="checkbox"></label>
+      <small id="syphonNote" hidden></small>
+      <label id="ndiRow">NDI <input id="ndiToggle" type="checkbox"></label>
+      <small id="ndiNote" hidden></small>
+      <small>Mirrors the drawing area (video + ink, no controls) full screen on another display, or sends it as NDI or Syphon. Press Esc on that display to close it.</small>
     </section>
 
     <section>

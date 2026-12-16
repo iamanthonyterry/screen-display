@@ -369,6 +369,8 @@ const rmt = {
   on: store.get('remoteOn', false), port: store.get('remotePort', 8787), pin: store.get('remotePin', null),
   ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(),
 };
+const mirror = { target: null, syphon: false, ndi: false };
+const mirrorOn = () => !!(mirror.target || mirror.syphon || mirror.ndi); // output window state, see the Output section below
 const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
 if (!/^\d{4,8}$/.test(rmt.pin)) { rmt.pin = newPin(); store.set('remotePin', rmt.pin); }
 
@@ -378,6 +380,7 @@ const rmtBg = () => ({ mode: bgMode, color: $('bgColor').value, fit: $('fitSelec
 const rmtStrokeHead = s => ({ id: s.id, c: s.color, w: r4(s.width / areaW), a: s.alpha, cap: s.cap, g: r4(s.glow / areaW), e: s.erase ? 1 : 0 });
 
 function rmtSend(m) {
+  if (mirrorOn() && !m.to) outSend(m);
   if (rmt.ws && rmt.ws.readyState === 1 && (rmt.viewers.size || m.to)) rmt.ws.send(JSON.stringify(m));
 }
 
@@ -603,6 +606,7 @@ async function startCamera(deviceId) {
   stream = null;
   video.srcObject = null;
   rmtSyncTracks();
+  outSyncBg();
   $('noVideo').classList.toggle('off', bgMode !== 'camera');
   if (!deviceId || bgMode !== 'camera') return;
   try {
@@ -614,6 +618,7 @@ async function startCamera(deviceId) {
     rmtSyncTracks();
     $('noVideo').classList.add('off');
     store.set('cam', deviceId);
+    outSyncBg();
   } catch (err) {
     toast('Camera error: ' + err.name);
   }
@@ -702,6 +707,117 @@ if (navigator.mediaDevices) {
 } else {
   $('camSelect').innerHTML = '<option>Needs https or localhost</option>';
 }
+
+// ---------- output window (second display) ----------
+// A clean mirror of the drawing area. It receives the same vector messages as a LAN viewer
+// and opens the camera itself, so nothing is re-encoded.
+const outCam = () => (bgMode === 'camera' && stream ? $('camSelect').value : null);
+
+function outSend(m) {
+  if (!window.output) return;
+  const { except, ...rest } = m;
+  if (rest.t === 'bg') rest.cam = outCam();
+  window.output.send(rest);
+}
+function outSyncBg() {
+  if (mirrorOn()) outSend({ t: 'bg', ...rmtBg() });
+}
+function outSendState() {
+  if (mirrorOn()) outSend({ ...rmtState(), cam: outCam() });
+}
+
+function outStatus(msg) { $('outputStatus').textContent = msg ? '(' + msg + ')' : ''; }
+
+async function outSet(target) {
+  const sel = $('outputSelect');
+  mirror.target = null;
+  if (!window.output) return;
+  if (!target) {
+    await window.output.close();
+    store.set('outTarget', '');
+    outStatus('');
+    sel.value = '';
+    return;
+  }
+  const r = await window.output.open(target);
+  if (!r.ok) { outStatus(r.error); sel.value = ''; return; }
+  mirror.target = target;
+  store.set('outTarget', target);
+  sel.value = target;
+  outStatus('on');
+}
+
+function outRenderDisplays(list) {
+  const sel = $('outputSelect');
+  const want = mirror.target || sel.value || store.get('outTarget', '');
+  sel.replaceChildren(new Option('Off', ''));
+  for (const d of list) sel.append(new Option(d.label, d.id));
+  sel.append(new Option('Window (preview)', 'window'));
+  sel.value = [...sel.options].some(o => o.value === want) ? want : '';
+}
+
+// Syphon (macOS): publishes the same mirror as a Syphon server named "Screen Display"
+let syphonTimer = null;
+function syphonNote(msg) { $('syphonNote').hidden = !msg; $('syphonNote').textContent = msg || ''; }
+
+async function syphonSet(on) {
+  clearInterval(syphonTimer);
+  mirror.syphon = false;
+  $('syphonToggle').checked = false;
+  store.set('syphonOn', on);
+  if (!window.output) return;
+  if (!on) { await window.output.syphonStop(); syphonNote(''); return; }
+  const r = await window.output.syphonStart();
+  if (!r.ok) { syphonNote(r.error); return; }
+  mirror.syphon = true;
+  $('syphonToggle').checked = true;
+  const tick = async () => syphonNote((await window.output.syphonClients()) ? 'Publishing — a client is connected' : 'Publishing as "Screen Display"');
+  tick();
+  syphonTimer = setInterval(tick, 2000);
+}
+$('syphonToggle').onchange = e => syphonSet(e.target.checked);
+
+// NDI: publishes the same mirror as an NDI source named "Lifepoint Screen Display"
+let ndiTimer = null;
+function ndiNote(msg) { $('ndiNote').hidden = !msg; $('ndiNote').textContent = msg || ''; }
+
+async function ndiSet(on) {
+  clearInterval(ndiTimer);
+  mirror.ndi = false;
+  $('ndiToggle').checked = false;
+  store.set('ndiOn', on);
+  if (!window.output) return;
+  if (!on) { await window.output.ndiStop(); ndiNote(''); return; }
+  const r = await window.output.ndiStart();
+  if (!r.ok) { ndiNote(r.error); return; }
+  mirror.ndi = true;
+  $('ndiToggle').checked = true;
+  const tick = async () => {
+    const s = await window.output.ndiStatus();
+    ndiNote(s.clients ? `Publishing — ${s.clients} connection${s.clients === 1 ? '' : 's'}` : `Publishing as "${s.name}"`);
+  };
+  tick();
+  ndiTimer = setInterval(tick, 2000);
+}
+$('ndiToggle').onchange = e => ndiSet(e.target.checked);
+
+(async function initOutput() {
+  if (!window.output) { $('outputSection').hidden = true; return; }
+  const sy = await window.output.syphonAvailable();
+  if (!sy.ok && !/Mac/.test(navigator.userAgent)) $('syphonRow').hidden = true;
+  else if (!sy.ok) { $('syphonToggle').disabled = true; syphonNote(sy.error); }
+  else if (store.get('syphonOn', false)) syphonSet(true);
+  const nd = await window.output.ndiAvailable();
+  if (!nd.ok) { $('ndiToggle').disabled = true; ndiNote(nd.error); }
+  else if (store.get('ndiOn', false)) ndiSet(true);
+  window.output.onReady(outSendState);
+  window.output.onClosed(() => { mirror.target = null; $('outputSelect').value = ''; store.set('outTarget', ''); outStatus(''); });
+  window.output.onDisplays(list => outRenderDisplays(list));
+  outRenderDisplays(await window.output.displays());
+  const saved = store.get('outTarget', '');
+  if (saved && $('outputSelect').value === saved) outSet(saved);
+})();
+$('outputSelect').onchange = e => outSet(e.target.value);
 
 // ---------- MIDI ----------
 let midiAccess = null;

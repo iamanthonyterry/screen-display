@@ -11,3 +11,28 @@ contextBridge.exposeInMainWorld('remote', {
   start: opts => ipcRenderer.invoke('remote:start', opts),
   stop: () => ipcRenderer.invoke('remote:stop'),
 });
+
+// main window: control the output window and mirror drawing state into it
+contextBridge.exposeInMainWorld('output', {
+  displays: () => ipcRenderer.invoke('output:displays'),
+  open: target => ipcRenderer.invoke('output:open', target),
+  close: () => ipcRenderer.invoke('output:close'),
+  send: m => ipcRenderer.send('output:msg', m),
+  onReady: cb => ipcRenderer.on('output:ready', () => cb()),
+  onClosed: cb => ipcRenderer.on('output:closed', () => cb()),
+  syphonAvailable: () => ipcRenderer.invoke('syphon:available'),
+  syphonStart: () => ipcRenderer.invoke('syphon:start'),
+  syphonStop: () => ipcRenderer.invoke('syphon:stop'),
+  syphonClients: () => ipcRenderer.invoke('syphon:clients'),
+  ndiAvailable: () => ipcRenderer.invoke('ndi:available'),
+  ndiStart: () => ipcRenderer.invoke('ndi:start'),
+  ndiStop: () => ipcRenderer.invoke('ndi:stop'),
+  ndiStatus: () => ipcRenderer.invoke('ndi:status'),
+  onDisplays: cb => ipcRenderer.on('output:displays', (_e, d) => cb(d)),
+});
+
+// output window: receive the mirrored messages
+contextBridge.exposeInMainWorld('outputView', {
+  onMessage: cb => ipcRenderer.on('output:msg', (_e, m) => cb(m)),
+  ready: () => ipcRenderer.send('output:ready'),
+});

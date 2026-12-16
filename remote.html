@@ -6,19 +6,31 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="apple-mobile-web-app-title" content="Screen Display">
-<title>Screen Display Remote</title>
+<meta name="apple-mobile-web-app-title" content="Lifepoint Screen Display">
+<title>Lifepoint Screen Display Remote</title>
 <style>
+:root {
+  --bg: #0b0d10;
+  --panel: #14181d;
+  --panel-2: #1b2028;
+  --line: #262d36;
+  --line-2: #3a4552;
+  --text: #e8edf3;
+  --muted: #8b97a5;
+  --accent: #5aa9ff;
+  --bad: #ff6b6b;
+}
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; font: 14px/1.4 system-ui, sans-serif; color: #eee; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--text); }
 body { touch-action: none; user-select: none; -webkit-user-select: none; }
 
-#login { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #111; z-index: 20; }
+#login { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--bg); z-index: 20; }
 #login[hidden] { display: none; }
-#login h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
-#login input { width: 200px; padding: 12px; font-size: 24px; text-align: center; letter-spacing: .3em; border: 1px solid #444; border-radius: 10px; background: #222; color: #fff; user-select: text; -webkit-user-select: text; }
-#login button { width: 200px; padding: 12px; font-size: 16px; border: 0; border-radius: 10px; background: #0a84ff; color: #fff; cursor: pointer; }
-#loginErr { color: #ff6b61; min-height: 1.4em; }
+#login h1 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 20px; font-weight: 700; color: var(--text); }
+#login input { width: 200px; padding: 12px; font-size: 24px; text-align: center; letter-spacing: .3em; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--text); user-select: text; -webkit-user-select: text; }
+#login button { width: 200px; padding: 12px; font-size: 16px; font-weight: 600; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent); color: #04121f; cursor: pointer; }
+#loginErr { color: var(--bad); min-height: 1.4em; }
+.brand-mark { width: 1.15em; height: 1.15em; flex: none; color: var(--accent); }
 
 #stage { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000; overflow: hidden; }
 #stage::after { content: ''; position: absolute; inset: 0; border: 2px solid rgba(255,255,255,.7); outline: 1px solid rgba(0,0,0,.6); outline-offset: -2px; pointer-events: none; z-index: 5; }
@@ -27,26 +39,26 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #ink.hidden { opacity: 0; }
 #ink canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 
-#banner { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.8); padding: 6px 14px; border-radius: 16px; z-index: 15; }
+#banner { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,24,29,.94); border: 1px solid var(--line); color: var(--text); padding: 6px 14px; border-radius: 16px; z-index: 15; }
 #banner[hidden] { display: none; }
 
 #bar { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 6px;
-  max-width: calc(100vw - 16px); overflow-x: auto; padding: 6px 8px; background: rgba(24,24,28,.92); border-radius: 26px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  max-width: calc(100vw - 16px); overflow-x: auto; padding: 6px 8px; background: rgba(20,24,29,.94); border: 1px solid var(--line); border-radius: 26px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 #bar[hidden] { display: none; }
-#bar button { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 0; padding: 0; background: #3a3a42; color: #fff; font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-#bar button.active { outline: 2px solid #0a84ff; }
+#bar button { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); padding: 0; background: var(--panel-2); color: var(--text); font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+#bar button.active { outline: 2px solid var(--accent); }
 #bar i { display: block; width: 18px; height: 18px; border-radius: 50%; }
 #bar input[type=color] { flex: none; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
 #bar input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
 #bar input[type=color]::-webkit-color-swatch { border: 2px solid #666; border-radius: 50%; }
 #bar input[type=range] { flex: none; width: 80px; }
-#bar .sep { flex: none; width: 1px; height: 24px; background: #555; margin: 0 2px; }
-#toggleBar { position: fixed; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 11; width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(40,40,40,.7); color: #fff; font-size: 18px; opacity: .6; }
+#bar .sep { flex: none; width: 1px; height: 24px; background: var(--line-2); margin: 0 2px; }
+#toggleBar { position: fixed; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 11; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: rgba(20,24,29,.85); color: var(--text); font-size: 18px; opacity: .6; }
 </style>
 </head>
 <body>
 <div id="login">
-  <h1>Screen Display</h1>
+  <h1><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Screen Display</h1>
   <input id="pin" type="text" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="PIN">
   <button id="go">Connect</button>
   <div id="loginErr"></div>

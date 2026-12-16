@@ -3,25 +3,31 @@
   "version": "1.0.6",
   "description": "Full-screen video overlay with drawing and MIDI control",
   "main": "main.js",
-  "author": "Screen Display",
+  "author": "Roses as Humans",
   "scripts": {
     "start": "electron .",
     "build:win": "electron-builder --win nsis --x64",
     "release:win": "electron-builder --win nsis --x64 --publish always",
     "build:mac": "electron-builder --mac dmg zip --universal",
-    "release:mac": "electron-builder --mac dmg zip --universal --publish always"
+    "release:mac": "electron-builder --mac dmg zip --universal --publish always",
+    "setup": "node scripts/setup.js"
   },
   "build": {
     "appId": "com.screendisplay.app",
-    "productName": "Screen Display",
+    "productName": "Lifepoint Screen Display",
+    "icon": "build/icon.png",
     "files": [
       "main.js",
       "preload.js",
       "remote-server.js",
       "remote.html",
+      "output.html",
       "index.html",
       "app.js",
-      "style.css"
+      "style.css",
+      "syphon.js",
+      "ndi.js",
+      "!node_modules/node-syphon/dist/Frameworks/**"
     ],
     "directories": {
       "output": "dist"
@@ -33,7 +39,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "ScreenDisplay-Setup-${version}.exe"
+      "artifactName": "LifepointScreenDisplay-Setup-${version}.exe"
     },
     "publish": {
       "provider": "github",
@@ -46,12 +52,25 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "ScreenDisplay-${version}-mac.${ext}",
+      "artifactName": "LifepointScreenDisplay-${version}-mac.${ext}",
       "extendInfo": {
-        "NSCameraUsageDescription": "Screen Display uses video inputs such as cameras and capture devices.",
-        "NSMicrophoneUsageDescription": "Screen Display uses audio inputs for video sources."
-      }
-    }
+        "NSCameraUsageDescription": "Lifepoint Screen Display uses video inputs such as cameras and capture devices.",
+        "NSMicrophoneUsageDescription": "Lifepoint Screen Display uses audio inputs for video sources."
+      },
+      "extraFiles": [
+        {
+          "from": "node_modules/node-syphon/dist/Frameworks/Syphon.framework",
+          "to": "Frameworks/Syphon.framework"
+        }
+      ],
+      "x64ArchFiles": "Contents/{Frameworks/Syphon.framework/**,Resources/app.asar.unpacked/node_modules/node-syphon/dist/bin/syphon.node}"
+    },
+    "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/node-syphon/dist/bin/**",
+      "node_modules/grandi/**",
+      "node_modules/@grandi/**"
+    ]
   },
   "devDependencies": {
     "electron": "^33.0.0",
@@ -59,6 +78,10 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
+    "grandi": "^2.0.2",
     "ws": "^8.22.0"
+  },
+  "optionalDependencies": {
+    "node-syphon": "1.5.1"
   }
 }
