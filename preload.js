@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('updater', {
 contextBridge.exposeInMainWorld('remote', {
   start: opts => ipcRenderer.invoke('remote:start', opts),
   stop: () => ipcRenderer.invoke('remote:stop'),
+  qr: text => ipcRenderer.invoke('remote:qr', text),
 });
 
 // main window: control the output window and mirror drawing state into it

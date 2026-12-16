@@ -86,3 +86,4 @@ body.idle #penBtn { opacity: 0; }
 .pinBox { display: flex; gap: 6px; }
 #remoteStatus { font-weight: normal; text-transform: none; letter-spacing: 0; }
 #remoteUrls code { display: block; color: var(--accent); margin: 2px 0; user-select: text; -webkit-user-select: text; }
+#remoteQr svg { display: block; width: 180px; height: 180px; margin: 8px 0; border-radius: 8px; background: #fff; }

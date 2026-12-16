@@ -367,6 +367,7 @@ wake();
 // WebSocket, so remote pen input is drawn here as soon as it arrives.
 const rmt = {
   on: store.get('remoteOn', false), port: store.get('remotePort', 8787), pin: store.get('remotePin', null),
+  notesSide: ['left', 'right', 'top', 'bottom'].includes(store.get('notesSide', 'right')) ? store.get('notesSide', 'right') : 'right',
   ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(),
 };
 const mirror = { target: null, syphon: false, ndi: false };
@@ -387,7 +388,7 @@ function rmtSend(m) {
 function rmtState() {
   const enc = (s, open) => ({ ...rmtStrokeHead(s), p: rmtFlat(s.pts), open });
   return {
-    t: 'state', view: { w: areaW, h: areaH }, bg: rmtBg(), hidden,
+    t: 'state', view: { w: areaW, h: areaH }, bg: rmtBg(), hidden, notesSide: rmt.notesSide,
     strokes: [...strokes.map(s => enc(s, 0)), ...[...active.values()].map(s => enc(s, 1))],
   };
 }
@@ -572,12 +573,15 @@ async function rmtApply() {
   $('remoteToggle').checked = rmt.on;
   $('remotePort').value = rmt.port;
   $('remotePin').value = rmt.pin;
+  $('notesSide').value = rmt.notesSide;
   if (!window.remote) { $('remoteSection').hidden = true; return; }
+  $('remoteQr').replaceChildren();
   if (!rmt.on) { await window.remote.stop(); $('remoteUrls').replaceChildren(); return; }
   const r = await window.remote.start({ port: rmt.port, pin: rmt.pin });
   if (!rmt.on) return;
   if (!r.ok) { $('remoteStatus').textContent = '(' + r.error + ')'; $('remoteUrls').replaceChildren(); return; }
   $('remoteUrls').replaceChildren(...r.urls.map(u => { const c = document.createElement('code'); c.textContent = u; return c; }));
+  if (r.urls[0]) $('remoteQr').innerHTML = await window.remote.qr(r.urls[0]);
   rmt.token = r.token;
   rmtConnect();
 }
@@ -596,6 +600,11 @@ $('remotePin').onchange = e => {
   if (/^\d{4,8}$/.test(e.target.value)) setRemote({ pin: e.target.value }); else e.target.value = rmt.pin;
 };
 $('remotePinNew').onclick = () => setRemote({ pin: newPin() });
+$('notesSide').onchange = e => {
+  rmt.notesSide = ['left', 'right', 'top', 'bottom'].includes(e.target.value) ? e.target.value : 'right';
+  store.set('notesSide', rmt.notesSide);
+  rmtSend({ t: 'notesSide', side: rmt.notesSide });
+};
 
 // ---------- video ----------
 const video = $('video');

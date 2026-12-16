@@ -79,6 +79,7 @@
   "dependencies": {
     "electron-updater": "^6.8.9",
     "grandi": "^2.0.2",
+    "qrcode-generator": "^2.0.4",
     "ws": "^8.22.0"
   },
   "optionalDependencies": {

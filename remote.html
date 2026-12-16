@@ -32,18 +32,36 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #loginErr { color: var(--bad); min-height: 1.4em; }
 .brand-mark { width: 1.15em; height: 1.15em; flex: none; color: var(--accent); }
 
-#stage { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000; overflow: hidden; }
+#workspace { position: fixed; inset: 0; display: flex; flex-direction: row; min-width: 0; min-height: 0; }
+#workspace[hidden] { display: none; }
+.pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
+#drawPane { background: #000; }
+#notesPane { display: flex; background: var(--panel); }
+#workspace[data-notes="right"] { flex-direction: row; }
+#workspace[data-notes="left"] { flex-direction: row-reverse; }
+#workspace[data-notes="top"] { flex-direction: column-reverse; }
+#workspace[data-notes="bottom"] { flex-direction: column; }
+#workspace[data-notes="right"] #notesPane { border-left: 1px solid var(--line); }
+#workspace[data-notes="left"] #notesPane { border-right: 1px solid var(--line); }
+#workspace[data-notes="top"] #notesPane { border-bottom: 1px solid var(--line); }
+#workspace[data-notes="bottom"] #notesPane { border-top: 1px solid var(--line); }
+body[data-layout="draw"] #notesPane { display: none; }
+body[data-layout="notes"] #drawPane { display: none; }
+#notes { flex: 1; width: 100%; height: 100%; resize: none; border: 0; outline: none; background: transparent; color: var(--text); padding: 48px 14px 14px; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: text; -webkit-user-select: text; touch-action: auto; }
+#notes::placeholder { color: var(--muted); }
+
+#stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000; overflow: hidden; }
 #stage::after { content: ''; position: absolute; inset: 0; border: 2px solid rgba(255,255,255,.7); outline: 1px solid rgba(0,0,0,.6); outline-offset: -2px; pointer-events: none; z-index: 5; }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 #ink { position: absolute; inset: 0; transition: opacity .25s; }
 #ink.hidden { opacity: 0; }
 #ink canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 
-#banner { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,24,29,.94); border: 1px solid var(--line); color: var(--text); padding: 6px 14px; border-radius: 16px; z-index: 15; }
+#banner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,24,29,.94); border: 1px solid var(--line); color: var(--text); padding: 6px 14px; border-radius: 16px; z-index: 15; white-space: nowrap; }
 #banner[hidden] { display: none; }
 
-#bar { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 6px;
-  max-width: calc(100vw - 16px); overflow-x: auto; padding: 6px 8px; background: rgba(20,24,29,.94); border: 1px solid var(--line); border-radius: 26px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+#bar { position: absolute; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 6px;
+  max-width: calc(100% - 16px); overflow-x: auto; padding: 6px 8px; background: rgba(20,24,29,.94); border: 1px solid var(--line); border-radius: 26px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 #bar[hidden] { display: none; }
 #bar button { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); padding: 0; background: var(--panel-2); color: var(--text); font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 #bar button.active { outline: 2px solid var(--accent); }
@@ -53,7 +71,11 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #bar input[type=color]::-webkit-color-swatch { border: 2px solid #666; border-radius: 50%; }
 #bar input[type=range] { flex: none; width: 80px; }
 #bar .sep { flex: none; width: 1px; height: 24px; background: var(--line-2); margin: 0 2px; }
-#toggleBar { position: fixed; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 11; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: rgba(20,24,29,.85); color: var(--text); font-size: 18px; opacity: .6; }
+#toggleBar { position: absolute; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 11; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: rgba(20,24,29,.85); color: var(--text); font-size: 18px; opacity: .6; }
+#viewSwitch { position: fixed; top: 10px; right: 10px; z-index: 16; display: flex; padding: 3px; background: rgba(20,24,29,.94); border: 1px solid var(--line); border-radius: 18px; }
+#viewSwitch[hidden] { display: none; }
+#viewSwitch button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 15px; cursor: pointer; }
+#viewSwitch button.active { background: var(--accent); color: #04121f; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -64,13 +86,25 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
   <div id="loginErr"></div>
 </div>
 
-<div id="stage" hidden>
-  <video id="video" autoplay muted playsinline></video>
-  <div id="ink"><canvas id="committed"></canvas><canvas id="live"></canvas></div>
+<div id="workspace" data-notes="right" hidden>
+  <div id="drawPane" class="pane">
+    <div id="stage" hidden>
+      <video id="video" autoplay muted playsinline></video>
+      <div id="ink"><canvas id="committed"></canvas><canvas id="live"></canvas></div>
+    </div>
+    <div id="banner" hidden></div>
+    <div id="bar" hidden></div>
+    <button id="toggleBar" title="Tools" hidden>✎</button>
+  </div>
+  <div id="notesPane" class="pane">
+    <textarea id="notes" placeholder="Notes" aria-label="Notes" spellcheck="false"></textarea>
+  </div>
 </div>
-<div id="banner" hidden></div>
-<div id="bar" hidden></div>
-<button id="toggleBar" title="Tools" hidden>✎</button>
+<div id="viewSwitch" hidden role="group" aria-label="Screen layout">
+  <button type="button" data-layout="split">Split</button>
+  <button type="button" data-layout="draw">Draw</button>
+  <button type="button" data-layout="notes">Notes</button>
+</div>
 
 <script>
 'use strict';
@@ -101,8 +135,33 @@ const CUSTOM = PENS.findIndex(p => p.custom);
 PENS[CUSTOM].color = store.get('customColor', PENS[CUSTOM].color);
 
 const stage = $('stage'), video = $('video');
+const drawPane = $('drawPane'), notesEl = $('notes');
 const committed = $('committed'), live = $('live');
 const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
+const NOTES_KEY = 'notes';
+notesEl.value = store.get(NOTES_KEY, '');
+notesEl.addEventListener('input', () => store.set(NOTES_KEY, notesEl.value));
+
+// ---------- layout: split (draw + notes), draw only, or notes only ----------
+const layoutBtns = [...$('viewSwitch').querySelectorAll('button')];
+let layoutMode = store.get('layout', 'draw');
+const workspace = $('workspace');
+function applyNotesSide(side) {
+  workspace.dataset.notes = ['left', 'right', 'top', 'bottom'].includes(side) ? side : 'right';
+  layout();
+}
+function applyLayout(mode) {
+  layoutMode = mode;
+  store.set('layout', mode);
+  document.body.dataset.layout = mode;
+  layoutBtns.forEach(b => {
+    const on = b.dataset.layout === mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  layout();
+}
+layoutBtns.forEach(b => { b.onclick = () => applyLayout(b.dataset.layout); });
 
 const send = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
 
@@ -185,12 +244,14 @@ function strokeEnd(id) {
 
 // ---------- layout ----------
 function layout() {
+  const availW = drawPane.clientWidth, availH = drawPane.clientHeight;
+  if (!availW || !availH) return; // draw pane is hidden (notes full screen)
   const r = view.w / view.h;
-  let w = innerWidth, h = w / r;
-  if (h > innerHeight) { h = innerHeight; w = h * r; }
+  let w = availW, h = w / r;
+  if (h > availH) { h = availH; w = h * r; }
   stage.style.width = w + 'px'; stage.style.height = h + 'px';
   dpr = window.devicePixelRatio || 1;
-  for (const c of [committed, live]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  for (const c of [committed, live]) { c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(h * dpr)); }
   redraw();
 }
 addEventListener('resize', layout);
@@ -337,7 +398,7 @@ function onState(m) {
     const o = { id: s.id, c: s.c, w: s.w, a: s.a, cap: s.cap, g: s.g || 0, e: s.e, p: s.p };
     if (s.open) active.set(s.id, o); else strokes.push(o);
   }
-  applyBg(); setHidden(m.hidden); layout();
+  applyBg(); setHidden(m.hidden); if (m.notesSide) applyNotesSide(m.notesSide); layout();
 }
 
 function onMessage(m) {
@@ -345,10 +406,10 @@ function onMessage(m) {
     case 'auth':
       if (!m.ok) { authedOnce = false; $('loginErr').textContent = m.error || 'Login failed'; store.set('pin', ''); return; }
       authedOnce = true; myId = m.id; store.set('pin', pin);
-      $('login').hidden = true; stage.hidden = false;
+      $('login').hidden = true; $('workspace').hidden = false; stage.hidden = false; $('viewSwitch').hidden = false;
       if (!bar.children.length) { buildBar(); showBar(true); }
       banner(m.host ? '' : 'Waiting for the host…');
-      layout();
+      applyLayout(layoutMode);
       break;
     case 'host':
       banner(m.online ? '' : 'Host offline…');
@@ -359,6 +420,7 @@ function onMessage(m) {
     case 'view': view = { w: m.w, h: m.h }; layout(); break;
     case 'bg': bg = { mode: m.mode, color: m.color, fit: m.fit, crop: m.crop }; applyBg(); break;
     case 'hidden': setHidden(m.v); break;
+    case 'notesSide': applyNotesSide(m.side); break;
     case 'ss': strokeStart(m); break;
     case 'sp': strokePoints(m); break;
     case 'se': strokeEnd(m.id); break;

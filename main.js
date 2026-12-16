@@ -2,6 +2,7 @@ const { app, BrowserWindow, session, ipcMain, screen } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const remote = require('./remote-server');
+const qrcode = require('qrcode-generator');
 const syphon = require('./syphon');
 const ndi = require('./ndi');
 
@@ -212,6 +213,15 @@ function setupUpdater() {
 
 ipcMain.handle('remote:start', (_e, opts) => remote.start(opts || {}));
 ipcMain.handle('remote:stop', () => remote.stop());
+ipcMain.handle('remote:qr', (_e, text) => {
+  const qr = qrcode(0, 'M');
+  qr.addData(String(text || ''));
+  qr.make();
+  const n = qr.getModuleCount(), m = 2, size = n + m * 2;
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + m},${r + m}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+});
 
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(ALLOWED.has(perm)));

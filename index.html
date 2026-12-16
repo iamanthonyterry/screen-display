@@ -101,6 +101,15 @@
       <div id="remoteInfo" hidden>
         <label>Port <input id="remotePort" type="number" min="1024" max="65535"></label>
         <label>PIN <span class="pinBox"><input id="remotePin" type="text" inputmode="numeric" maxlength="8"><button id="remotePinNew">New</button></span></label>
+        <label>Notes side
+          <select id="notesSide">
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+            <option value="top">Top</option>
+            <option value="bottom">Bottom</option>
+          </select>
+        </label>
+        <div id="remoteQr"></div>
         <div id="remoteUrls"></div>
         <small>On the same Wi‑Fi, open an address above in a browser and enter the PIN.</small>
       </div>
