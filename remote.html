@@ -36,7 +36,7 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #workspace[hidden] { display: none; }
 .pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
 #drawPane { background: #000; }
-#notesPane { display: flex; background: var(--panel); }
+#notesPane { display: flex; flex-direction: column; background: var(--panel); }
 #workspace[data-notes="right"] { flex-direction: row; }
 #workspace[data-notes="left"] { flex-direction: row-reverse; }
 #workspace[data-notes="top"] { flex-direction: column-reverse; }
@@ -51,8 +51,16 @@ body[data-layout="split"] #splitter { display: block; }
 #workspace[data-notes="top"] #splitter, #workspace[data-notes="bottom"] #splitter { cursor: row-resize; }
 #workspace[data-notes="top"] #splitter::after, #workspace[data-notes="bottom"] #splitter::after { width: 36px; height: 2px; }
 #splitter.dragging { background: var(--line-2); }
-#notes { flex: 1; width: 100%; height: 100%; resize: none; border: 0; outline: none; background: transparent; color: var(--text); padding: 48px 14px 14px; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: text; -webkit-user-select: text; touch-action: auto; }
-#notes::placeholder { color: var(--muted); }
+#notes { flex: 1 1 0; width: 100%; min-height: 0; overflow: auto; border: 0; outline: none; background: transparent; color: var(--text); padding: 48px 14px 14px; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: text; -webkit-user-select: text; touch-action: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#notes:empty::before, #notes.empty::before { content: attr(data-placeholder); color: var(--muted); }
+#noteBar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); overflow-x: auto; border-top: 1px solid var(--line); background: var(--panel); }
+#noteBar button, #noteBar select { flex: none; height: 34px; border-radius: 17px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+#noteBar select { padding: 0 10px; }
+#noteBar button { min-width: 34px; padding: 0 10px; display: flex; align-items: center; justify-content: center; }
+#noteBar button.active { outline: 2px solid var(--accent); color: var(--accent); }
+#noteBold b { font-size: 16px; font-weight: 800; }
+#noteHl.active { background: rgba(255,230,0,.4); color: #fff; }
+#noteBar .sep { flex: none; width: 1px; height: 20px; background: var(--line-2); margin: 0 2px; }
 
 #stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000; overflow: hidden; }
 #stage::after { content: ''; position: absolute; inset: 0; border: 2px solid rgba(255,255,255,.7); outline: 1px solid rgba(0,0,0,.6); outline-offset: -2px; pointer-events: none; z-index: 5; }
@@ -102,7 +110,26 @@ body[data-layout="split"] #splitter { display: block; }
   </div>
   <div id="splitter" role="separator" aria-label="Resize split view"></div>
   <div id="notesPane" class="pane">
-    <textarea id="notes" placeholder="Notes" aria-label="Notes" spellcheck="false"></textarea>
+    <div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notes" data-placeholder="Notes" spellcheck="false"></div>
+    <div id="noteBar" role="toolbar" aria-label="Notes formatting">
+      <select id="noteSize" aria-label="Notes font size">
+        <option value="12">12 px</option>
+        <option value="14">14 px</option>
+        <option value="15">15 px</option>
+        <option value="16">16 px</option>
+        <option value="18">18 px</option>
+        <option value="20">20 px</option>
+        <option value="22">22 px</option>
+        <option value="24">24 px</option>
+        <option value="28">28 px</option>
+        <option value="32">32 px</option>
+        <option value="36">36 px</option>
+        <option value="48">48 px</option>
+      </select>
+      <span class="sep"></span>
+      <button type="button" id="noteBold" aria-label="Bold" aria-pressed="false" title="Bold"><b>B</b></button>
+      <button type="button" id="noteHl" aria-label="Highlight" aria-pressed="false" title="Highlight">Highlight</button>
+    </div>
   </div>
 </div>
 <div id="viewSwitch" hidden role="group" aria-label="Screen layout">
@@ -143,9 +170,80 @@ const stage = $('stage'), video = $('video');
 const drawPane = $('drawPane'), notesPane = $('notesPane'), notesEl = $('notes'), splitter = $('splitter');
 const committed = $('committed'), live = $('live');
 const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
+
+// ---------- notes: saved rich text, font size, bold and highlight ----------
 const NOTES_KEY = 'notes';
-notesEl.value = store.get(NOTES_KEY, '');
-notesEl.addEventListener('input', () => store.set(NOTES_KEY, notesEl.value));
+const NOTE_SIZES = [12, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 48];
+const noteSizeEl = $('noteSize'), noteBold = $('noteBold'), noteHl = $('noteHl');
+let noteSize = +store.get('notesSize', 15);
+if (!NOTE_SIZES.includes(noteSize)) noteSize = 15;
+noteSizeEl.value = String(noteSize);
+function applyNoteSize() { notesEl.style.fontSize = noteSize + 'px'; }
+applyNoteSize();
+noteSizeEl.onchange = () => {
+  noteSize = NOTE_SIZES.includes(+noteSizeEl.value) ? +noteSizeEl.value : 15;
+  store.set('notesSize', noteSize);
+  applyNoteSize();
+};
+const savedNoteHtml = store.get('notesHtml', null);
+if (typeof savedNoteHtml === 'string') notesEl.innerHTML = savedNoteHtml;
+else notesEl.textContent = store.get(NOTES_KEY, '');
+function syncNoteEmpty() { notesEl.classList.toggle('empty', !notesEl.textContent); }
+syncNoteEmpty();
+function saveNotes() { store.set('notesHtml', notesEl.innerHTML); }
+notesEl.addEventListener('input', () => { syncNoteEmpty(); saveNotes(); });
+
+let noteRange = null;
+function saveNoteRange() {
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
+  const r = sel.getRangeAt(0);
+  if (notesEl.contains(r.commonAncestorContainer)) noteRange = r.cloneRange();
+}
+function restoreNoteRange() {
+  notesEl.focus({ preventScroll: true });
+  if (!noteRange) return;
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(noteRange);
+}
+function noteHighlighted() {
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return false;
+  let el = sel.getRangeAt(0).startContainer;
+  if (el.nodeType === 3) el = el.parentElement;
+  while (el && el !== notesEl) {
+    const bg = getComputedStyle(el).backgroundColor;
+    if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+function updateNoteTools() {
+  let bold = false;
+  try { bold = document.queryCommandState('bold'); } catch {}
+  noteBold.classList.toggle('active', bold);
+  noteBold.setAttribute('aria-pressed', bold ? 'true' : 'false');
+  const hl = noteHighlighted();
+  noteHl.classList.toggle('active', hl);
+  noteHl.setAttribute('aria-pressed', hl ? 'true' : 'false');
+}
+document.addEventListener('selectionchange', () => { saveNoteRange(); updateNoteTools(); });
+function noteCmd(cmd, val) {
+  restoreNoteRange();
+  try { document.execCommand('styleWithCSS', false, true); } catch {}
+  document.execCommand(cmd, false, val);
+  saveNoteRange();
+  syncNoteEmpty();
+  saveNotes();
+  updateNoteTools();
+}
+for (const b of [noteBold, noteHl]) b.addEventListener('mousedown', e => e.preventDefault());
+noteBold.onclick = () => noteCmd('bold');
+noteHl.onclick = () => {
+  restoreNoteRange();
+  noteCmd('hiliteColor', noteHighlighted() ? 'transparent' : 'rgba(255,230,0,.4)');
+};
 
 // ---------- layout: split (draw + notes), draw only, or notes only ----------
 const layoutBtns = [...$('viewSwitch').querySelectorAll('button')];
