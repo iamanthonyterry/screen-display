@@ -25,19 +25,54 @@ jobs:
         with:
           node-version: 20
           cache: npm
+      - name: Check Mac signing secrets
+        if: ${{ matrix.platform == 'mac' }}
+        shell: bash
+        run: |
+          missing=0
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is missing or empty."
+              missing=1
+            fi
+          done
+          exit "$missing"
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       # Install scripts are skipped on purpose: node-syphon's postinstall downloads an unpinned
       # framework. scripts/setup.js runs Electron's installer and fetches the Syphon framework
       # from a pinned release, verified by SHA-256 (macOS only).
       - run: npm ci --ignore-scripts
       - run: npm run setup
       # Tag push: build and publish to a GitHub Release (what the app auto-updates from).
-      - if: startsWith(github.ref, 'refs/tags/v')
-        run: npm run release:${{ matrix.platform }}
+      - if: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'mac' }}
+        run: npm run release:mac
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - if: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'win' }}
+        run: npm run release:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Manual run: build only, upload as a downloadable artifact.
-      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: npm run build:${{ matrix.platform }}
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'mac' }}
+        run: npm run build:mac
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'win' }}
+        run: npm run build:win
       - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
         with:

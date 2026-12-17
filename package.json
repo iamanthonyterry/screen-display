@@ -1,6 +1,6 @@
 {
   "name": "screen-display",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "Full-screen video overlay with drawing and MIDI control",
   "main": "main.js",
   "author": "Roses as Humans",
