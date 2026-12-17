@@ -834,6 +834,21 @@ function outStatus(msg) { $('outputStatus').textContent = msg ? '(' + msg + ')' 
 // One output runs at a time. The choice in "Send to" picks the destination:
 // a display, the preview window, NDI or Syphon.
 const outAvail = { syphon: false, syphonHide: false, ndi: false, ndiError: '', syphonError: '' };
+const NDI_SIZES = ['1280x720', '1920x1080', '3840x2160'];
+let ndiSize = store.get('ndiSize', '1920x1080');
+if (!NDI_SIZES.includes(ndiSize)) ndiSize = '1920x1080';
+const ndiDims = () => { const [w, h] = ndiSize.split('x').map(Number); return { w, h }; };
+$('ndiSize').value = ndiSize;
+$('ndiSize').onchange = async e => {
+  const v = NDI_SIZES.includes(e.target.value) ? e.target.value : '1920x1080';
+  store.set('ndiSize', v);
+  if (v === ndiSize) return;
+  ndiSize = v;
+  if (mirror.target === 'ndi') {
+    await outStop();
+    await outSet('ndi');
+  }
+};
 let publishTimer = null;
 function outNote(msg) { $('outputNote').hidden = !msg; $('outputNote').textContent = msg || ''; }
 
@@ -845,7 +860,8 @@ async function outTick() {
       if (mirror.target === 'syphon') outNote(has ? 'Syphon: publishing — a client is connected' : 'Syphon: publishing as "Screen Display"');
     } else if (mirror.target === 'ndi') {
       const s = await window.output.ndiStatus();
-      if (mirror.target === 'ndi') outNote(s.clients ? `NDI: publishing — ${s.clients} connection${s.clients === 1 ? '' : 's'}` : `NDI: publishing as "${s.name}"`);
+      const size = s.width && s.height ? ` (${s.width}×${s.height})` : '';
+      if (mirror.target === 'ndi') outNote(s.clients ? `NDI: publishing — ${s.clients} connection${s.clients === 1 ? '' : 's'}${size}` : `NDI: publishing as "${s.name}"${size}`);
     }
   } catch {
     /* keep the last note */
@@ -887,7 +903,7 @@ async function outSet(target) {
   outStatus('');
   let r;
   if (want === 'syphon') r = await window.output.syphonStart();
-  else if (want === 'ndi') r = await window.output.ndiStart();
+  else if (want === 'ndi') r = await window.output.ndiStart(ndiDims());
   else r = await window.output.open(want);
   if (!r.ok) {
     outStatus(r.error || 'Could not start the output');

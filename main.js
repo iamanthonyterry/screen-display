@@ -14,7 +14,8 @@ let outTarget = null;
 let synWin = null; // offscreen copy of the output page whose frames are published to Syphon
 let ndiWin = null; // offscreen copy of the output page whose frames are published to NDI
 let viewSize = { w: 1280, h: 720 };
-let frameSize = { w: 1280, h: 720 }; // full main-window size; NDI frames use this with alpha outside the drawing area
+const NDI_SIZES = [[1280, 720], [1920, 1080], [3840, 2160]];
+let ndiSize = { w: 1920, h: 1080 }; // NDI output resolution
 
 function createWindow() {
   win = new BrowserWindow({
@@ -134,30 +135,36 @@ function closeNdi() {
 
 function fitNdiWindow() {
   if (!ndiWin || ndiWin.isDestroyed()) return;
-  const clamp = v => Math.min(4096, Math.max(16, Math.round(v)));
-  const w = clamp(frameSize.w), h = clamp(frameSize.h);
   const [cw, ch] = ndiWin.getContentSize();
-  if (cw !== w || ch !== h) ndiWin.setContentSize(w, h);
+  if (cw !== ndiSize.w || ch !== ndiSize.h) ndiWin.setContentSize(ndiSize.w, ndiSize.h);
 }
 
-async function openNdi() {
+function cleanNdiSize(opts) {
+  const w = Math.round(Number(opts && opts.w)), h = Math.round(Number(opts && opts.h));
+  return NDI_SIZES.some(([a, b]) => a === w && b === h) ? { w, h } : { w: 1920, h: 1080 };
+}
+
+async function openNdi(opts) {
   closeNdi();
+  ndiSize = cleanNdiSize(opts);
   const r = await ndi.start();
   if (!r.ok) return r;
   const w = ndiWin = new BrowserWindow({
-    show: false, width: frameSize.w, height: frameSize.h, useContentSize: true,
+    show: false, width: ndiSize.w, height: ndiSize.h, useContentSize: true,
     transparent: true, hasShadow: false, backgroundColor: '#00000000',
     webPreferences: { contextIsolation: true, sandbox: true, offscreen: true, preload: path.join(__dirname, 'preload.js') },
   });
   w.webContents.setFrameRate(30);
   w.webContents.on('paint', (_e, _dirty, image) => {
     const { width, height } = image.getSize();
-    ndi.publish(image.toBitmap(), width, height);
+    const out = width === ndiSize.w && height === ndiSize.h
+      ? image : image.resize({ width: ndiSize.w, height: ndiSize.h, quality: 'best' });
+    ndi.publish(out.toBitmap(), ndiSize.w, ndiSize.h);
   });
   w.on('closed', () => { if (ndiWin === w) { ndiWin = null; ndi.stop(); } });
   fitNdiWindow();
   w.loadFile(path.join(__dirname, 'output.html'));
-  return { ok: true, name: r.name };
+  return { ok: true, name: r.name, width: ndiSize.w, height: ndiSize.h };
 }
 
 ipcMain.handle('syphon:available', () => syphon.available());
@@ -166,9 +173,9 @@ ipcMain.handle('syphon:stop', () => closeSyphon());
 ipcMain.handle('syphon:clients', () => syphon.hasClients());
 
 ipcMain.handle('ndi:available', () => ndi.available());
-ipcMain.handle('ndi:start', () => openNdi());
+ipcMain.handle('ndi:start', (_e, opts) => openNdi(opts));
 ipcMain.handle('ndi:stop', () => closeNdi());
-ipcMain.handle('ndi:status', () => ndi.status());
+ipcMain.handle('ndi:status', () => ({ ...ndi.status(), width: ndiWin ? ndiSize.w : 0, height: ndiWin ? ndiSize.h : 0 }));
 
 ipcMain.handle('output:displays', () => listDisplays());
 ipcMain.handle('output:open', (_e, target) => (typeof target === 'string' ? openOutput(target) : { ok: false, error: 'Bad target' }));
@@ -178,8 +185,6 @@ ipcMain.on('output:msg', (e, m) => {
   if (!win || e.sender !== win.webContents || !m || typeof m !== 'object') return;
   const v = m.t === 'state' ? m.view : m.t === 'view' ? m : null;
   if (v && v.w > 0 && v.h > 0) { viewSize = { w: v.w, h: v.h }; fitSyphonWindow(); }
-  const a = m.t === 'state' ? m.area : m.t === 'area' ? m : null;
-  if (a && a.w > 0 && a.h > 0) { frameSize = { w: a.w, h: a.h }; fitNdiWindow(); }
   send(outWin, 'output:msg', m);
   send(synWin, 'output:msg', m);
   send(ndiWin, 'output:msg', m);

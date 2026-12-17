@@ -26,7 +26,7 @@ contextBridge.exposeInMainWorld('output', {
   syphonStop: () => ipcRenderer.invoke('syphon:stop'),
   syphonClients: () => ipcRenderer.invoke('syphon:clients'),
   ndiAvailable: () => ipcRenderer.invoke('ndi:available'),
-  ndiStart: () => ipcRenderer.invoke('ndi:start'),
+  ndiStart: opts => ipcRenderer.invoke('ndi:start', opts),
   ndiStop: () => ipcRenderer.invoke('ndi:stop'),
   ndiStatus: () => ipcRenderer.invoke('ndi:status'),
   onDisplays: cb => ipcRenderer.on('output:displays', (_e, d) => cb(d)),

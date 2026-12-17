@@ -93,6 +93,13 @@
     <section id="outputSection">
       <h3>Output <span id="outputStatus"></span></h3>
       <label>Send to <select id="outputSelect"></select></label>
+      <label id="ndiSizeRow">NDI size
+        <select id="ndiSize">
+          <option value="1280x720">1280 × 720</option>
+          <option value="1920x1080">1920 × 1080 (Full HD)</option>
+          <option value="3840x2160">3840 × 2160 (4K)</option>
+        </select>
+      </label>
       <small id="outputNote" hidden></small>
       <small>Mirrors the drawing area (video + ink, no controls) full screen on another display, in a preview window, or sends it as NDI or Syphon. Press Esc on a display to close it. One output runs at a time.</small>
     </section>
