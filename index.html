@@ -16,11 +16,23 @@
     </div>
 
     <div id="noVideo">No video source<br><small>Open settings and choose your NDI Virtual Input camera</small></div>
+
+    <div id="qrOverlay" hidden>
+      <div class="qrCard">
+        <div id="qrImg"></div>
+        <div class="qrTitle">Scan to join</div>
+        <div class="qrPin">PIN <span id="qrPin"></span></div>
+      </div>
+    </div>
   </div>
 
   <div id="toast"></div>
 
   <div id="quickPens" hidden></div>
+  <div id="hostActions">
+    <button id="clearBtn" title="Clear drawing (C)">Clear</button>
+    <button id="qrBtn" aria-pressed="false" title="Show join QR code">QR code</button>
+  </div>
   <button id="penBtn" title="Pens (P)">✎</button>
   <button id="gear" title="Settings (S)">⚙</button>
 
@@ -106,6 +118,10 @@
             <option value="bottom">Bottom</option>
           </select>
         </label>
+        <small>Pens on the web page</small>
+        <div id="webPens" class="webGrid"></div>
+        <small>Tools on the web page</small>
+        <div id="webTools" class="webGrid"></div>
         <div id="remoteQr"></div>
         <div id="remoteUrls"></div>
         <small>On the same Wi‑Fi, open an address above in a browser and enter the PIN.</small>

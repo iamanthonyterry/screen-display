@@ -152,6 +152,7 @@ const PENS = [
   { name: 'Custom',      color: '#ff00ff', width: 5,  alpha: 1,   cap: 'round', custom: true },
   { name: 'Eraser',      color: '#9a9a9a', width: 30, alpha: 1,   cap: 'round', eraser: true },
 ];
+const WEB_TOOL_IDS = ['custom', 'size', 'undo', 'clear', 'hide', 'penOnly', 'fullscreen', 'hideBar'];
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sdr.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('sdr.' + k, JSON.stringify(v)); } catch {} },
@@ -161,6 +162,7 @@ const store = {
 let ws = null, myId = null, pin = '', authedOnce = false, retry = null, strokeSeq = 0;
 let view = { w: 16, h: 9 }, bg = { mode: 'camera', color: '#000000', fit: 'contain' };
 let strokes = [], hidden = false, dpr = 1;
+let web = { pens: PENS.map((_, i) => i), tools: [...WEB_TOOL_IDS] }; // what the host lets the web page show
 const active = new Map();
 let penIndex = store.get('pen', 0), sizeMul = store.get('size', 1);
 const CUSTOM = PENS.findIndex(p => p.custom);
@@ -495,7 +497,9 @@ function syncPenBtn() { if (penBtn) { penBtn.classList.toggle('active', penOnly)
 
 function buildBar() {
   bar.replaceChildren();
-  PENS.forEach((p, i) => {
+  if (!web.pens.includes(penIndex)) penIndex = web.pens[0];
+  web.pens.forEach(i => {
+    const p = PENS[i];
     const b = document.createElement('button');
     b.dataset.pen = i; b.title = p.name;
     if (p.eraser) b.innerHTML = ERASER_SVG;
@@ -504,17 +508,24 @@ function buildBar() {
     bar.append(b);
   });
   picker.value = PENS[CUSTOM].color;
-  const sep = () => Object.assign(document.createElement('span'), { className: 'sep' });
-  bar.append(picker, size, sep(),
-    cmdBtn('↶', 'Undo', () => send({ t: 'cmd', c: 'undo' })),
-    cmdBtn('🗑', 'Clear', () => send({ t: 'cmd', c: 'clear' })),
-    cmdBtn('👁', 'Hide / show drawing', () => send({ t: 'cmd', c: hidden ? 'show' : 'hide' })),
-    (penBtn = cmdBtn('✋', '', () => { penOnly = !penOnly; store.set('penOnly', penOnly); syncPenBtn(); })),
-    cmdBtn('⛶', 'Fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }),
-    cmdBtn('✕', 'Hide toolbar', () => showBar(false)));
+  const has = id => web.tools.includes(id);
+  if (has('custom')) bar.append(picker);
+  if (has('size')) { size.value = sizeMul; bar.append(size); }
+  const cmds = [], sep = () => Object.assign(document.createElement('span'), { className: 'sep' });
+  if (has('undo')) cmds.push(cmdBtn('↶', 'Undo', () => send({ t: 'cmd', c: 'undo' })));
+  if (has('clear')) cmds.push(cmdBtn('🗑', 'Clear', () => send({ t: 'cmd', c: 'clear' })));
+  if (has('hide')) cmds.push(cmdBtn('👁', 'Hide / show drawing', () => send({ t: 'cmd', c: hidden ? 'show' : 'hide' })));
+  if (has('penOnly')) cmds.push(penBtn = cmdBtn('✋', '', () => { penOnly = !penOnly; store.set('penOnly', penOnly); syncPenBtn(); }));
+  else penBtn = null;
+  if (has('fullscreen')) cmds.push(cmdBtn('⛶', 'Fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }));
+  if (has('hideBar')) cmds.push(cmdBtn('✕', 'Hide toolbar', () => showBar(false)));
+  if (cmds.length) bar.append(sep(), ...cmds);
   setPen(penIndex); syncPenBtn();
 }
-function showBar(v) { bar.hidden = !v; $('toggleBar').hidden = v; }
+function showBar(v) {
+  const ok = v && bar.children.length > 0;
+  bar.hidden = !ok; $('toggleBar').hidden = !ok;
+}
 $('toggleBar').onclick = () => showBar(true);
 
 // ---------- video (WebRTC) ----------
@@ -549,10 +560,22 @@ async function startRtc() {
 // ---------- connection ----------
 function banner(msg) { $('banner').hidden = !msg; $('banner').textContent = msg || ''; }
 
+function applyWeb(m) {
+  if (!m) return;
+  if (Array.isArray(m.pens)) {
+    const pens = [...new Set(m.pens.filter(i => Number.isInteger(i) && PENS[i]))].sort((a, b) => a - b);
+    web.pens = pens.length ? pens : PENS.map((_, i) => i);
+  }
+  if (Array.isArray(m.tools)) web.tools = WEB_TOOL_IDS.filter(id => m.tools.includes(id));
+  if (!web.pens.includes(penIndex)) penIndex = web.pens[0];
+  if (bar.children.length) { const shown = !bar.hidden; buildBar(); showBar(shown); }
+}
+
 function applySettings(m) {
   if (m.view) view = { w: m.view.w, h: m.view.h };
   if (m.bg) bg = { mode: m.bg.mode, color: m.bg.color, fit: m.bg.fit, crop: m.bg.crop };
   if (m.notesSide) applyNotesSide(m.notesSide);
+  if (m.web) applyWeb(m.web);
   applyBg();
   applySplit();
   layout();
@@ -565,7 +588,7 @@ function onState(m) {
     const o = { id: s.id, c: s.c, w: s.w, a: s.a, cap: s.cap, g: s.g || 0, e: s.e, p: s.p };
     if (s.open) active.set(s.id, o); else strokes.push(o);
   }
-  applyBg(); setHidden(m.hidden); if (m.notesSide) applyNotesSide(m.notesSide); applySplit(); layout();
+  applyBg(); setHidden(m.hidden); if (m.notesSide) applyNotesSide(m.notesSide); if (m.web) applyWeb(m.web); applySplit(); layout();
 }
 
 function onMessage(m) {
@@ -589,6 +612,7 @@ function onMessage(m) {
     case 'bg': bg = { mode: m.mode, color: m.color, fit: m.fit, crop: m.crop }; applyBg(); break;
     case 'hidden': setHidden(m.v); break;
     case 'notesSide': applyNotesSide(m.side); break;
+    case 'web': applyWeb(m); break;
     case 'ss': strokeStart(m); break;
     case 'sp': strokePoints(m); break;
     case 'se': strokeEnd(m.id); break;

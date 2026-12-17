@@ -15,6 +15,18 @@ const PENS = [
 const CUSTOM = PENS.findIndex(p => p.custom);
 const ERASER = PENS.findIndex(p => p.eraser);
 
+// Tools the web page can show in its draw toolbar (id must match remote.html)
+const WEB_TOOLS = [
+  { id: 'custom',     label: 'Custom color' },
+  { id: 'size',       label: 'Size' },
+  { id: 'undo',       label: 'Undo' },
+  { id: 'clear',      label: 'Clear' },
+  { id: 'hide',       label: 'Hide / show drawing' },
+  { id: 'penOnly',    label: 'Pencil only' },
+  { id: 'fullscreen', label: 'Fullscreen' },
+  { id: 'hideBar',    label: 'Hide toolbar' },
+];
+
 const ACTIONS = [
   { id: 'clear',      label: 'Clear drawing',  note: 60, run: () => clearInk() },
   { id: 'toggleHide', label: 'Hide / show',    note: 61, run: () => setHidden(!hidden) },
@@ -369,8 +381,18 @@ wake();
 const rmt = {
   on: store.get('remoteOn', false), port: store.get('remotePort', 8787), pin: store.get('remotePin', null),
   notesSide: ['left', 'right', 'top', 'bottom'].includes(store.get('notesSide', 'right')) ? store.get('notesSide', 'right') : 'right',
-  ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(),
+  webPens: (() => {
+    const v = store.get('webPens', null);
+    const on = Array.isArray(v) ? PENS.map((_, i) => i).filter(i => v.includes(i)) : PENS.map((_, i) => i);
+    return on.length ? on : PENS.map((_, i) => i);
+  })(),
+  webTools: (() => {
+    const v = store.get('webTools', null);
+    return Array.isArray(v) ? WEB_TOOLS.map(t => t.id).filter(id => v.includes(id)) : WEB_TOOLS.map(t => t.id);
+  })(),
+  ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(), urls: [],
 };
+const qr = { on: false, svg: '', pin: '' }; // join QR overlay, shown on the screen and the mirrored output
 const mirror = { target: null }; // '', 'window', a display id, 'ndi' or 'syphon'
 const mirrorOn = () => !!mirror.target; // output state, see the Output section below
 const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
@@ -380,8 +402,10 @@ const r4 = v => Math.round(v * 1e4) / 1e4;
 const rmtFlat = pts => pts.flatMap(p => [r4(p.x / areaW), r4(p.y / areaH)]);
 const rmtBg = () => ({ mode: bgMode, color: $('bgColor').value, fit: $('fitSelect').value, crop: $('cropSelect').value });
 const rmtArea = () => ({ w: innerWidth, h: innerHeight, frac: areaFrac, side: areaSide });
+const rmtWeb = () => ({ pens: [...rmt.webPens], tools: [...rmt.webTools] });
+const rmtSendWeb = () => rmtSend({ t: 'web', ...rmtWeb() });
 function rmtSendSettings() {
-  rmtSend({ t: 'settings', view: { w: areaW, h: areaH }, bg: rmtBg(), notesSide: rmt.notesSide });
+  rmtSend({ t: 'settings', view: { w: areaW, h: areaH }, bg: rmtBg(), notesSide: rmt.notesSide, web: rmtWeb() });
 }
 const rmtStrokeHead = s => ({ id: s.id, c: s.color, w: r4(s.width / areaW), a: s.alpha, cap: s.cap, g: r4(s.glow / areaW), e: s.erase ? 1 : 0 });
 
@@ -393,7 +417,7 @@ function rmtSend(m) {
 function rmtState() {
   const enc = (s, open) => ({ ...rmtStrokeHead(s), p: rmtFlat(s.pts), open });
   return {
-    t: 'state', view: { w: areaW, h: areaH }, area: rmtArea(), bg: rmtBg(), hidden, notesSide: rmt.notesSide,
+    t: 'state', view: { w: areaW, h: areaH }, area: rmtArea(), bg: rmtBg(), hidden, notesSide: rmt.notesSide, web: rmtWeb(),
     strokes: [...strokes.map(s => enc(s, 0)), ...[...active.values()].map(s => enc(s, 1))],
   };
 }
@@ -579,14 +603,24 @@ async function rmtApply() {
   $('remotePort').value = rmt.port;
   $('remotePin').value = rmt.pin;
   $('notesSide').value = rmt.notesSide;
+  $('qrBtn').disabled = true;
   if (!window.remote) { $('remoteSection').hidden = true; return; }
   $('remoteQr').replaceChildren();
-  if (!rmt.on) { await window.remote.stop(); $('remoteUrls').replaceChildren(); return; }
+  if (!rmt.on) {
+    rmt.urls = []; if (qr.on) setQr(false);
+    await window.remote.stop(); $('remoteUrls').replaceChildren(); return;
+  }
   const r = await window.remote.start({ port: rmt.port, pin: rmt.pin });
   if (!rmt.on) return;
-  if (!r.ok) { $('remoteStatus').textContent = '(' + r.error + ')'; $('remoteUrls').replaceChildren(); return; }
+  if (!r.ok) {
+    rmt.urls = []; if (qr.on) setQr(false);
+    $('remoteStatus').textContent = '(' + r.error + ')'; $('remoteUrls').replaceChildren(); return;
+  }
   $('remoteUrls').replaceChildren(...r.urls.map(u => { const c = document.createElement('code'); c.textContent = u; return c; }));
   if (r.urls[0]) $('remoteQr').innerHTML = await window.remote.qr(r.urls[0]);
+  rmt.urls = r.urls || [];
+  $('qrBtn').disabled = !rmt.urls[0];
+  if (qr.on) setQr(true);
   rmt.token = r.token;
   rmtConnect();
 }
@@ -611,6 +645,32 @@ $('notesSide').onchange = e => {
   rmtSend({ t: 'notesSide', side: rmt.notesSide });
   rmtSendSettings();
 };
+
+// choose which pens and tools the web page shows
+function renderWebOpts() {
+  const build = (box, items, on, toggle) => {
+    box.replaceChildren(...items.map(([id, label]) => {
+      const row = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = on(id);
+      cb.onchange = () => toggle(id, cb);
+      row.append(cb, document.createTextNode(label));
+      return row;
+    }));
+  };
+  build($('webPens'), PENS.map((p, i) => [i, p.name]), i => rmt.webPens.includes(i), (i, cb) => {
+    if (!cb.checked && rmt.webPens.length <= 1) { cb.checked = true; toast('Keep at least one pen on the web page'); return; }
+    rmt.webPens = cb.checked ? PENS.map((_, n) => n).filter(n => n === i || rmt.webPens.includes(n)) : rmt.webPens.filter(n => n !== i);
+    store.set('webPens', rmt.webPens);
+    rmtSendWeb();
+  });
+  build($('webTools'), WEB_TOOLS.map(t => [t.id, t.label]), id => rmt.webTools.includes(id), (id, cb) => {
+    rmt.webTools = WEB_TOOLS.map(t => t.id).filter(n => n === id ? cb.checked : rmt.webTools.includes(n));
+    store.set('webTools', rmt.webTools);
+    rmtSendWeb();
+  });
+}
+renderWebOpts();
 
 // ---------- video ----------
 const video = $('video');
@@ -741,8 +801,33 @@ function outSyncBg() {
   if (mirrorOn()) outSend({ t: 'bg', ...rmtBg() });
 }
 function outSendState() {
-  if (mirrorOn()) outSend({ ...rmtState(), cam: outCam() });
+  if (mirrorOn()) {
+    outSend({ ...rmtState(), cam: outCam() });
+    outSend({ t: 'qr', on: qr.on, svg: qr.svg, pin: qr.pin });
+  }
 }
+
+// Join QR overlay on the main screen and the mirrored output
+function renderQr() {
+  $('qrOverlay').hidden = !qr.on;
+  $('qrBtn').classList.toggle('active', qr.on);
+  $('qrBtn').setAttribute('aria-pressed', qr.on ? 'true' : 'false');
+  $('qrBtn').title = qr.on ? 'Hide join QR code' : 'Show join QR code';
+  if (qr.on) { $('qrImg').innerHTML = qr.svg; $('qrPin').textContent = qr.pin; }
+}
+function outSyncQr() { if (mirrorOn()) outSend({ t: 'qr', on: qr.on, svg: qr.svg, pin: qr.pin }); }
+async function setQr(on) {
+  if (on) {
+    if (!rmt.on || !rmt.urls[0] || !window.remote) { toast('Turn on Remote to show the QR code'); return; }
+    qr.svg = await window.remote.qr(rmt.urls[0]);
+    qr.pin = rmt.pin;
+  }
+  qr.on = !!on;
+  renderQr();
+  outSyncQr();
+}
+$('qrBtn').onclick = () => setQr(!qr.on);
+$('clearBtn').onclick = () => clearInk();
 
 function outStatus(msg) { $('outputStatus').textContent = msg ? '(' + msg + ')' : ''; }
 

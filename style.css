@@ -87,3 +87,20 @@ body.idle #penBtn { opacity: 0; }
 #remoteStatus { font-weight: normal; text-transform: none; letter-spacing: 0; }
 #remoteUrls code { display: block; color: var(--accent); margin: 2px 0; user-select: text; -webkit-user-select: text; }
 #remoteQr svg { display: block; width: 180px; height: 180px; margin: 8px 0; border-radius: 8px; background: #fff; }
+#panel .webGrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 8px; margin: 4px 0 8px; }
+#panel .webGrid label { justify-content: flex-start; margin: 0; font-size: 12px; }
+
+#hostActions { position: fixed; right: 108px; bottom: 12px; z-index: 10; display: flex; gap: 6px; opacity: .25; transition: opacity .2s; }
+#hostActions:hover, #hostActions:focus-within { opacity: 1; }
+body.idle #hostActions { opacity: 0; }
+#hostActions button { height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: rgba(20,24,29,.85); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+#hostActions button.active { outline: 2px solid var(--accent); color: var(--accent); }
+#hostActions button:disabled { opacity: .4; cursor: default; }
+
+#qrOverlay { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+#qrOverlay[hidden] { display: none; }
+.qrCard { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 88%; max-height: 90%; padding: 16px 20px; border-radius: 16px;
+  background: #fff; color: #111; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+.qrCard svg { display: block; width: min(44vh, 44vw, 340px); height: auto; aspect-ratio: 1; }
+.qrTitle { font-size: 16px; font-weight: 600; }
+.qrPin { font-size: 20px; font-weight: 700; letter-spacing: .08em; }
