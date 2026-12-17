@@ -118,3 +118,25 @@ jobs:
       - name: Remove Mac signing keychain
         if: ${{ always() && matrix.platform == 'mac' }}
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain" 2>/dev/null || true
+  # electron-builder creates a draft release for each job. Publish it only after both
+  # Windows and Mac builds succeed and the update files are on the release.
+  publish:
+    needs: build
+    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          for name in "latest.yml" "latest-mac.yml" "LifepointScreenDisplay-Setup-${VERSION}.exe" "LifepointScreenDisplay-${VERSION}-mac.dmg" "LifepointScreenDisplay-${VERSION}-mac.zip"; do
+            if ! grep -Fxq "$name" <<<"$ASSETS"; then
+              echo "::error::Release $TAG is missing $name."
+              exit 1
+            fi
+          done
+          gh release edit "$TAG" --draft=false
