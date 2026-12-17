@@ -341,6 +341,21 @@ function renderMap() {
 
 $('gear').onclick = () => { $('panel').hidden = !$('panel').hidden; };
 $('closePanel').onclick = () => { $('panel').hidden = true; };
+
+// settings tabs: one group of settings at a time
+const tabButtons = [...document.querySelectorAll('#panelTabs button')];
+const tabPanes = [...document.querySelectorAll('#panel .tabPane')];
+function showTab(id) {
+  tabButtons.forEach(b => {
+    const on = b.dataset.tab === id;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  tabPanes.forEach(p => p.classList.toggle('active', p.dataset.tab === id));
+  $('panelBody').scrollTop = 0;
+}
+tabButtons.forEach(b => b.onclick = () => showTab(b.dataset.tab));
+showTab('screen');
 $('fsBtn').onclick = toggleFullscreen;
 $('size').value = sizeMul;
 $('size').oninput = e => { sizeMul = +e.target.value; store.set('size', sizeMul); };
@@ -392,7 +407,6 @@ const rmt = {
   })(),
   ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(), urls: [],
 };
-const qr = { on: false, svg: '', pin: '' }; // join QR overlay, shown on the screen and the mirrored output
 const mirror = { target: null }; // '', 'window', a display id, 'ndi' or 'syphon'
 const mirrorOn = () => !!mirror.target; // output state, see the Output section below
 const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
@@ -603,24 +617,21 @@ async function rmtApply() {
   $('remotePort').value = rmt.port;
   $('remotePin').value = rmt.pin;
   $('notesSide').value = rmt.notesSide;
-  $('qrBtn').disabled = true;
-  if (!window.remote) { $('remoteSection').hidden = true; return; }
+  if (!window.remote) { $('remoteSection').hidden = true; $('remoteTab').hidden = true; return; }
   $('remoteQr').replaceChildren();
   if (!rmt.on) {
-    rmt.urls = []; if (qr.on) setQr(false);
+    rmt.urls = [];
     await window.remote.stop(); $('remoteUrls').replaceChildren(); return;
   }
   const r = await window.remote.start({ port: rmt.port, pin: rmt.pin });
   if (!rmt.on) return;
   if (!r.ok) {
-    rmt.urls = []; if (qr.on) setQr(false);
+    rmt.urls = [];
     $('remoteStatus').textContent = '(' + r.error + ')'; $('remoteUrls').replaceChildren(); return;
   }
   $('remoteUrls').replaceChildren(...r.urls.map(u => { const c = document.createElement('code'); c.textContent = u; return c; }));
   if (r.urls[0]) $('remoteQr').innerHTML = await window.remote.qr(r.urls[0]);
   rmt.urls = r.urls || [];
-  $('qrBtn').disabled = !rmt.urls[0];
-  if (qr.on) setQr(true);
   rmt.token = r.token;
   rmtConnect();
 }
@@ -801,32 +812,8 @@ function outSyncBg() {
   if (mirrorOn()) outSend({ t: 'bg', ...rmtBg() });
 }
 function outSendState() {
-  if (mirrorOn()) {
-    outSend({ ...rmtState(), cam: outCam() });
-    outSend({ t: 'qr', on: qr.on, svg: qr.svg, pin: qr.pin });
-  }
+  if (mirrorOn()) outSend({ ...rmtState(), cam: outCam() });
 }
-
-// Join QR overlay on the main screen and the mirrored output
-function renderQr() {
-  $('qrOverlay').hidden = !qr.on;
-  $('qrBtn').classList.toggle('active', qr.on);
-  $('qrBtn').setAttribute('aria-pressed', qr.on ? 'true' : 'false');
-  $('qrBtn').title = qr.on ? 'Hide join QR code' : 'Show join QR code';
-  if (qr.on) { $('qrImg').innerHTML = qr.svg; $('qrPin').textContent = qr.pin; }
-}
-function outSyncQr() { if (mirrorOn()) outSend({ t: 'qr', on: qr.on, svg: qr.svg, pin: qr.pin }); }
-async function setQr(on) {
-  if (on) {
-    if (!rmt.on || !rmt.urls[0] || !window.remote) { toast('Turn on Remote to show the QR code'); return; }
-    qr.svg = await window.remote.qr(rmt.urls[0]);
-    qr.pin = rmt.pin;
-  }
-  qr.on = !!on;
-  renderQr();
-  outSyncQr();
-}
-$('qrBtn').onclick = () => setQr(!qr.on);
 $('clearBtn').onclick = () => clearInk();
 
 function outStatus(msg) { $('outputStatus').textContent = msg ? '(' + msg + ')' : ''; }
