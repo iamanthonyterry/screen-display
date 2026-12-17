@@ -14,6 +14,7 @@ let outTarget = null;
 let synWin = null; // offscreen copy of the output page whose frames are published to Syphon
 let ndiWin = null; // offscreen copy of the output page whose frames are published to NDI
 let viewSize = { w: 1280, h: 720 };
+let frameSize = { w: 1280, h: 720 }; // full main-window size; NDI frames use this with alpha outside the drawing area
 
 function createWindow() {
   win = new BrowserWindow({
@@ -134,7 +135,7 @@ function closeNdi() {
 function fitNdiWindow() {
   if (!ndiWin || ndiWin.isDestroyed()) return;
   const clamp = v => Math.min(4096, Math.max(16, Math.round(v)));
-  const w = clamp(viewSize.w), h = clamp(viewSize.h);
+  const w = clamp(frameSize.w), h = clamp(frameSize.h);
   const [cw, ch] = ndiWin.getContentSize();
   if (cw !== w || ch !== h) ndiWin.setContentSize(w, h);
 }
@@ -144,7 +145,8 @@ async function openNdi() {
   const r = await ndi.start();
   if (!r.ok) return r;
   const w = ndiWin = new BrowserWindow({
-    show: false, width: 1280, height: 720, useContentSize: true, backgroundColor: '#000000',
+    show: false, width: frameSize.w, height: frameSize.h, useContentSize: true,
+    transparent: true, hasShadow: false, backgroundColor: '#00000000',
     webPreferences: { contextIsolation: true, sandbox: true, offscreen: true, preload: path.join(__dirname, 'preload.js') },
   });
   w.webContents.setFrameRate(30);
@@ -175,13 +177,16 @@ ipcMain.handle('output:close', () => closeOutput());
 ipcMain.on('output:msg', (e, m) => {
   if (!win || e.sender !== win.webContents || !m || typeof m !== 'object') return;
   const v = m.t === 'state' ? m.view : m.t === 'view' ? m : null;
-  if (v && v.w > 0 && v.h > 0) { viewSize = { w: v.w, h: v.h }; fitSyphonWindow(); fitNdiWindow(); }
+  if (v && v.w > 0 && v.h > 0) { viewSize = { w: v.w, h: v.h }; fitSyphonWindow(); }
+  const a = m.t === 'state' ? m.area : m.t === 'area' ? m : null;
+  if (a && a.w > 0 && a.h > 0) { frameSize = { w: a.w, h: a.h }; fitNdiWindow(); }
   send(outWin, 'output:msg', m);
   send(synWin, 'output:msg', m);
   send(ndiWin, 'output:msg', m);
 });
 // output window finished loading: the main window replies with a full state snapshot
 ipcMain.on('output:ready', e => {
+  if (ndiWin && e.sender === ndiWin.webContents) send(ndiWin, 'output:msg', { t: 'ndiFrame' });
   if ((outWin && e.sender === outWin.webContents) || (synWin && e.sender === synWin.webContents) || (ndiWin && e.sender === ndiWin.webContents)) send(win, 'output:ready');
 });
 

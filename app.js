@@ -70,6 +70,7 @@ function resize() {
   }
   redrawCommitted();
   rmtSend({ t: 'view', w: areaW, h: areaH });
+  rmtSend({ t: 'area', ...rmtArea() });
 }
 addEventListener('resize', resize);
 
@@ -370,14 +371,15 @@ const rmt = {
   notesSide: ['left', 'right', 'top', 'bottom'].includes(store.get('notesSide', 'right')) ? store.get('notesSide', 'right') : 'right',
   ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(),
 };
-const mirror = { target: null, syphon: false, ndi: false };
-const mirrorOn = () => !!(mirror.target || mirror.syphon || mirror.ndi); // output window state, see the Output section below
+const mirror = { target: null }; // '', 'window', a display id, 'ndi' or 'syphon'
+const mirrorOn = () => !!mirror.target; // output state, see the Output section below
 const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
 if (!/^\d{4,8}$/.test(rmt.pin)) { rmt.pin = newPin(); store.set('remotePin', rmt.pin); }
 
 const r4 = v => Math.round(v * 1e4) / 1e4;
 const rmtFlat = pts => pts.flatMap(p => [r4(p.x / areaW), r4(p.y / areaH)]);
 const rmtBg = () => ({ mode: bgMode, color: $('bgColor').value, fit: $('fitSelect').value, crop: $('cropSelect').value });
+const rmtArea = () => ({ w: innerWidth, h: innerHeight, frac: areaFrac, side: areaSide });
 function rmtSendSettings() {
   rmtSend({ t: 'settings', view: { w: areaW, h: areaH }, bg: rmtBg(), notesSide: rmt.notesSide });
 }
@@ -391,7 +393,7 @@ function rmtSend(m) {
 function rmtState() {
   const enc = (s, open) => ({ ...rmtStrokeHead(s), p: rmtFlat(s.pts), open });
   return {
-    t: 'state', view: { w: areaW, h: areaH }, bg: rmtBg(), hidden, notesSide: rmt.notesSide,
+    t: 'state', view: { w: areaW, h: areaH }, area: rmtArea(), bg: rmtBg(), hidden, notesSide: rmt.notesSide,
     strokes: [...strokes.map(s => enc(s, 0)), ...[...active.values()].map(s => enc(s, 1))],
   };
 }
@@ -744,93 +746,130 @@ function outSendState() {
 
 function outStatus(msg) { $('outputStatus').textContent = msg ? '(' + msg + ')' : ''; }
 
+// One output runs at a time. The choice in "Send to" picks the destination:
+// a display, the preview window, NDI or Syphon.
+const outAvail = { syphon: false, syphonHide: false, ndi: false, ndiError: '', syphonError: '' };
+let publishTimer = null;
+function outNote(msg) { $('outputNote').hidden = !msg; $('outputNote').textContent = msg || ''; }
+
+async function outTick() {
+  if (!window.output) return;
+  try {
+    if (mirror.target === 'syphon') {
+      const has = await window.output.syphonClients();
+      if (mirror.target === 'syphon') outNote(has ? 'Syphon: publishing — a client is connected' : 'Syphon: publishing as "Screen Display"');
+    } else if (mirror.target === 'ndi') {
+      const s = await window.output.ndiStatus();
+      if (mirror.target === 'ndi') outNote(s.clients ? `NDI: publishing — ${s.clients} connection${s.clients === 1 ? '' : 's'}` : `NDI: publishing as "${s.name}"`);
+    }
+  } catch {
+    /* keep the last note */
+  }
+}
+
+async function outStop() {
+  clearInterval(publishTimer);
+  publishTimer = null;
+  const prev = mirror.target;
+  mirror.target = null;
+  outNote('');
+  if (!window.output) return;
+  try {
+    if (prev === 'syphon') await window.output.syphonStop();
+    else if (prev === 'ndi') await window.output.ndiStop();
+    else if (prev) await window.output.close();
+  } catch {
+    /* already stopped */
+  }
+}
+
 async function outSet(target) {
   const sel = $('outputSelect');
-  mirror.target = null;
+  const want = [...sel.options].some(o => o.value === target && !o.disabled) ? target : '';
   if (!window.output) return;
-  if (!target) {
-    await window.output.close();
+  if (!want) {
+    await outStop();
     store.set('outTarget', '');
     outStatus('');
     sel.value = '';
     return;
   }
-  const r = await window.output.open(target);
-  if (!r.ok) { outStatus(r.error); sel.value = ''; return; }
-  mirror.target = target;
-  store.set('outTarget', target);
-  sel.value = target;
-  outStatus('on');
+  if (want === mirror.target) {
+    sel.value = want;
+    return;
+  }
+  await outStop();
+  outStatus('');
+  let r;
+  if (want === 'syphon') r = await window.output.syphonStart();
+  else if (want === 'ndi') r = await window.output.ndiStart();
+  else r = await window.output.open(want);
+  if (!r.ok) {
+    outStatus(r.error || 'Could not start the output');
+    sel.value = '';
+    store.set('outTarget', '');
+    return;
+  }
+  mirror.target = want;
+  store.set('outTarget', want);
+  sel.value = want;
+  if (want === 'syphon' || want === 'ndi') {
+    outStatus('');
+    outTick();
+    publishTimer = setInterval(outTick, 2000);
+  } else {
+    outStatus('on');
+  }
 }
 
 function outRenderDisplays(list) {
   const sel = $('outputSelect');
-  const want = mirror.target || sel.value || store.get('outTarget', '');
+  const cur = mirror.target || sel.value || store.get('outTarget', '');
   sel.replaceChildren(new Option('Off', ''));
   for (const d of list) sel.append(new Option(d.label, d.id));
   sel.append(new Option('Window (preview)', 'window'));
-  sel.value = [...sel.options].some(o => o.value === want) ? want : '';
+  if (outAvail.ndi) sel.append(new Option('NDI', 'ndi'));
+  else if (outAvail.ndiError) { const o = new Option('NDI (not available)', 'ndi'); o.disabled = true; sel.append(o); }
+  if (!outAvail.syphonHide) {
+    if (outAvail.syphon) sel.append(new Option('Syphon', 'syphon'));
+    else if (outAvail.syphonError) { const o = new Option('Syphon (not available)', 'syphon'); o.disabled = true; sel.append(o); }
+  }
+  sel.value = [...sel.options].some(o => o.value === cur && !o.disabled) ? cur : '';
 }
-
-// Syphon (macOS): publishes the same mirror as a Syphon server named "Screen Display"
-let syphonTimer = null;
-function syphonNote(msg) { $('syphonNote').hidden = !msg; $('syphonNote').textContent = msg || ''; }
-
-async function syphonSet(on) {
-  clearInterval(syphonTimer);
-  mirror.syphon = false;
-  $('syphonToggle').checked = false;
-  store.set('syphonOn', on);
-  if (!window.output) return;
-  if (!on) { await window.output.syphonStop(); syphonNote(''); return; }
-  const r = await window.output.syphonStart();
-  if (!r.ok) { syphonNote(r.error); return; }
-  mirror.syphon = true;
-  $('syphonToggle').checked = true;
-  const tick = async () => syphonNote((await window.output.syphonClients()) ? 'Publishing — a client is connected' : 'Publishing as "Screen Display"');
-  tick();
-  syphonTimer = setInterval(tick, 2000);
-}
-$('syphonToggle').onchange = e => syphonSet(e.target.checked);
-
-// NDI: publishes the same mirror as an NDI source named "Lifepoint Screen Display"
-let ndiTimer = null;
-function ndiNote(msg) { $('ndiNote').hidden = !msg; $('ndiNote').textContent = msg || ''; }
-
-async function ndiSet(on) {
-  clearInterval(ndiTimer);
-  mirror.ndi = false;
-  $('ndiToggle').checked = false;
-  store.set('ndiOn', on);
-  if (!window.output) return;
-  if (!on) { await window.output.ndiStop(); ndiNote(''); return; }
-  const r = await window.output.ndiStart();
-  if (!r.ok) { ndiNote(r.error); return; }
-  mirror.ndi = true;
-  $('ndiToggle').checked = true;
-  const tick = async () => {
-    const s = await window.output.ndiStatus();
-    ndiNote(s.clients ? `Publishing — ${s.clients} connection${s.clients === 1 ? '' : 's'}` : `Publishing as "${s.name}"`);
-  };
-  tick();
-  ndiTimer = setInterval(tick, 2000);
-}
-$('ndiToggle').onchange = e => ndiSet(e.target.checked);
 
 (async function initOutput() {
   if (!window.output) { $('outputSection').hidden = true; return; }
   const sy = await window.output.syphonAvailable();
-  if (!sy.ok && !/Mac/.test(navigator.userAgent)) $('syphonRow').hidden = true;
-  else if (!sy.ok) { $('syphonToggle').disabled = true; syphonNote(sy.error); }
-  else if (store.get('syphonOn', false)) syphonSet(true);
+  const mac = /Mac/.test(navigator.userAgent);
+  outAvail.syphon = sy.ok;
+  if (!sy.ok && !mac) outAvail.syphonHide = true;
+  else if (!sy.ok) outAvail.syphonError = sy.error;
   const nd = await window.output.ndiAvailable();
-  if (!nd.ok) { $('ndiToggle').disabled = true; ndiNote(nd.error); }
-  else if (store.get('ndiOn', false)) ndiSet(true);
+  outAvail.ndi = nd.ok;
+  if (!nd.ok) outAvail.ndiError = nd.error;
   window.output.onReady(outSendState);
-  window.output.onClosed(() => { mirror.target = null; $('outputSelect').value = ''; store.set('outTarget', ''); outStatus(''); });
+  window.output.onClosed(() => {
+    if (mirror.target && mirror.target !== 'ndi' && mirror.target !== 'syphon') {
+      clearInterval(publishTimer);
+      publishTimer = null;
+      mirror.target = null;
+      $('outputSelect').value = '';
+      store.set('outTarget', '');
+      outStatus('');
+      outNote('');
+    }
+  });
   window.output.onDisplays(list => outRenderDisplays(list));
   outRenderDisplays(await window.output.displays());
-  const saved = store.get('outTarget', '');
+  let saved = store.get('outTarget', '');
+  if (!saved) {
+    if (outAvail.ndi && store.get('ndiOn', false)) saved = 'ndi';
+    else if (outAvail.syphon && store.get('syphonOn', false)) saved = 'syphon';
+  }
+  if (store.get('ndiOn', false) || store.get('syphonOn', false)) {
+    store.set('ndiOn', false);
+    store.set('syphonOn', false);
+  }
   if (saved && $('outputSelect').value === saved) outSet(saved);
 })();
 $('outputSelect').onchange = e => outSet(e.target.value);

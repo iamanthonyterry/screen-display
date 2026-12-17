@@ -6,7 +6,8 @@
 <style>
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
-#stage { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000; overflow: hidden; }
+html.ndiFrame, html.ndiFrame body { background: transparent; }
+#stage { position: fixed; left: 0; top: 0; background: #000; overflow: hidden; }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 #ink { position: absolute; inset: 0; transition: opacity .25s; }
 #ink.hidden { opacity: 0; }
@@ -29,6 +30,8 @@ const committed = $('committed'), live = $('live');
 const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
 
 let view = { w: 16, h: 9 };
+let area = { w: 1, h: 1, frac: 1, side: 'left' }; // full main-window size and the drawing-area strip in it
+let ndiFrame = false; // NDI output: full frame with the strip placed in position, rest transparent
 let strokes = [], active = new Map(), hidden = false;
 let camId = null, stream = null, camOn = false;
 
@@ -86,10 +89,20 @@ function scheduleLive() {
 }
 
 function layout() {
-  const r = view.w / view.h;
-  let w = innerWidth, h = w / r;
-  if (h > innerHeight) { h = innerHeight; w = h * r; }
-  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  let w, h, x, y;
+  if (ndiFrame) {
+    const frac = Math.min(1, Math.max(0, area.frac || 1));
+    w = innerWidth * frac; h = innerHeight;
+    x = frac >= 1 ? 0 : area.side === 'right' ? innerWidth - w : area.side === 'center' ? (innerWidth - w) / 2 : 0;
+    y = 0;
+  } else {
+    const r = view.w / view.h;
+    w = innerWidth; h = w / r;
+    if (h > innerHeight) { h = innerHeight; w = h * r; }
+    x = (innerWidth - w) / 2; y = (innerHeight - h) / 2;
+  }
+  stage.style.left = Math.round(x) + 'px'; stage.style.top = Math.round(y) + 'px';
+  stage.style.width = Math.round(w) + 'px'; stage.style.height = Math.round(h) + 'px';
   const dpr = window.devicePixelRatio || 1;
   for (const c of [committed, live]) { c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(h * dpr)); }
   redraw();
@@ -132,6 +145,7 @@ function setHidden(h) { hidden = h; $('ink').classList.toggle('hidden', h); }
 
 function onState(m) {
   view = m.view;
+  if (m.area) area = m.area;
   strokes = []; active = new Map();
   for (const s of m.strokes) {
     const o = { id: s.id, c: s.c, w: s.w, a: s.a, cap: s.cap, g: s.g || 0, e: s.e, p: s.p };
@@ -145,6 +159,8 @@ function onMessage(m) {
   switch (m.t) {
     case 'state': onState(m); break;
     case 'view': view = { w: m.w, h: m.h }; layout(); break;
+    case 'area': area = { w: m.w, h: m.h, frac: m.frac, side: m.side }; layout(); break;
+    case 'ndiFrame': ndiFrame = true; document.documentElement.classList.add('ndiFrame'); layout(); break;
     case 'bg': camId = m.cam || null; applyBg(m); break;
     case 'hidden': setHidden(m.v); break;
     case 'ss': {
