@@ -36,11 +36,14 @@ function start(name) {
 
 // bgra: tightly packed BGRA, top row first (Electron's NativeImage.toBitmap layout)
 function publish(bgra, width, height) {
-  if (!server || !width || !height) return;
+  if (!server || !width || !height) return false;
   try {
     const data = new Uint8ClampedArray(bgra.buffer, bgra.byteOffset, width * height * 4);
     server.publishImageData(data, { x: 0, y: 0, width, height }, { width, height }, true);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function hasClients() {

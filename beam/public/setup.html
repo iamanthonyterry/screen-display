@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Join the light show</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="phone">
+    <h1>Join the light show</h1>
+    <p class="sub" id="sub">Checking this phone...</p>
+
+    <div id="steps" hidden>
+      <div class="setup-step">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <strong>Install the certificate</strong>
+          <p class="note">The phone needs this before it will give the camera to the page.</p>
+          <a href="/ca.crt" download><button class="bigstart" style="font-size:17px;padding:16px">Install certificate</button></a>
+        </div>
+      </div>
+
+      <div class="setup-step">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <strong>Turn it on</strong>
+          <p class="note" id="ios-steps" hidden>
+            Settings &rarr; <b>Profile Downloaded</b> &rarr; Install &rarr; Install.<br />
+            Then Settings &rarr; General &rarr; About &rarr; <b>Certificate Trust Settings</b> &rarr; turn on
+            <b>Lifepoint Beam Test CA</b>.
+          </p>
+          <p class="note" id="android-steps" hidden>
+            Settings &rarr; Security &rarr; More security settings &rarr; Encryption &amp; credentials &rarr;
+            <b>Install a certificate</b> &rarr; CA certificate &rarr; Install anyway. Pick the file you just downloaded.
+          </p>
+          <p class="note" id="other-steps" hidden>
+            Open your phone settings and trust the certificate named <b>Lifepoint Beam Test CA</b>.
+          </p>
+        </div>
+      </div>
+
+      <div class="setup-step">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <strong>Open the show</strong>
+          <div class="status" id="secure-status">Checking the secure page...</div>
+          <button class="bigstart" id="go" style="font-size:17px;padding:16px">Open the light show</button>
+          <button class="small" id="recheck">Check again</button>
+        </div>
+      </div>
+
+      <p class="note">You only do this once on each phone. After that, the same code opens the show straight away.</p>
+    </div>
+  </div>
+
+  <script type="module" src="/setup.js"></script>
+</body>
+</html>

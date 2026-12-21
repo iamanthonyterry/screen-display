@@ -3,7 +3,7 @@
 // 30 fps timer resends the newest frame so receivers keep getting video even when the
 // picture does not change. Loaded lazily so a missing native library just reports unavailable.
 let grandi = null, loading = null, sender = null, timer = null;
-let latest = null, sending = false, error = '', name = 'Lifepoint Screen Display';
+let latest = null, sending = false, error = '', name = 'Lifepoint Canvas';
 const FPS = 30;
 
 async function load() {

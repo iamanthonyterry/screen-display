@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Lifepoint Screen Display</title>
+<title>Lifepoint Screen Display — Canvas</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -29,7 +29,7 @@
 
   <aside id="panel" hidden>
     <header>
-      <strong class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Screen Display</strong>
+      <strong class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Canvas</strong>
       <button id="closePanel">✕</button>
     </header>
 
@@ -37,7 +37,6 @@
       <button data-tab="screen" class="active" role="tab">Screen</button>
       <button data-tab="pens" role="tab">Pens</button>
       <button data-tab="remote" id="remoteTab" role="tab">Remote</button>
-      <button data-tab="output" role="tab">Output</button>
       <button data-tab="controls" role="tab">Controls</button>
     </nav>
 
@@ -95,20 +94,6 @@
       <label>Show notification text <input id="notifyToggle" type="checkbox"></label>
     </section>
 
-    <section class="tabPane" data-tab="output">
-      <h3>Output <span id="outputStatus"></span></h3>
-      <label>Send to <select id="outputSelect"></select></label>
-      <label id="ndiSizeRow">NDI size
-        <select id="ndiSize">
-          <option value="1280x720">1280 × 720</option>
-          <option value="1920x1080">1920 × 1080 (Full HD)</option>
-          <option value="3840x2160">3840 × 2160 (4K)</option>
-        </select>
-      </label>
-      <small id="outputNote" hidden></small>
-      <small>Mirrors the drawing area (video + ink, no controls) full screen on another display, in a preview window, or sends it as NDI or Syphon. Press Esc on a display to close it. One output runs at a time.</small>
-    </section>
-
     <section class="tabPane" data-tab="pens">
       <h3>Pens</h3>
       <div id="pens"></div>
@@ -140,16 +125,6 @@
       </div>
     </section>
 
-    <section class="tabPane" data-tab="output">
-      <h3>Updates</h3>
-      <div class="row">
-        <span id="updateStatus">Version —</span>
-      </div>
-      <div class="row">
-        <button id="updateBtn">Check for updates</button>
-      </div>
-    </section>
-
     <section class="tabPane" data-tab="controls">
       <h3>Actions</h3>
       <div class="row">
@@ -172,6 +147,6 @@
     </div>
   </aside>
 
-  <script src="app.js"></script>
+  <script src="canvas.js"></script>
 </body>
 </html>

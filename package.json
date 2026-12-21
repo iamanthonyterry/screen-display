@@ -1,7 +1,7 @@
 {
   "name": "screen-display",
-  "version": "1.0.10",
-  "description": "Full-screen video overlay with drawing and MIDI control",
+  "version": "1.1.0",
+  "description": "Canvas drawing and Beam phone light show with shared NDI, Syphon and display outputs",
   "main": "main.js",
   "author": "Roses as Humans",
   "scripts": {
@@ -10,23 +10,33 @@
     "release:win": "electron-builder --win nsis --x64 --publish always",
     "build:mac": "electron-builder --mac dmg zip --universal",
     "release:mac": "electron-builder --mac dmg zip --universal --publish always",
-    "setup": "node scripts/setup.js"
+    "setup": "node scripts/setup.js",
+    "test:beam": "electron beam/test/beam.test.cjs"
   },
   "build": {
     "appId": "com.screendisplay.app",
     "productName": "Lifepoint Screen Display",
     "icon": "build/icon.png",
+    "afterPack": "scripts/after-pack.cjs",
     "files": [
       "main.js",
       "preload.js",
-      "remote-server.js",
-      "remote.html",
-      "output.html",
-      "index.html",
-      "app.js",
+      "home.html",
+      "home.js",
+      "home.css",
+      "canvas.html",
+      "canvas.js",
       "style.css",
+      "output.html",
+      "remote.html",
+      "remote-server.js",
       "syphon.js",
       "ndi.js",
+      "beam/**",
+      "!beam/certs/**",
+      "!beam/test/**",
+      "!beam/scripts/**",
+      "!beam/results.json",
       "!node_modules/node-syphon/dist/Frameworks/**"
     ],
     "directories": {
@@ -55,7 +65,8 @@
       "artifactName": "LifepointScreenDisplay-${version}-mac.${ext}",
       "extendInfo": {
         "NSCameraUsageDescription": "Lifepoint Screen Display uses video inputs such as cameras and capture devices.",
-        "NSMicrophoneUsageDescription": "Lifepoint Screen Display uses audio inputs for video sources."
+        "NSMicrophoneUsageDescription": "Lifepoint Screen Display uses audio inputs for video sources.",
+        "NSLocalNetworkUsageDescription": "Lifepoint Screen Display uses the local network to find and connect to phones on the same Wi-Fi and to send NDI and Syphon."
       },
       "extraFiles": [
         {
@@ -67,19 +78,24 @@
     },
     "npmRebuild": false,
     "asarUnpack": [
-      "node_modules/node-syphon/dist/bin/**",
-      "node_modules/grandi/**",
-      "node_modules/@grandi/**"
+      "beam/make-cert.sh",
+      "**/node_modules/node-syphon/dist/bin/**",
+      "**/node_modules/grandi/**",
+      "**/node_modules/@grandi/**",
+      "**/node_modules/sharp/**",
+      "**/node_modules/@img/**"
     ]
   },
   "devDependencies": {
-    "electron": "^33.0.0",
+    "electron": "^45.8.2",
     "electron-builder": "^25.1.8"
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
     "grandi": "^2.0.2",
+    "qrcode": "^1.5.4",
     "qrcode-generator": "^2.0.4",
+    "sharp": "^0.35.6",
     "ws": "^8.22.0"
   },
   "optionalDependencies": {

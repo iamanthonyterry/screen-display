@@ -1,2 +1,4 @@
 node_modules/
 dist/
+beam/certs/
+beam/results.json

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Lifepoint Beam</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="flash"></div>
+
+  <!-- The phone shows only this. The camera, the clock and the light work
+       without a tap. The button appears only if the camera cannot open. -->
+  <div class="splash">
+    <h1><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Beam</h1>
+    <button class="bigstart" id="recover" hidden>Tap to start the camera</button>
+  </div>
+
+  <!-- Team picker: the phone shows the team it was dealt. -->
+  <div class="mode-view" id="team-view" hidden>
+    <div class="player-name" id="team-player" hidden></div>
+    <div class="mode-kicker">Your team</div>
+    <div class="team-badge" id="team-badge">?</div>
+    <div class="team-name" id="team-name">Waiting for teams</div>
+    <div class="mode-note" id="team-note">The host will pick teams soon.</div>
+  </div>
+
+  <!-- Quiz: the question, the answers and this phone's score. -->
+  <div class="mode-view" id="quiz-view" hidden>
+    <div class="quiz-head">
+      <span class="mode-kicker">Quiz</span>
+      <span id="quiz-progress"></span>
+    </div>
+    <div class="player-name" id="quiz-player" hidden></div>
+    <div class="quiz-question" id="quiz-question">Waiting for the quiz to start.</div>
+    <div class="quiz-options" id="quiz-options"></div>
+    <div class="quiz-result" id="quiz-result"></div>
+    <div class="quiz-score" id="quiz-score"></div>
+  </div>
+
+  <!-- Small and out of the way. A hidden video element makes some browsers send
+       a smaller picture, so it stays on the page at two pixels. -->
+  <video class="selfview sink" id="selfview" autoplay muted playsinline></video>
+
+  <script type="module" src="/join.js"></script>
+</body>
+</html>
