@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('launcher', {
   closeCanvas: () => ipcRenderer.invoke('launcher:close-canvas'),
   openBeam: () => ipcRenderer.invoke('launcher:open-beam'),
   closeBeam: () => ipcRenderer.invoke('launcher:close-beam'),
+  openDashboard: () => ipcRenderer.invoke('launcher:open-dashboard'),
+  closeDashboard: () => ipcRenderer.invoke('launcher:close-dashboard'),
   displays: () => ipcRenderer.invoke('launcher:displays'),
   status: () => ipcRenderer.invoke('launcher:status'),
   setCanvasOutput: target => ipcRenderer.invoke('launcher:set-canvas-output', target),

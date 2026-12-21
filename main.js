@@ -18,10 +18,17 @@ const BEAM_HTTP_PORT = Number(process.env.PORT_HTTP || 8080);
 const BEAM_CONSOLE_URL = `http://127.0.0.1:${BEAM_HTTP_PORT}/console`;
 const NDI_SIZES = { '720': { w: 1280, h: 720 }, '1080': { w: 1920, h: 1080 }, '4k': { w: 3840, h: 2160 } };
 const HEADLESS = process.argv.includes('--hidden');
+const APP_NAME = 'Lifepoint Screen Display';
+const APP_ICON = path.join(__dirname, 'build', 'icon.png');
+
+// Use the product name and icon also when the app runs from source (npm start).
+app.setName(APP_NAME);
+if (process.platform === 'win32') app.setAppUserModelId('com.screendisplay.app');
 
 let homeWin = null;
 let canvasWin = null; // the Canvas app (was Screen Display): drawing, MIDI, remote, output source
 let beamWin = null; // the Beam dashboard, served by the Beam server on 127.0.0.1:8080
+let dashboardWin = null; // the Dashboard app: live status of the apps and outputs
 let beamServer = null;
 let beamOpening = null; // promise while the Beam server and window start
 let beamQuitting = false;
@@ -69,12 +76,42 @@ function createHomeWindow() {
     show: !HEADLESS,
     backgroundColor: '#0b0d10',
     autoHideMenuBar: true,
-    title: 'Lifepoint Screen Display',
+    title: APP_NAME,
+    icon: APP_ICON,
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
   homeWin.setMenuBarVisibility(false);
   homeWin.loadFile(path.join(__dirname, 'home.html'));
   homeWin.on('closed', () => { homeWin = null; });
+}
+
+// ---------- Dashboard window ----------
+function createDashboardWindow() {
+  if (dashboardWin) {
+    if (dashboardWin.isMinimized()) dashboardWin.restore();
+    dashboardWin.show();
+    dashboardWin.focus();
+    return dashboardWin;
+  }
+  dashboardWin = new BrowserWindow({
+    width: 820,
+    height: 680,
+    minWidth: 560,
+    minHeight: 460,
+    show: !HEADLESS,
+    backgroundColor: '#0b0d10',
+    autoHideMenuBar: true,
+    title: `${APP_NAME} — Dashboard`,
+    icon: APP_ICON,
+    webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') },
+  });
+  dashboardWin.setMenuBarVisibility(false);
+  dashboardWin.loadFile(path.join(__dirname, 'dashboard.html'));
+  dashboardWin.on('closed', () => {
+    dashboardWin = null;
+    sendState();
+  });
+  return dashboardWin;
 }
 
 function beamSupport() {
@@ -91,7 +128,7 @@ function beamSupport() {
 
 function launcherState() {
   const support = beamSupport();
-  return { canvas: Boolean(canvasWin), beam: Boolean(beamWin), beamAvailable: support.ok, beamReason: support.reason };
+  return { canvas: Boolean(canvasWin), beam: Boolean(beamWin), dashboard: Boolean(dashboardWin), beamAvailable: support.ok, beamReason: support.reason };
 }
 function sendState() {
   send(homeWin, 'launcher:state', launcherState());
@@ -111,7 +148,8 @@ function createCanvasWindow() {
     show: !HEADLESS,
     backgroundColor: '#000000',
     autoHideMenuBar: true,
-    title: 'Lifepoint Screen Display — Canvas',
+    title: `${APP_NAME} — Canvas`,
+    icon: APP_ICON,
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
   canvasWin.setMenuBarVisibility(false);
@@ -148,7 +186,7 @@ function closeOutput() {
 function openOutput(target) {
   closeOutput();
   const base = {
-    backgroundColor: '#000000', show: false, autoHideMenuBar: true, title: 'Lifepoint Canvas Output',
+    backgroundColor: '#000000', show: false, autoHideMenuBar: true, title: 'Lifepoint Canvas Output', icon: APP_ICON,
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   };
   let w;
@@ -486,7 +524,8 @@ function createBeamWindow() {
     show: !HEADLESS,
     backgroundColor: '#0b0d10',
     autoHideMenuBar: true,
-    title: 'Lifepoint Screen Display — Beam',
+    title: `${APP_NAME} — Beam`,
+    icon: APP_ICON,
     webPreferences: {
       preload: path.join(BEAM_DIR, 'electron', 'preload.cjs'),
       contextIsolation: true,
@@ -624,6 +663,12 @@ ipcMain.handle('launcher:close-beam', () => new Promise(resolve => {
   beamWin.once('closed', () => resolve(launcherState()));
   beamWin.close();
 }));
+ipcMain.handle('launcher:open-dashboard', () => { createDashboardWindow(); return launcherState(); });
+ipcMain.handle('launcher:close-dashboard', () => new Promise(resolve => {
+  if (!dashboardWin) return resolve(launcherState());
+  dashboardWin.once('closed', () => resolve(launcherState()));
+  dashboardWin.close();
+}));
 ipcMain.handle('launcher:displays', () => listDisplays());
 ipcMain.handle('launcher:status', () => getStatus());
 ipcMain.handle('launcher:set-canvas-output', (_e, target) => setCanvasOutput(target));
@@ -679,6 +724,7 @@ function setupUpdater() {
 // ---------- app start ----------
 app.whenReady().then(() => {
   loadSettings();
+  if (!app.isPackaged && process.platform === 'darwin' && app.dock) app.dock.setIcon(APP_ICON);
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(ALLOWED.has(perm)));
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => ALLOWED.has(perm));
   setupUpdater();

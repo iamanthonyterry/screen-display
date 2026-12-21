@@ -40,3 +40,5 @@ section > .hint { margin-top: 10px; }
 .checks { display: flex; gap: 18px; margin: 4px 0 8px; }
 .checks label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 .status { min-height: 1.4em; color: var(--text); font-size: 13px; margin: 4px 0 0; }
+.dashCard h3 { display: flex; align-items: center; gap: 10px; }
+.dashCard p { min-height: 0; }

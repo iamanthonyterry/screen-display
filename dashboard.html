@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lifepoint Screen Display — Dashboard</title>
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      Dashboard
+    </div>
+    <div class="updates">
+      <span id="version">Version —</span>
+      <span id="clock"></span>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>Apps and outputs</h2>
+      <div class="cards">
+        <article class="card dashCard">
+          <h3>Canvas <span class="badge" id="canvasBadge">Closed</span></h3>
+          <p id="canvasOutput">Canvas is closed.</p>
+          <p class="status" id="canvasNote"></p>
+        </article>
+        <article class="card dashCard">
+          <h3>Beam <span class="badge" id="beamBadge">Closed</span></h3>
+          <p id="beamOutput">Beam is closed.</p>
+          <p class="status" id="beamNote"></p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Settings</h2>
+      <div class="outBlock">
+        <div class="field"><span>NDI size</span><strong id="ndiSize">—</strong></div>
+        <div class="field"><span>Displays</span><span id="displayCount">—</span></div>
+        <p class="status" id="displayList"></p>
+      </div>
+    </section>
+  </main>
+
+  <script src="dashboard.js"></script>
+</body>
+</html>

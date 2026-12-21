@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-let state = { canvas: false, beam: false };
+let state = { canvas: false, beam: false, dashboard: false };
 let displays = [];
 let avail = { syphon: false, syphonHide: false, syphonError: '', ndi: false, ndiError: '' };
 let canvasTarget = '';
@@ -24,6 +24,10 @@ function renderState() {
   const hint = $('beamHint');
   hint.hidden = available;
   hint.textContent = available ? '' : (state.beamReason || 'Beam is not available on this computer.');
+  $('dashboardState').textContent = state.dashboard ? 'Open' : 'Closed';
+  $('dashboardState').classList.toggle('ok', !!state.dashboard);
+  $('dashboardOpen').textContent = state.dashboard ? 'Show Dashboard' : 'Open Dashboard';
+  $('dashboardClose').hidden = !state.dashboard;
 }
 
 function renderCanvasTargets() {
@@ -105,7 +109,7 @@ $('beamOpen').onclick = async () => {
     const r = await window.launcher.openBeam();
     if (r) {
       const keep = { beamAvailable: state.beamAvailable, beamReason: state.beamReason };
-      state = { canvas: r.canvas, beam: r.beam, ...keep };
+      state = { canvas: r.canvas, beam: r.beam, dashboard: r.dashboard, ...keep };
       if (r.ok === false && r.error) { beamError = r.error; beamErrorAt = Date.now(); }
     }
   } finally {
@@ -115,6 +119,8 @@ $('beamOpen').onclick = async () => {
   }
 };
 $('beamClose').onclick = async () => { state = await window.launcher.closeBeam(); renderState(); poll(); };
+$('dashboardOpen').onclick = async () => { state = await window.launcher.openDashboard(); renderState(); poll(); };
+$('dashboardClose').onclick = async () => { state = await window.launcher.closeDashboard(); renderState(); poll(); };
 
 // ---------- outputs ----------
 $('ndiSize').onchange = async e => {
