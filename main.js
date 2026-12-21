@@ -28,7 +28,6 @@ if (process.platform === 'win32') app.setAppUserModelId('com.screendisplay.app')
 let homeWin = null;
 let canvasWin = null; // the Canvas app (was Screen Display): drawing, MIDI, remote, output source
 let beamWin = null; // the Beam dashboard, served by the Beam server on 127.0.0.1:8080
-let dashboardWin = null; // the Dashboard app: live status of the apps and outputs
 let beamServer = null;
 let beamOpening = null; // promise while the Beam server and window start
 let beamQuitting = false;
@@ -85,35 +84,6 @@ function createHomeWindow() {
   homeWin.on('closed', () => { homeWin = null; });
 }
 
-// ---------- Dashboard window ----------
-function createDashboardWindow() {
-  if (dashboardWin) {
-    if (dashboardWin.isMinimized()) dashboardWin.restore();
-    dashboardWin.show();
-    dashboardWin.focus();
-    return dashboardWin;
-  }
-  dashboardWin = new BrowserWindow({
-    width: 820,
-    height: 680,
-    minWidth: 560,
-    minHeight: 460,
-    show: !HEADLESS,
-    backgroundColor: '#0b0d10',
-    autoHideMenuBar: true,
-    title: `${APP_NAME} — Dashboard`,
-    icon: APP_ICON,
-    webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') },
-  });
-  dashboardWin.setMenuBarVisibility(false);
-  dashboardWin.loadFile(path.join(__dirname, 'dashboard.html'));
-  dashboardWin.on('closed', () => {
-    dashboardWin = null;
-    sendState();
-  });
-  return dashboardWin;
-}
-
 function beamSupport() {
   if (process.platform !== 'win32') return { ok: true, reason: '' };
   const dir = beamCertDir();
@@ -128,7 +98,7 @@ function beamSupport() {
 
 function launcherState() {
   const support = beamSupport();
-  return { canvas: Boolean(canvasWin), beam: Boolean(beamWin), dashboard: Boolean(dashboardWin), beamAvailable: support.ok, beamReason: support.reason };
+  return { canvas: Boolean(canvasWin), beam: Boolean(beamWin), beamAvailable: support.ok, beamReason: support.reason };
 }
 function sendState() {
   send(homeWin, 'launcher:state', launcherState());
@@ -662,12 +632,6 @@ ipcMain.handle('launcher:close-beam', () => new Promise(resolve => {
   if (!beamWin) return resolve(launcherState());
   beamWin.once('closed', () => resolve(launcherState()));
   beamWin.close();
-}));
-ipcMain.handle('launcher:open-dashboard', () => { createDashboardWindow(); return launcherState(); });
-ipcMain.handle('launcher:close-dashboard', () => new Promise(resolve => {
-  if (!dashboardWin) return resolve(launcherState());
-  dashboardWin.once('closed', () => resolve(launcherState()));
-  dashboardWin.close();
 }));
 ipcMain.handle('launcher:displays', () => listDisplays());
 ipcMain.handle('launcher:status', () => getStatus());
