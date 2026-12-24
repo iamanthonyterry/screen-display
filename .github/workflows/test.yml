@@ -1,0 +1,32 @@
+name: Tests
+
+on:
+  pull_request:
+  workflow_call: # build.yml runs this before it builds
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run setup
+      - run: pnpm run test:units
+      # Beam needs its own certificate on Windows, so the app and Beam tests run on the Mac only.
+      - if: ${{ runner.os == 'macOS' }}
+        run: pnpm run test:app
+      - if: ${{ runner.os == 'macOS' }}
+        run: pnpm run test:beam

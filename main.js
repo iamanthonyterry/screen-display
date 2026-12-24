@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, ipcMain, screen, dialog, shell } = require('electron');
+const { app, BrowserWindow, session, ipcMain, screen, dialog, shell, powerSaveBlocker } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn, spawnSync } = require('child_process');
 const http = require('http');
@@ -26,6 +26,17 @@ app.setName(APP_NAME);
 // v1.0.x saved its settings under the package name. Keep that folder, so an update keeps them.
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'screen-display'));
 if (process.platform === 'win32') app.setAppUserModelId('com.screendisplay.app');
+
+// Two copies would fight over the ports, the settings and the NDI names. A second
+// start only brings the first copy to the front.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => {
+  if (HEADLESS) return;
+  if (!homeWin) return createHomeWindow();
+  if (homeWin.isMinimized()) homeWin.restore();
+  homeWin.show();
+  homeWin.focus();
+});
 
 let homeWin = null;
 let canvasWin = null; // the Canvas app (was Screen Display): drawing, MIDI, remote, output source
@@ -103,7 +114,16 @@ function launcherState() {
   const support = beamSupport();
   return { canvas: Boolean(canvasWin), beam: Boolean(beamWin), beamAvailable: support.ok, beamReason: support.reason };
 }
+// Keep the display and the laptop awake while Canvas or Beam is open.
+let awakeId = null;
+function keepAwake() {
+  const want = Boolean(canvasWin || beamWin);
+  if (want === (awakeId !== null)) return;
+  if (want) awakeId = powerSaveBlocker.start('prevent-display-sleep');
+  else { powerSaveBlocker.stop(awakeId); awakeId = null; }
+}
 function sendState() {
+  keepAwake();
   send(homeWin, 'launcher:state', launcherState());
 }
 
@@ -432,8 +452,8 @@ function startBeamServer() {
   beamServerReady = false;
   const child = spawn(process.execPath, [path.join(BEAM_DIR, 'server.mjs')], {
     cwd: app.getPath('userData'),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', BEAM_CERT_DIR: beamCertDir() },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', BEAM_CERT_DIR: beamCertDir(), BEAM_STOP_WITH_PARENT: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'], // stdin closes if this app dies, and the server then stops
   });
   beamServer = child;
   child.stdout.on('data', d => process.stdout.write(`[beam] ${d}`));

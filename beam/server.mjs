@@ -40,7 +40,7 @@ const CERT_FILE = certFile(CERT_DIR);
 const KEY_FILE = keyFile(CERT_DIR);
 const HTTP_PORT = Number(process.env.PORT_HTTP || 8080);
 const HTTPS_PORT = Number(process.env.PORT_HTTPS || 8443);
-const LAN_IP = pickIp();
+let LAN_IP = pickIp(); // followNetwork() changes this when the laptop joins another network
 const scrypt = promisify(scryptCallback);
 
 // Public-domain HTTPS uses a configured domain and a certificate from a public
@@ -54,15 +54,20 @@ const PUBLIC_DOMAIN = PUBLIC_SETTING.domain;
 const PUBLIC_HTTPS = Boolean(PUBLIC_DOMAIN);
 const HTTPS_PORT_SUFFIX = HTTPS_PORT === 443 ? '' : `:${HTTPS_PORT}`;
 const PUBLIC_JOIN_URL = PUBLIC_HTTPS ? `https://${PUBLIC_DOMAIN}${HTTPS_PORT_SUFFIX}/join` : '';
-const JOIN_URL = PUBLIC_HTTPS ? PUBLIC_JOIN_URL : `https://${LAN_IP}:${HTTPS_PORT}/join`;
-const SETUP_URL = PUBLIC_HTTPS ? PUBLIC_JOIN_URL : `http://${LAN_IP}:${HTTP_PORT}/join`;
+const joinUrl = () => (PUBLIC_HTTPS ? PUBLIC_JOIN_URL : `https://${LAN_IP}:${HTTPS_PORT}/join`);
+const setupUrl = () => (PUBLIC_HTTPS ? PUBLIC_JOIN_URL : `http://${LAN_IP}:${HTTP_PORT}/join`);
 
 // Addresses that belong to this laptop. The first host PIN may only be set from
 // one of them, so a guest on the Wi-Fi cannot lock the dashboard first.
-const LOCAL_ADDRS = new Set(['127.0.0.1', '::1']);
-for (const addrs of Object.values(os.networkInterfaces())) {
-  for (const a of addrs || []) if (a.family === 'IPv4') LOCAL_ADDRS.add(a.address);
+const LOCAL_ADDRS = new Set();
+function readLocalAddrs() {
+  LOCAL_ADDRS.clear();
+  LOCAL_ADDRS.add('127.0.0.1').add('::1');
+  for (const addrs of Object.values(os.networkInterfaces())) {
+    for (const a of addrs || []) if (a.family === 'IPv4') LOCAL_ADDRS.add(a.address);
+  }
 }
+readLocalAddrs();
 const LOCAL_HOSTNAMES = new Set(['localhost', os.hostname().toLowerCase(), `${os.hostname().toLowerCase()}.local`]);
 
 const CLIENTS = new Map(); // id -> { id, ua, platform, caps, res|null, seen, index, name, group }
@@ -1069,8 +1074,8 @@ async function handle(req, res, scheme) {
       httpsPort: HTTPS_PORT,
       publicDomain: PUBLIC_DOMAIN,
       consoleUrl: `http://${LAN_IP}:${HTTP_PORT}/console`,
-      joinUrl: JOIN_URL,
-      setupUrl: SETUP_URL,
+      joinUrl: joinUrl(),
+      setupUrl: setupUrl(),
       settings: { ...settings },
       mode: beam.mode,
       teams: { count: beam.teams.count, names: [...beam.teams.names] },
@@ -1126,7 +1131,7 @@ async function handle(req, res, scheme) {
       domain: PUBLIC_DOMAIN,
       managedByEnv: PUBLIC_SETTING.source === 'BEAM_PUBLIC_DOMAIN',
       local: isLocalRequest(req) && isLocalHost(req),
-      joinUrl: JOIN_URL,
+      joinUrl: joinUrl(),
       certPresent: existsSync(CERT_FILE),
       keyPresent: existsSync(KEY_FILE),
     });
@@ -1866,13 +1871,33 @@ httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
     console.log(`  Public certificate: ${PUBLIC_DOMAIN} (no phone certificate install needed)\n`);
   } else {
     console.log(`  Certificate page:   http://${LAN_IP}:${HTTP_PORT}/install`);
-    console.log(`  Phone page:         ${JOIN_URL}\n`);
+    console.log(`  Phone page:         ${joinUrl()}\n`);
   }
 });
 
 httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
   console.log(`  Phone page is live on https port ${HTTPS_PORT}.\n`);
 });
+
+// The laptop can join another Wi-Fi while Beam is open. Then the join code and the
+// phone certificate must use the new address. The current address stays for as long
+// as the laptop has it, so plugging in a second network changes nothing.
+function followNetwork() {
+  readLocalAddrs();
+  if (process.env.HOST_IP || LOCAL_ADDRS.has(LAN_IP) && LAN_IP !== '127.0.0.1') return;
+  const next = pickIp();
+  if (next === LAN_IP || next === '127.0.0.1') return; // offline: wait for a network
+  LAN_IP = next;
+  if (!PUBLIC_HTTPS) {
+    ensureLeafCert();
+    httpsServer.setSecureContext({ cert: readFileSync(CERT_FILE), key: readFileSync(KEY_FILE) });
+  }
+  console.log(`\n  The laptop address is now ${LAN_IP}. Phones join at ${setupUrl()}\n`);
+  toConsoles('network', { lanIp: LAN_IP, joinUrl: joinUrl(), setupUrl: setupUrl() });
+}
+setInterval(() => {
+  try { followNetwork(); } catch (err) { logProcessError('Network check failed', err); }
+}, 3000).unref();
 
 // The NDI socket changes the feed, so it needs the same host cookie as the HTTP
 // controls whenever a PIN is set.
@@ -1950,3 +1975,9 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+// The desktop app holds our stdin open. If it is force-quit, stdin ends: stop too, so
+// the next start does not find an old server on the port.
+if (process.env.BEAM_STOP_WITH_PARENT) {
+  for (const out of [process.stdout, process.stderr]) out.on('error', () => {}); // nobody reads the log now
+  process.stdin.on('end', () => shutdown('app closed')).resume();
+}

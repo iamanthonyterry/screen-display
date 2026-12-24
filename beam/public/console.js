@@ -1266,8 +1266,7 @@ function qrMessage() {
   };
 }
 
-function sendQrToOutputs() {
-  const message = qrMessage();
+function sendToOutputs(message) {
   for (const rec of state.outputs) {
     try {
       rec.win.postMessage(message, '*');
@@ -1275,6 +1274,10 @@ function sendQrToOutputs() {
       /* window is gone */
     }
   }
+}
+
+function sendQrToOutputs() {
+  sendToOutputs(qrMessage());
 }
 
 function setQrMode(mode) {
@@ -3122,14 +3125,7 @@ function stageMessage() {
 }
 
 function pushStageToOutputs() {
-  const message = stageMessage();
-  for (const rec of state.outputs) {
-    try {
-      rec.win.postMessage(message, '*');
-    } catch {
-      /* window is gone */
-    }
-  }
+  sendToOutputs(stageMessage());
 }
 
 for (const b of appModeButtons) {
@@ -3154,6 +3150,13 @@ for (const b of appModeButtons) {
 
 // ---------- start ----------
 
+function showJoinCode(setupUrl) {
+  qrImage = new Image();
+  qrImage.src = `/qr?data=${encodeURIComponent(setupUrl)}&format=png&size=720`;
+  document.getElementById('join-url').textContent = setupUrl;
+  document.getElementById('qr-join').src = '/qr?data=' + encodeURIComponent(setupUrl);
+}
+
 async function startDashboard(given) {
   const info = given || (await (await fetch('/api/info', { cache: 'no-store' })).json());
   state.info = info;
@@ -3177,12 +3180,7 @@ async function startDashboard(given) {
   }
   setAppMode(info.mode || 'show');
   setJoinSteps(info);
-  if (!qrImage) {
-    qrImage = new Image();
-    qrImage.src = `/qr?data=${encodeURIComponent(info.setupUrl)}&format=png&size=720`;
-    document.getElementById('join-url').textContent = info.setupUrl;
-    document.getElementById('qr-join').src = '/qr?data=' + encodeURIComponent(info.setupUrl);
-  }
+  if (!qrImage) showJoinCode(info.setupUrl);
 
   const es = new EventSource('/api/events?console=1');
   consoleEvents = es;
@@ -3195,6 +3193,13 @@ async function startDashboard(given) {
     conn.textContent = 'reconnecting';
     conn.className = 'badge bad';
   };
+  es.addEventListener('network', (e) => {
+    const net = JSON.parse(e.data);
+    Object.assign(state.info, net);
+    showJoinCode(net.setupUrl);
+    sendToOutputs({ type: 'join-url', setupUrl: net.setupUrl });
+    toast('The Wi-Fi changed. Phones must scan the new code.');
+  });
   es.addEventListener('state', (e) => syncDevices(JSON.parse(e.data)));
   es.addEventListener('offer', (e) => onOffer(JSON.parse(e.data)));
   es.addEventListener('mode', (e) => setAppMode(JSON.parse(e.data).mode));

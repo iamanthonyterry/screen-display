@@ -1,6 +1,6 @@
 'use strict';
 
-// Read and rewrite the LC_UUID load command of a thin 64-bit Mach-O file.
+// Read and rewrite the LC_UUID load command of a 64-bit Mach-O file, thin or universal.
 // macOS Local Network privacy identifies an app by its main executable's
 // LC_UUID. Electron ships the same UUID in every app on one version, so a
 // packaged app must get its own UUID before signing. See electron/electron#55101.
@@ -10,6 +10,8 @@ const fs = require('node:fs');
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const LC_UUID = 0x1b;
+const FAT_MAGIC = 0xcafebabe;
+const CPU_NAMES = { 0x01000007: 'x64', 0x0100000c: 'arm64' };
 
 function findUuidOffset(buf) {
   if (buf.length < 32 || buf.readUInt32LE(0) !== MH_MAGIC_64) {
@@ -61,12 +63,27 @@ function setUuid(buf, uuid) {
   return buf;
 }
 
-function patchExecutable(file, uuid) {
-  const buf = fs.readFileSync(file);
-  const before = readUuid(buf);
-  setUuid(buf, uuid);
-  fs.writeFileSync(file, buf);
-  return { before, after: readUuid(fs.readFileSync(file)) };
+// The thin executables in a file, as views on the same memory: one for a thin
+// file, one for each CPU type in a universal file.
+function thinSlices(buf) {
+  if (buf.readUInt32BE(0) !== FAT_MAGIC) return [{ arch: CPU_NAMES[buf.readUInt32LE(4)], bytes: buf }];
+  return Array.from({ length: buf.readUInt32BE(4) }, (_, i) => {
+    const at = 8 + i * 20;
+    const start = buf.readUInt32BE(at + 8);
+    return { arch: CPU_NAMES[buf.readUInt32BE(at)], bytes: buf.subarray(start, start + buf.readUInt32BE(at + 12)) };
+  });
 }
 
-module.exports = { LC_UUID, findUuidOffset, readUuid, appUuid, setUuid, patchExecutable };
+function patchExecutable(file, appId) {
+  const buf = fs.readFileSync(file);
+  const changes = thinSlices(buf).map(({ arch, bytes }) => {
+    if (!arch) throw new Error('unexpected CPU type in the executable');
+    const before = readUuid(bytes);
+    setUuid(bytes, appUuid(appId, arch));
+    return { arch, before, after: readUuid(bytes) };
+  });
+  fs.writeFileSync(file, buf);
+  return changes;
+}
+
+module.exports = { LC_UUID, findUuidOffset, readUuid, appUuid, setUuid, thinSlices, patchExecutable };

@@ -25,14 +25,14 @@ pnpm start
 pnpm test
 ```
 
-This runs the Canvas Remote tests, the app tests (hidden, with a fake camera) and the Beam suite. It takes about two minutes. Run the app tests on a Mac.
+This runs the server tests, the app tests (hidden, with a fake camera) and the Beam suite. It takes about two minutes. Run the app tests on a Mac.
 
 ## Release
 
 1. Set the new version in `package.json` and merge to `main`.
 2. Push a matching tag, such as `v1.1.0`.
 
-GitHub Actions builds both apps and publishes the release only if both succeed. Installed apps update from it. The Mac app is signed and notarized; the Windows app is not signed.
+GitHub Actions runs the tests, builds both apps, and publishes the release only if everything succeeds. Installed apps update from it. The Mac app is signed and notarized; the Windows app is not signed.
 
 ## Where things are
 
