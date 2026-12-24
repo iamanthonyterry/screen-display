@@ -1,4 +1,4 @@
-// Lifepoint Beam - Phase 0 capability test.
+// Lifepoint Beam server.
 // Two servers:
 //   http  :8080  console on the laptop (no certificate warning) + certificate install page
 //   https :8443  phone page (phones need https before they give camera access)
@@ -1662,13 +1662,6 @@ async function handle(req, res, scheme) {
     return json(res, 200, { ok: true });
   }
 
-  if (route === '/api/results' && req.method === 'POST') {
-    const body = await readBody(req);
-    const file = path.join(HERE, 'results.json');
-    await writeFile(file, JSON.stringify({ savedAt: new Date().toISOString(), devices: body.devices || [] }, null, 2));
-    return json(res, 200, { ok: true, file });
-  }
-
   if (route === '/api/reset' && req.method === 'POST') {
     for (const entry of CLIENTS.values()) {
       if (entry.res) sseSend(entry.res, 'command', { action: 'reset' });
@@ -1866,7 +1859,7 @@ for (const srv of [httpServer, httpsServer]) {
 }
 
 httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
-  console.log(`\n  Lifepoint Beam - Phase 0 test\n`);
+  console.log(`\n  Lifepoint Beam\n`);
   console.log(`  Console (laptop):   http://${LAN_IP}:${HTTP_PORT}/console`);
   if (PUBLIC_HTTPS) {
     console.log(`  Phone page:         ${PUBLIC_JOIN_URL}`);

@@ -28,7 +28,7 @@ function makeIcns(iconPng, outIcns, tmpDir) {
 function ensureMacBundle() {
   if (process.platform !== 'darwin') return null;
   const electronApp = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app');
-  if (!fs.existsSync(electronApp)) throw new Error('Electron is not installed. Run npm run setup first.');
+  if (!fs.existsSync(electronApp)) throw new Error('Electron is not installed. Run pnpm run setup first.');
   const cacheDir = path.join(ROOT, 'node_modules', '.cache');
   const bundle = path.join(cacheDir, APP_NAME + '.app');
   const stampFile = path.join(cacheDir, 'lifepoint-dev-app.stamp');
