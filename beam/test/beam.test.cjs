@@ -1455,7 +1455,7 @@ async function checkDesktopServerRestart() {
       `  for (let i = 0; i < 50; i += 1) {`,
       `    try {`,
       `      const r = await home.webContents.executeJavaScript('window.launcher.openBeam()', true);`,
-      `      if (r && r.ok) return;`,
+      `      if (r && r.ok) { console.log('beam is open'); return; }`,
       `    } catch { /* page bridge not ready yet */ }`,
       `    await new Promise((r) => setTimeout(r, 200));`,
       `  }`,
@@ -1483,6 +1483,8 @@ async function checkDesktopServerRestart() {
       return false;
     }, 5000, 100);
     if (!found) throw new Error('desktop app server process not found');
+    // The app restarts only a server that it has seen working, so let it finish opening Beam.
+    if (!await waitFor(() => appLog.includes('beam is open'), 10000, 100)) throw new Error('Beam did not open');
 
     // Stop the server child without telling the app.
     process.kill(firstPid, 'SIGKILL');

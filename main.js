@@ -34,6 +34,7 @@ let beamServer = null;
 let beamOpening = null; // promise while the Beam server and window start
 let beamQuitting = false;
 let beamServerError = '';
+let beamServerReady = false; // the current server has answered at least once
 
 let outWin = null;
 let outTarget = null;
@@ -300,8 +301,17 @@ function stopCanvasOutput() {
   else if (prev) closeOutput();
 }
 
-async function setCanvasOutput(target) {
-  if (!canvasWin) return { ok: false, error: 'Open Canvas first' };
+// One change at a time: NDI takes a moment to start, and Canvas can close meanwhile.
+let canvasOutputJob = Promise.resolve();
+function setCanvasOutput(target) {
+  const job = canvasOutputJob.then(() => changeCanvasOutput(target));
+  canvasOutputJob = job.catch(() => {});
+  return job;
+}
+
+async function changeCanvasOutput(target) {
+  const win = canvasWin;
+  if (!win) return { ok: false, error: 'Open Canvas first' };
   const want = typeof target === 'string' ? target : '';
   if (want === canvasTarget) {
     if (want === 'ndi') { updateCanvasNote(); return { ok: true }; }
@@ -313,6 +323,10 @@ async function setCanvasOutput(target) {
   if (want === 'syphon') r = openSyphon();
   else if (want === 'ndi') r = await openNdi(NDI_SIZES[ndiSizeKey] || NDI_SIZES['1080']);
   else r = openOutput(want);
+  if (canvasWin !== win) {
+    closeNdi();
+    return { ok: false, error: 'Canvas was closed' };
+  }
   if (!r.ok) {
     canvasError = r.error || 'Could not start the output';
     canvasTarget = ''; canvasNote = '';
@@ -408,7 +422,7 @@ async function beamServerIsUp() { return Boolean(await fetchBeamInfo()); }
 async function waitForBeamServer(timeout = 25000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
-    if (await beamServerIsUp()) return true;
+    if (await beamServerIsUp()) { beamServerReady = true; return true; }
     if (!beamServer) return false;
     await new Promise(r => setTimeout(r, 250));
   }
@@ -417,6 +431,7 @@ async function waitForBeamServer(timeout = 25000) {
 
 function startBeamServer() {
   beamServerError = '';
+  beamServerReady = false;
   const child = spawn(process.execPath, [path.join(BEAM_DIR, 'server.mjs')], {
     cwd: app.getPath('userData'),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', BEAM_CERT_DIR: beamCertDir() },
@@ -433,13 +448,15 @@ function startBeamServer() {
     beamServer = null;
     if (signal) console.error(`[beam] server stopped by signal ${signal}`);
     else if (code) console.error(`[beam] server stopped with code ${code}`);
-    // The Beam window needs the server. Start it again after a short wait.
-    if (!beamQuitting && beamWin) {
+    // The Beam window and the phones need the server. Start it again after a short
+    // wait, but not if it never worked: opening Beam reports that error.
+    if (!beamQuitting && (beamWin || beamServerReady)) {
       console.error('[beam] restarting server in 1000 ms');
       setTimeout(async () => {
         if (beamQuitting || beamServer) return;
         if (await beamServerIsUp()) return;
         startBeamServer();
+        waitForBeamServer();
       }, 1000);
     }
   });
@@ -575,13 +592,16 @@ async function openBeamWindow() {
   return beamOpening;
 }
 
-// Main process -> Beam server API (outputs and status). Beam only listens on localhost.
-function beamApi(method, pathname) {
+// Main process -> Beam server API (outputs and status). With a host PIN set, this
+// uses the Beam window's unlock cookie, so it works only after that window is unlocked.
+async function beamApi(method, pathname) {
+  const [host] = await session.defaultSession.cookies.get({ url: BEAM_CONSOLE_URL, name: 'beam_host' });
+  const headers = host ? { Cookie: `beam_host=${host.value}` } : {};
   return new Promise(resolve => {
     const body = method === 'POST' ? '{}' : '';
     const req = http.request({
       host: '127.0.0.1', port: BEAM_HTTP_PORT, path: pathname, method,
-      headers: method === 'POST' ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {},
+      headers: method === 'POST' ? { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : headers,
     }, res => {
       let data = '';
       res.setEncoding('utf8');

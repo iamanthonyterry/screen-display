@@ -12,7 +12,7 @@
     "build:mac": "electron-builder --mac dmg zip --universal",
     "release:mac": "electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
-    "test": "node --test --test-timeout=15000 test/*.test.cjs && pnpm run test:beam",
+    "test": "node --test --test-timeout=15000 test/*.test.cjs && electron test/app.electron.cjs && pnpm run test:beam",
     "test:beam": "electron beam/test/beam.test.cjs"
   },
   "build": {

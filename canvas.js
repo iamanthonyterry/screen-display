@@ -169,10 +169,10 @@ committed.parentElement.addEventListener('pointermove', e => {
   const from = s.pts.length;
   for (const ev of (events.length ? events : [e])) {
     const last = s.pts[s.pts.length - 1];
-    const d = Math.hypot(ev.clientX - last.x, ev.clientY - last.y);
+    const pt = { x: ev.clientX - areaX, y: ev.clientY };
+    const d = Math.hypot(pt.x - last.x, pt.y - last.y);
     if (d < 1) continue;
     s.len += d;
-    const pt = { x: ev.clientX - areaX, y: ev.clientY };
     s.pts.push(pt);
     if (s.erase) eraseSegment(s, last, pt);
   }
@@ -685,8 +685,10 @@ renderWebOpts();
 // ---------- video ----------
 const video = $('video');
 let stream = null;
+let cameraRun = 0; // the newest startCamera call; older ones give their camera back
 
 async function startCamera(deviceId) {
+  const run = ++cameraRun;
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null;
   video.srcObject = null;
@@ -695,36 +697,48 @@ async function startCamera(deviceId) {
   $('noVideo').classList.toggle('off', bgMode !== 'camera');
   if (!deviceId || bgMode !== 'camera') return;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    const opened = await navigator.mediaDevices.getUserMedia({
       video: { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
       audio: false,
     });
+    if (run !== cameraRun) { opened.getTracks().forEach(t => t.stop()); return; }
+    stream = opened;
     video.srcObject = stream;
     rmtSyncTracks();
     $('noVideo').classList.add('off');
     store.set('cam', deviceId);
     outSyncBg();
   } catch (err) {
-    toast('Camera error: ' + err.name);
+    if (run === cameraRun) toast('Camera error: ' + err.name);
   }
 }
 
 async function listCameras() {
   const sel = $('camSelect');
-  try {
-    // A throwaway request is needed so device labels are populated.
-    const tmp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-    tmp.getTracks().forEach(t => t.stop());
-  } catch (err) {
-    sel.innerHTML = '<option>Camera access denied</option>';
-    return;
+  const find = async () => (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  let cams = await find();
+  if (!cams.some(c => c.label)) {
+    try {
+      // A throwaway request is needed so device labels are populated.
+      const tmp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      tmp.getTracks().forEach(t => t.stop());
+    } catch (err) {
+      sel.innerHTML = '<option>Camera access denied</option>';
+      return;
+    }
+    cams = await find();
   }
-  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  const current = sel.value;
   sel.innerHTML = '<option value="">— none —</option>';
   for (const c of cams) {
     const o = document.createElement('option');
     o.value = c.deviceId; o.textContent = c.label || 'Camera';
     sel.append(o);
+  }
+  // Another device came or went: leave a camera that is still live alone.
+  if (stream && stream.getVideoTracks()[0].readyState === 'live' && cams.some(c => c.deviceId === current)) {
+    sel.value = current;
+    return;
   }
   const saved = store.get('cam', null);
   const pick = cams.find(c => c.deviceId === saved) || cams.find(c => /ndi/i.test(c.label));
