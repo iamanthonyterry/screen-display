@@ -102,6 +102,14 @@ async function tryTorch(on) {
   }
 }
 
+// Try the camera light once and keep the answer for the whole show.
+async function testTorch() {
+  const worked = await tryTorch(true);
+  await sleep(250);
+  await tryTorch(false);
+  torchWorked = worked;
+}
+
 // iPhone does not report this correctly, so "unknown" is a real answer.
 function torchCapability() {
   try {
@@ -860,6 +868,11 @@ async function applySettings() {
   if (needCamera() && !stream) {
     try {
       await openCamera();
+      // This phone may have joined in a mode without the camera, so its light is untested.
+      if (!torchWorked) {
+        await testTorch();
+        report();
+      }
     } catch {
       /* camera stays closed until the host changes a setting */
     }
@@ -908,11 +921,7 @@ async function begin() {
     if (needCamera()) await openCamera();
 
     if (track) {
-      // Try the camera light once and keep the answer for the whole show.
-      const worked = await tryTorch(true);
-      await sleep(250);
-      await tryTorch(false);
-      torchWorked = worked;
+      await testTorch();
     } else {
       torchWorked = false;
     }
