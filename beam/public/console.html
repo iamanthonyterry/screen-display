@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lifepoint Beam - host</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app" id="app" hidden>
+    <header class="appbar">
+      <span class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Beam</span>
+      <span class="badge" id="conn">connecting</span>
+      <span class="spacer"></span>
+      <span class="badge" id="count">0 phones</span>
+      <button class="small" id="settings-button" title="Settings">Settings</button>
+      <button class="small" id="show-check">Show check</button>
+      <button class="small" id="host-lock">Lock</button>
+      <button class="primary" id="open-join">Add phones</button>
+    </header>
+
+    <main class="stage">
+      <div class="health" id="health" hidden>
+        <div class="health-list" id="health-list"></div>
+        <button class="small" id="prune-offline" hidden>Remove offline phones</button>
+      </div>
+      <div class="grid" id="grid"></div>
+      <div class="empty" id="empty">
+        <strong>No phones yet</strong>
+        <span>Tap Add phones, then scan the code.</span>
+      </div>
+    </main>
+
+    <aside class="side">
+      <section class="panel" id="mode-panel">
+        <h2>Mode</h2>
+        <div class="seg" id="app-mode" role="group" aria-label="App mode">
+          <button data-mode="show" class="on">Light show</button>
+          <button data-mode="teams">Team picker</button>
+          <button data-mode="quiz">Quiz</button>
+        </div>
+        <div class="hint" id="mode-hint">Phones blink on the beat and send the camera feed.</div>
+      </section>
+
+      <section class="panel" id="teams-panel" hidden>
+        <h2>Team picker</h2>
+        <div class="field-row">
+          <label>Teams <input id="team-count" type="number" min="2" max="12" step="1" value="4" /></label>
+        </div>
+        <div class="hint left">Team names</div>
+        <div class="stack team-names" id="team-names"></div>
+        <button class="primary wide" id="shuffle-teams">Shuffle teams</button>
+        <div class="status" id="team-status">No teams picked yet</div>
+        <div class="team-list" id="team-list"></div>
+        <div class="hint">Each phone shows its team name and number. Phones that join after the shuffle go to the team with the fewest phones.</div>
+      </section>
+
+      <section class="panel" id="quiz-panel" hidden>
+        <h2>Quiz</h2>
+        <div id="quiz-editor">
+          <div class="q-list" id="quiz-questions"></div>
+          <div class="btn-row">
+            <button class="small" id="add-question">Add question</button>
+            <button class="small primary" id="save-quiz">Save questions</button>
+          </div>
+        </div>
+        <div class="quiz-controls" id="quiz-controls">
+          <button class="primary" id="quiz-start">Start quiz</button>
+          <button id="quiz-reveal">Reveal answer</button>
+          <button id="quiz-next">Next question</button>
+          <button id="quiz-scores">Scoreboard</button>
+        </div>
+        <button class="small wide" id="quiz-end">End quiz</button>
+        <div class="status" id="quiz-status">Add questions, then save them.</div>
+        <div class="quiz-live" id="quiz-live"></div>
+        <div class="quiz-board" id="quiz-board"></div>
+      </section>
+
+      <section class="panel show-only" id="transport-panel">
+        <h2>Tempo</h2>
+        <div class="bpm-row">
+          <button class="step" id="bpm-down" aria-label="Slower">&minus;</button>
+          <input id="bpm" type="number" value="120" min="40" max="220" step="1" aria-label="Beats per minute" />
+          <button class="step" id="bpm-up" aria-label="Faster">+</button>
+          <span class="unit">BPM</span>
+        </div>
+        <div class="hint" id="bpm-hint">500 ms per beat</div>
+
+        <div class="transport-row">
+          <button class="primary" id="start-beats">Start beats</button>
+          <button id="stop-beats">Stop</button>
+        </div>
+        <div class="status" id="beat-status">idle</div>
+
+        <div class="field-row tempo-meta">
+          <label>Length <input id="len" type="number" value="30" min="3" max="600" /> s</label>
+          <label>Lead-in <input id="lead" type="number" value="3" min="1" max="15" /> s</label>
+        </div>
+        <div class="btn-row tempo-tools">
+          <button class="small" id="tap">Tap tempo</button>
+          <button class="small" id="calibrate">Calibrate</button>
+          <button class="small" id="blink-all">Blink all</button>
+        </div>
+      </section>
+
+      <div class="panel control-deck">
+        <div class="control-tabs show-only" id="control-tabs" role="tablist" aria-label="Show controls">
+          <button type="button" role="tab" id="tab-btn-lighting" data-tab="lighting" aria-controls="tab-lighting" aria-selected="true" class="on">Lighting</button>
+          <button type="button" role="tab" id="tab-btn-output" data-tab="output" aria-controls="tab-output" aria-selected="false" tabindex="-1">Output</button>
+          <button type="button" role="tab" id="tab-btn-midi" data-tab="midi" aria-controls="tab-midi" aria-selected="false" tabindex="-1">MIDI</button>
+          <button type="button" role="tab" id="tab-btn-phones" data-tab="phones" aria-controls="tab-phones" aria-selected="false" tabindex="-1">Phones</button>
+        </div>
+
+        <section class="tab-panel show-only" id="tab-lighting" data-tab-panel="lighting" role="tabpanel" aria-labelledby="tab-btn-lighting">
+          <div class="control-grid">
+            <div class="control-group">
+              <label class="control-label" for="flash-length">Flash length</label>
+              <select id="flash-length" aria-label="Flash length">
+                <option value="0.125">1/8 beat</option>
+                <option value="0.25" selected>1/4 beat</option>
+                <option value="0.5">1/2 beat</option>
+                <option value="0.75">3/4 beat</option>
+                <option value="1">Full beat</option>
+                <option value="fixed">Fixed time</option>
+              </select>
+              <label id="onms-wrap" hidden>On <input id="onms" type="number" value="120" min="30" max="2500" /> ms</label>
+            </div>
+            <div class="control-group">
+              <span class="control-label">Flashes per beat</span>
+              <div class="seg tight" id="flashes">
+                <button data-flashes="1" class="on">1</button>
+                <button data-flashes="2">2</button>
+                <button data-flashes="4">4</button>
+              </div>
+            </div>
+          </div>
+          <div class="hint" id="flash-hint">125 ms on at 120 BPM.</div>
+
+          <div class="control-group inline-control">
+            <span class="control-label">Phone light</span>
+            <div class="seg" id="mode">
+              <button data-mode="auto" class="on">Auto</button>
+              <button data-mode="screen">Screen only</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <span class="control-label">Pattern</span>
+            <div class="seg tight" id="pattern">
+              <button data-pattern="all" class="on">All</button>
+              <button data-pattern="alternate">Alternate</button>
+              <button data-pattern="rolling">Rolling</button>
+              <button data-pattern="random">Random</button>
+            </div>
+            <div class="hint">Uses group number, or join order.</div>
+          </div>
+
+          <div class="control-group inline-control">
+            <span class="control-label">Screen colour</span>
+            <div class="seg tight" id="color">
+              <button data-color="white" class="on">White</button>
+              <button data-color="warm">Warm</button>
+              <button data-color="red">Red</button>
+              <button data-color="blue">Blue</button>
+            </div>
+            <div class="hint" id="color-hint">Shows in Screen only mode.</div>
+          </div>
+        </section>
+
+        <section class="tab-panel" id="tab-output" data-tab-panel="output" role="tabpanel" aria-labelledby="tab-btn-output" hidden>
+          <div class="program-line">
+            <span class="dot" id="prog-dot"></span>
+            <span id="prog-name">Nothing selected</span>
+          </div>
+          <button class="small wide" id="flip-camera" disabled>Flip camera</button>
+          <div class="control-group">
+            <span class="control-label">Screen window</span>
+            <div class="field-row output-add">
+              <button class="primary" id="new-output">New screen window</button>
+            </div>
+          </div>
+          <div class="outputs" id="outputs"></div>
+          <div class="hint">NDI, Syphon and the NDI size are on the Lifepoint Screen Display home page.</div>
+          <div class="btn-row output-tools">
+            <button class="small" id="fill">Fill screen</button>
+            <button class="small" id="clear-program">Clear</button>
+          </div>
+          <div class="control-group">
+            <span class="control-label">Join QR on output</span>
+            <div class="seg tight" id="qr-mode" role="group" aria-label="Join QR on output">
+              <button data-qr="off" class="on">Off</button>
+              <button data-qr="corner" title="Bottom-right corner">Corner</button>
+              <button data-qr="full">Full screen</button>
+            </div>
+            <div class="hint" id="qr-hint">Corner keeps the feed and puts the code in the bottom right. Change it in Settings.</div>
+          </div>
+        </section>
+
+        <section class="tab-panel show-only" id="tab-midi" data-tab-panel="midi" role="tabpanel" aria-labelledby="tab-btn-midi" hidden>
+          <button class="small wide" id="midi-connect">Connect MIDI</button>
+          <div class="status" id="midi-status">Not connected</div>
+          <div class="field-row" id="midi-input-row" hidden>
+            <label>Input <select id="midi-input" aria-label="MIDI input"></select></label>
+          </div>
+          <div class="control-group">
+            <span class="control-label">Clock</span>
+            <div class="seg tight" id="midi-follow">
+              <button data-follow="off" class="on">Off</button>
+              <button data-follow="on">Follow clock</button>
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" id="midi-notes" /> Flash all phones on MIDI notes</label>
+          <div class="hint" id="midi-hint">Follow clock starts and stops the phones with the MIDI transport and takes the tempo from MIDI clock. Turn it off to use Start beats.</div>
+        </section>
+
+        <section class="tab-panel show-only" id="tab-phones" data-tab-panel="phones" role="tabpanel" aria-labelledby="tab-btn-phones" hidden>
+          <div class="control-group">
+            <span class="control-label">Phone video</span>
+            <div class="seg" id="video-mode">
+              <button data-video="off" class="on">Light only</button>
+              <button data-video="on">Light + video</button>
+            </div>
+          </div>
+          <div class="hint" id="video-hint">No video from the phones. Best for many phones.</div>
+          <div class="hint">Video quality is in Settings.</div>
+          <div class="hint">Use … on a phone tile to give it a name and a group number.</div>
+        </section>
+      </div>
+
+    </aside>
+  </div>
+
+  <dialog id="join-dialog">
+    <div class="dialog-head">
+      <h2>Add phones</h2>
+      <button class="small" id="close-join">Close</button>
+    </div>
+    <div class="qr-row">
+      <div class="qr-box">
+        <img id="qr-join" alt="QR code to join the light show" />
+        <div class="cap">Scan to join</div>
+      </div>
+      <ol class="steps" id="join-steps">
+        <li>Scan the code. The page installs the certificate and opens the show.</li>
+        <li>On iPhone, turn the certificate on in <b>Settings &rarr; General &rarr; About &rarr; Certificate Trust Settings</b>.</li>
+        <li>Allow the camera. The page starts by itself. Keep it open and unlocked.</li>
+      </ol>
+    </div>
+    <p class="hint mono" id="join-url"></p>
+  </dialog>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <div class="dialog-head">
+      <h2>Settings</h2>
+      <button class="small" id="close-settings" type="button">Close</button>
+    </div>
+    <div class="status" id="settings-status" hidden></div>
+    <section class="settings-section">
+      <h3>Domain</h3>
+      <p class="note" id="domain-current"></p>
+      <form id="domain-form">
+        <div class="stack">
+          <label>Domain name
+            <input id="domain-name" type="text" autocomplete="off" placeholder="show.example.com" spellcheck="false" />
+          </label>
+          <label>Certificate chain file
+            <input id="domain-cert" type="file" accept=".pem,.crt,.cer,.txt" />
+          </label>
+          <label>Private key file
+            <input id="domain-key" type="file" accept=".pem,.key,.txt" />
+          </label>
+        </div>
+        <p class="note" id="domain-help"></p>
+        <div class="status" id="domain-status" hidden></div>
+        <div class="btn-row">
+          <button class="primary" id="save-domain" type="submit">Save domain and restart</button>
+          <button id="use-local-domain" type="button">Use local certificate</button>
+        </div>
+      </form>
+    </section>
+    <section class="settings-section">
+      <h3>Join QR on output</h3>
+      <p class="note">These options apply when <b>Join QR on output</b> is set to <b>Corner</b> in the Output panel. Changes apply at once and are saved on this laptop.</p>
+      <div id="qr-corner-options">
+        <div class="stack">
+          <label>Corner
+            <select id="qr-corner" aria-label="Corner QR position"></select>
+          </label>
+          <label>Size
+            <select id="qr-size" aria-label="Corner QR size"></select>
+          </label>
+          <label>Caption
+            <input id="qr-caption" type="text" maxlength="28" autocomplete="off" placeholder="No caption" aria-label="Corner QR caption" />
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" id="qr-url-toggle" /> Show web address under the code</label>
+      </div>
+    </section>
+    <section class="settings-section">
+      <h3>Video quality</h3>
+      <div class="seg tight" id="quality">
+        <button data-quality="low" class="on">Low</button>
+        <button data-quality="medium">Medium</button>
+        <button data-quality="high">High</button>
+      </div>
+      <p class="note">Low is 640x480 at 15 fps. High is 1280x720 at 24 fps and needs strong Wi-Fi. Changes apply at once and are saved on this laptop.</p>
+    </section>
+    <section class="settings-section">
+      <h3>Beat list <span class="hint" id="beat-count"></span></h3>
+      <p class="note">Type beat times in milliseconds from the start. A typed list stays until you press Rebuild from BPM or reload the page.</p>
+      <textarea id="beats" rows="4" spellcheck="false" placeholder="0, 500, 1000"></textarea>
+      <button class="small" id="make-beats">Rebuild from BPM</button>
+    </section>
+    <section class="settings-section" id="updates-section">
+      <h3>Updates</h3>
+      <p class="note" id="update-status">Version —</p>
+      <div class="btn-row" id="update-row">
+        <button id="update-button" type="button">Check for updates</button>
+      </div>
+    </section>
+  </dialog>
+
+  <dialog id="check-dialog" class="check-dialog">
+    <div class="dialog-head">
+      <h2>Show check</h2>
+      <button class="small" id="close-check" type="button">Close</button>
+    </div>
+    <div class="check-summary" id="check-summary">Checking...</div>
+    <div class="check-list" id="check-list"></div>
+    <div class="check-foot">
+      <span class="hint">After you fix an item, press Check again.</span>
+      <button class="primary" id="run-check" type="button">Check again</button>
+    </div>
+  </dialog>
+
+  <dialog id="device-dialog" class="small-dialog">
+    <form id="device-form">
+      <div class="dialog-head">
+        <h2>Name and group</h2>
+        <button class="small" id="close-device-dialog" type="button">Close</button>
+      </div>
+      <p class="hint" id="device-sub"></p>
+      <div class="stack">
+        <label>Name
+          <input id="device-name" maxlength="24" autocomplete="off" placeholder="Phone name" />
+        </label>
+        <label>Group number (0 to 999)
+          <input id="device-group" type="number" min="0" max="999" step="1" placeholder="Join order" />
+        </label>
+      </div>
+      <p class="note">Phones in the same group blink together. Leave the group empty to use the join order.</p>
+      <button class="primary wide" id="device-save" type="submit">Save</button>
+    </form>
+  </dialog>
+
+  <dialog id="lock-dialog" class="small-dialog">
+    <div class="dialog-head">
+      <h2 id="lock-dialog-title">Lock the dashboard</h2>
+      <button class="small" id="close-lock-dialog" type="button">Close</button>
+    </div>
+    <p class="note" id="lock-dialog-text"></p>
+    <form id="set-pin-form">
+      <div class="stack">
+        <label>PIN (4 to 8 digits)
+          <input id="set-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" />
+        </label>
+      </div>
+      <button class="primary wide" id="save-pin" type="submit">Set PIN</button>
+    </form>
+    <button class="wide" id="remove-pin" type="button" hidden>Remove lock</button>
+  </dialog>
+
+  <div class="lock" id="lock" hidden>
+    <form class="lock-box" id="lock-form">
+      <span class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Beam</span>
+      <p class="hint">Enter the host PIN to open the dashboard.</p>
+      <input id="lock-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Host PIN" aria-label="Host PIN" />
+      <button class="primary wide" type="submit">Unlock</button>
+      <div class="status bad" id="lock-error" hidden></div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="/console.js"></script>
+</body>
+</html>

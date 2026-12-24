@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lifepoint Screen Display</title>
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      Lifepoint Screen Display
+    </div>
+    <div class="updates">
+      <span id="version">Version —</span>
+      <button id="updateBtn">Check for updates</button>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>Apps</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>Canvas</h3>
+          <p>Draw over a camera or NDI source. Use MIDI and a remote phone or tablet.</p>
+          <div class="cardRow">
+            <button class="primary" id="canvasOpen">Open Canvas</button>
+            <button id="canvasClose" hidden>Close</button>
+            <span class="badge" id="canvasState">Closed</span>
+          </div>
+        </article>
+        <article class="card">
+          <h3>Beam</h3>
+          <p>Phone light show, team picker and quiz. Phones join over Wi-Fi.</p>
+          <div class="cardRow">
+            <button class="primary" id="beamOpen">Open Beam</button>
+            <button id="beamClose" hidden>Close</button>
+            <span class="badge" id="beamState">Closed</span>
+          </div>
+          <p class="hint" id="beamHint" hidden></p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Outputs</h2>
+      <label class="field">NDI size
+        <select id="ndiSize">
+          <option value="720">1280 × 720</option>
+          <option value="1080">1920 × 1080 (Full HD)</option>
+          <option value="4k">3840 × 2160 (4K)</option>
+        </select>
+      </label>
+      <p class="hint">This size applies to both Canvas and Beam.</p>
+
+      <div class="outBlock">
+        <h3>Canvas output</h3>
+        <label class="field">Send to
+          <select id="canvasTarget"></select>
+        </label>
+        <p class="status" id="canvasStatus"></p>
+        <p class="hint">Mirrors the Canvas drawing area (video and ink, no controls) on another display, in a preview window, or as NDI or Syphon. Press Esc on a display to close it.</p>
+      </div>
+
+      <div class="outBlock">
+        <h3>Beam output</h3>
+        <div class="checks">
+          <label><input type="checkbox" id="beamNdi"> NDI</label>
+          <label><input type="checkbox" id="beamSyphon"> Syphon</label>
+        </div>
+        <p class="status" id="beamStatus"></p>
+        <p class="hint">Beam sends its program feed to NDI and Syphon while the Beam window is open. Screen windows and the join QR code are in the Beam window.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="home.js"></script>
+</body>
+</html>

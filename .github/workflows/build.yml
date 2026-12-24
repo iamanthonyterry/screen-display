@@ -21,15 +21,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
+          cache: pnpm
       # Install scripts are skipped on purpose: node-syphon's postinstall downloads an unpinned
       # framework. scripts/setup.js runs Electron's installer and fetches the Syphon framework
       # from a pinned release, verified by SHA-256 (macOS only).
-      - run: npm ci --ignore-scripts
-      - run: npm run setup
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run setup
       # electron-builder 25.1.8 passes the .p12 password to set-key-partition-list -k,
       # which needs the keychain password on macOS 26. Build the keychain here and pass
       # it as CSC_KEYCHAIN instead of CSC_LINK. Keep CSC_LINK out of the build steps.
@@ -59,7 +60,7 @@ jobs:
           ROOT_CERTS_SRC="$PWD/node_modules/app-builder-lib/certs/root_certs.keychain"
           ROOT_CERTS="$RUNNER_TEMP/electron-builder-root-certs.keychain"
           if [ ! -f "$ROOT_CERTS_SRC" ]; then
-            echo "::error::app-builder-lib root_certs.keychain is missing after npm ci."
+            echo "::error::app-builder-lib root_certs.keychain is missing after pnpm install."
             exit 1
           fi
           cp "$ROOT_CERTS_SRC" "$ROOT_CERTS"
@@ -88,25 +89,25 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       # Tag push: build and publish to a GitHub Release (what the app auto-updates from).
       - if: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'mac' }}
-        run: npm run release:mac
+        run: pnpm run release:mac
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - if: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'win' }}
-        run: npm run release:win
+        run: pnpm run release:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Manual run: build only, upload as a downloadable artifact.
       - if: ${{ !startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'mac' }}
-        run: npm run build:mac
+        run: pnpm run build:mac
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - if: ${{ !startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'win' }}
-        run: npm run build:win
+        run: pnpm run build:win
       - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
         with:

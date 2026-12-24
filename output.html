@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Lifepoint Screen Display Output</title>
+<title>Lifepoint Canvas Output</title>
 <style>
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
@@ -12,26 +12,12 @@ html.ndiFrame, html.ndiFrame body { background: transparent; }
 #ink { position: absolute; inset: 0; transition: opacity .25s; }
 #ink.hidden { opacity: 0; }
 #ink canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-#qrOverlay { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
-#qrOverlay[hidden] { display: none; }
-.qrCard { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 88%; max-height: 90%; padding: 16px 20px; border-radius: 16px;
-  background: #fff; color: #111; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.5); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-.qrCard svg { display: block; width: min(44vh, 44vw, 340px); height: auto; aspect-ratio: 1; }
-.qrTitle { font-size: 16px; font-weight: 600; }
-.qrPin { font-size: 20px; font-weight: 700; letter-spacing: .08em; }
 </style>
 </head>
 <body>
 <div id="stage">
   <video id="video" autoplay muted playsinline></video>
   <div id="ink"><canvas id="committed"></canvas><canvas id="live"></canvas></div>
-  <div id="qrOverlay" hidden>
-    <div class="qrCard">
-      <div id="qrImg"></div>
-      <div class="qrTitle">Scan to join</div>
-      <div class="qrPin">PIN <span id="qrPin"></span></div>
-    </div>
-  </div>
 </div>
 <script>
 'use strict';
@@ -48,12 +34,6 @@ let area = { w: 1, h: 1, frac: 1, side: 'left' }; // full main-window size and t
 let ndiFrame = false; // NDI output: full frame with the strip placed in position, rest transparent
 let strokes = [], active = new Map(), hidden = false;
 let camId = null, stream = null, camOn = false;
-let qr = { on: false, svg: '', pin: '' };
-
-function applyQr() {
-  $('qrOverlay').hidden = !qr.on;
-  if (qr.on) { $('qrImg').innerHTML = qr.svg; $('qrPin').textContent = qr.pin; }
-}
 
 function drawStroke(ctx, s, preview) {
   const W = ctx.canvas.width, H = ctx.canvas.height, p = s.p, n = p.length / 2;
@@ -182,7 +162,6 @@ function onMessage(m) {
     case 'area': area = { w: m.w, h: m.h, frac: m.frac, side: m.side }; layout(); break;
     case 'ndiFrame': ndiFrame = true; document.documentElement.classList.add('ndiFrame'); layout(); break;
     case 'bg': camId = m.cam || null; applyBg(m); break;
-    case 'qr': qr = { on: !!m.on, svg: typeof m.svg === 'string' ? m.svg : '', pin: String(m.pin || '') }; applyQr(); break;
     case 'hidden': setHidden(m.v); break;
     case 'ss': {
       const s = { id: m.id, c: m.c, w: m.w, a: m.a, cap: m.cap, g: m.g || 0, e: m.e ? 1 : 0, p: [...m.p] };

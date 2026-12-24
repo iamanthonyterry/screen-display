@@ -341,6 +341,21 @@ function renderMap() {
 
 $('gear').onclick = () => { $('panel').hidden = !$('panel').hidden; };
 $('closePanel').onclick = () => { $('panel').hidden = true; };
+
+// settings tabs: one group of settings at a time
+const tabButtons = [...document.querySelectorAll('#panelTabs button')];
+const tabPanes = [...document.querySelectorAll('#panel .tabPane')];
+function showTab(id) {
+  tabButtons.forEach(b => {
+    const on = b.dataset.tab === id;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  tabPanes.forEach(p => p.classList.toggle('active', p.dataset.tab === id));
+  $('panelBody').scrollTop = 0;
+}
+tabButtons.forEach(b => b.onclick = () => showTab(b.dataset.tab));
+showTab('screen');
 $('fsBtn').onclick = toggleFullscreen;
 $('size').value = sizeMul;
 $('size').oninput = e => { sizeMul = +e.target.value; store.set('size', sizeMul); };
@@ -392,9 +407,7 @@ const rmt = {
   })(),
   ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(), urls: [],
 };
-const qr = { on: false, svg: '', pin: '' }; // join QR overlay, shown on the screen and the mirrored output
-const mirror = { target: null }; // '', 'window', a display id, 'ndi' or 'syphon'
-const mirrorOn = () => !!mirror.target; // output state, see the Output section below
+const mirrorOn = () => true; // the main process holds the output target chosen on the home page
 const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
 if (!/^\d{4,8}$/.test(rmt.pin)) { rmt.pin = newPin(); store.set('remotePin', rmt.pin); }
 
@@ -603,24 +616,21 @@ async function rmtApply() {
   $('remotePort').value = rmt.port;
   $('remotePin').value = rmt.pin;
   $('notesSide').value = rmt.notesSide;
-  $('qrBtn').disabled = true;
-  if (!window.remote) { $('remoteSection').hidden = true; return; }
+  if (!window.remote) { $('remoteSection').hidden = true; $('remoteTab').hidden = true; return; }
   $('remoteQr').replaceChildren();
   if (!rmt.on) {
-    rmt.urls = []; if (qr.on) setQr(false);
+    rmt.urls = [];
     await window.remote.stop(); $('remoteUrls').replaceChildren(); return;
   }
   const r = await window.remote.start({ port: rmt.port, pin: rmt.pin });
   if (!rmt.on) return;
   if (!r.ok) {
-    rmt.urls = []; if (qr.on) setQr(false);
+    rmt.urls = [];
     $('remoteStatus').textContent = '(' + r.error + ')'; $('remoteUrls').replaceChildren(); return;
   }
   $('remoteUrls').replaceChildren(...r.urls.map(u => { const c = document.createElement('code'); c.textContent = u; return c; }));
   if (r.urls[0]) $('remoteQr').innerHTML = await window.remote.qr(r.urls[0]);
   rmt.urls = r.urls || [];
-  $('qrBtn').disabled = !rmt.urls[0];
-  if (qr.on) setQr(true);
   rmt.token = r.token;
   rmtConnect();
 }
@@ -787,9 +797,9 @@ if (navigator.mediaDevices) {
 }
 
 // ---------- output window (second display) ----------
-// A clean mirror of the drawing area. It receives the same vector messages as a LAN viewer
-// and opens the camera itself, so nothing is re-encoded.
-const outCam = () => (bgMode === 'camera' && stream ? $('camSelect').value : null);
+// The output destination (display, window, NDI or Syphon) is chosen on the
+// home page. This window just mirrors its drawing state to the main process.
+function outCam() { return bgMode === 'camera' && stream ? $('camSelect').value : null; }
 
 function outSend(m) {
   if (!window.output) return;
@@ -801,180 +811,11 @@ function outSyncBg() {
   if (mirrorOn()) outSend({ t: 'bg', ...rmtBg() });
 }
 function outSendState() {
-  if (mirrorOn()) {
-    outSend({ ...rmtState(), cam: outCam() });
-    outSend({ t: 'qr', on: qr.on, svg: qr.svg, pin: qr.pin });
-  }
+  if (mirrorOn()) outSend({ ...rmtState(), cam: outCam() });
 }
-
-// Join QR overlay on the main screen and the mirrored output
-function renderQr() {
-  $('qrOverlay').hidden = !qr.on;
-  $('qrBtn').classList.toggle('active', qr.on);
-  $('qrBtn').setAttribute('aria-pressed', qr.on ? 'true' : 'false');
-  $('qrBtn').title = qr.on ? 'Hide join QR code' : 'Show join QR code';
-  if (qr.on) { $('qrImg').innerHTML = qr.svg; $('qrPin').textContent = qr.pin; }
-}
-function outSyncQr() { if (mirrorOn()) outSend({ t: 'qr', on: qr.on, svg: qr.svg, pin: qr.pin }); }
-async function setQr(on) {
-  if (on) {
-    if (!rmt.on || !rmt.urls[0] || !window.remote) { toast('Turn on Remote to show the QR code'); return; }
-    qr.svg = await window.remote.qr(rmt.urls[0]);
-    qr.pin = rmt.pin;
-  }
-  qr.on = !!on;
-  renderQr();
-  outSyncQr();
-}
-$('qrBtn').onclick = () => setQr(!qr.on);
 $('clearBtn').onclick = () => clearInk();
 
-function outStatus(msg) { $('outputStatus').textContent = msg ? '(' + msg + ')' : ''; }
-
-// One output runs at a time. The choice in "Send to" picks the destination:
-// a display, the preview window, NDI or Syphon.
-const outAvail = { syphon: false, syphonHide: false, ndi: false, ndiError: '', syphonError: '' };
-const NDI_SIZES = ['1280x720', '1920x1080', '3840x2160'];
-let ndiSize = store.get('ndiSize', '1920x1080');
-if (!NDI_SIZES.includes(ndiSize)) ndiSize = '1920x1080';
-const ndiDims = () => { const [w, h] = ndiSize.split('x').map(Number); return { w, h }; };
-$('ndiSize').value = ndiSize;
-$('ndiSize').onchange = async e => {
-  const v = NDI_SIZES.includes(e.target.value) ? e.target.value : '1920x1080';
-  store.set('ndiSize', v);
-  if (v === ndiSize) return;
-  ndiSize = v;
-  if (mirror.target === 'ndi') {
-    await outStop();
-    await outSet('ndi');
-  }
-};
-let publishTimer = null;
-function outNote(msg) { $('outputNote').hidden = !msg; $('outputNote').textContent = msg || ''; }
-
-async function outTick() {
-  if (!window.output) return;
-  try {
-    if (mirror.target === 'syphon') {
-      const has = await window.output.syphonClients();
-      if (mirror.target === 'syphon') outNote(has ? 'Syphon: publishing — a client is connected' : 'Syphon: publishing as "Screen Display"');
-    } else if (mirror.target === 'ndi') {
-      const s = await window.output.ndiStatus();
-      const size = s.width && s.height ? ` (${s.width}×${s.height})` : '';
-      if (mirror.target === 'ndi') outNote(s.clients ? `NDI: publishing — ${s.clients} connection${s.clients === 1 ? '' : 's'}${size}` : `NDI: publishing as "${s.name}"${size}`);
-    }
-  } catch {
-    /* keep the last note */
-  }
-}
-
-async function outStop() {
-  clearInterval(publishTimer);
-  publishTimer = null;
-  const prev = mirror.target;
-  mirror.target = null;
-  outNote('');
-  if (!window.output) return;
-  try {
-    if (prev === 'syphon') await window.output.syphonStop();
-    else if (prev === 'ndi') await window.output.ndiStop();
-    else if (prev) await window.output.close();
-  } catch {
-    /* already stopped */
-  }
-}
-
-async function outSet(target) {
-  const sel = $('outputSelect');
-  const want = [...sel.options].some(o => o.value === target && !o.disabled) ? target : '';
-  if (!window.output) return;
-  if (!want) {
-    await outStop();
-    store.set('outTarget', '');
-    outStatus('');
-    sel.value = '';
-    return;
-  }
-  if (want === mirror.target) {
-    sel.value = want;
-    return;
-  }
-  await outStop();
-  outStatus('');
-  let r;
-  if (want === 'syphon') r = await window.output.syphonStart();
-  else if (want === 'ndi') r = await window.output.ndiStart(ndiDims());
-  else r = await window.output.open(want);
-  if (!r.ok) {
-    outStatus(r.error || 'Could not start the output');
-    sel.value = '';
-    store.set('outTarget', '');
-    return;
-  }
-  mirror.target = want;
-  store.set('outTarget', want);
-  sel.value = want;
-  if (want === 'syphon' || want === 'ndi') {
-    outStatus('');
-    outTick();
-    publishTimer = setInterval(outTick, 2000);
-  } else {
-    outStatus('on');
-  }
-}
-
-function outRenderDisplays(list) {
-  const sel = $('outputSelect');
-  const cur = mirror.target || sel.value || store.get('outTarget', '');
-  sel.replaceChildren(new Option('Off', ''));
-  for (const d of list) sel.append(new Option(d.label, d.id));
-  sel.append(new Option('Window (preview)', 'window'));
-  if (outAvail.ndi) sel.append(new Option('NDI', 'ndi'));
-  else if (outAvail.ndiError) { const o = new Option('NDI (not available)', 'ndi'); o.disabled = true; sel.append(o); }
-  if (!outAvail.syphonHide) {
-    if (outAvail.syphon) sel.append(new Option('Syphon', 'syphon'));
-    else if (outAvail.syphonError) { const o = new Option('Syphon (not available)', 'syphon'); o.disabled = true; sel.append(o); }
-  }
-  sel.value = [...sel.options].some(o => o.value === cur && !o.disabled) ? cur : '';
-}
-
-(async function initOutput() {
-  if (!window.output) { $('outputSection').hidden = true; return; }
-  const sy = await window.output.syphonAvailable();
-  const mac = /Mac/.test(navigator.userAgent);
-  outAvail.syphon = sy.ok;
-  if (!sy.ok && !mac) outAvail.syphonHide = true;
-  else if (!sy.ok) outAvail.syphonError = sy.error;
-  const nd = await window.output.ndiAvailable();
-  outAvail.ndi = nd.ok;
-  if (!nd.ok) outAvail.ndiError = nd.error;
-  window.output.onReady(outSendState);
-  window.output.onClosed(() => {
-    if (mirror.target && mirror.target !== 'ndi' && mirror.target !== 'syphon') {
-      clearInterval(publishTimer);
-      publishTimer = null;
-      mirror.target = null;
-      $('outputSelect').value = '';
-      store.set('outTarget', '');
-      outStatus('');
-      outNote('');
-    }
-  });
-  window.output.onDisplays(list => outRenderDisplays(list));
-  outRenderDisplays(await window.output.displays());
-  let saved = store.get('outTarget', '');
-  if (!saved) {
-    if (outAvail.ndi && store.get('ndiOn', false)) saved = 'ndi';
-    else if (outAvail.syphon && store.get('syphonOn', false)) saved = 'syphon';
-  }
-  if (store.get('ndiOn', false) || store.get('syphonOn', false)) {
-    store.set('ndiOn', false);
-    store.set('syphonOn', false);
-  }
-  if (saved && $('outputSelect').value === saved) outSet(saved);
-})();
-$('outputSelect').onchange = e => outSet(e.target.value);
-
+if (window.output) window.output.onReady(outSendState);
 // ---------- MIDI ----------
 let midiAccess = null;
 
@@ -1031,29 +872,3 @@ renderPens();
 renderMap();
 resize();
 
-// ---------- updates ----------
-(function () {
-  if (!window.updater) return;
-  let version = '';
-  let ready = false;
-  const status = $('updateStatus'), btn = $('updateBtn');
-  const label = s => {
-    switch (s.state) {
-      case 'checking': return 'Checking for updates…';
-      case 'downloading': return 'Downloading update' + (s.percent != null ? ' ' + s.percent + '%' : '…');
-      case 'ready': return 'Update ' + s.version + ' ready';
-      case 'current': return 'Up to date';
-      case 'dev': return 'Updates only work in the installed app';
-      case 'error': return 'Update check failed';
-    }
-    return '';
-  };
-  window.updater.version().then(v => { version = v; status.textContent = 'Version ' + v; });
-  window.updater.onStatus(s => {
-    ready = s.state === 'ready';
-    status.textContent = 'Version ' + version + ' — ' + label(s);
-    btn.textContent = ready ? 'Restart to update' : 'Check for updates';
-    if (ready) toast('Update ready — restart to install');
-  });
-  btn.onclick = () => ready ? window.updater.install() : window.updater.check();
-})();

@@ -1,0 +1,9 @@
+onlyBuiltDependencies:
+  - sharp
+# The universal Mac app needs the native packages for both Intel and Apple silicon.
+supportedArchitectures:
+  os:
+    - current
+  cpu:
+    - x64
+    - arm64

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lifepoint Beam - output</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="out">
+  <video id="out" autoplay muted playsinline></video>
+  <div id="empty">No feed selected</div>
+  <div id="stage" hidden></div>
+  <div id="qr" hidden>
+    <img id="qr-img" alt="QR code to join" />
+    <div id="qr-text">Scan to join the light show</div>
+    <div id="qr-url"></div>
+  </div>
+  <div id="tag"></div>
+  <div id="hint">Click for fullscreen</div>
+  <script type="module" src="/out.js"></script>
+</body>
+</html>
