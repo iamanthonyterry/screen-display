@@ -82,13 +82,27 @@ test('another device needs the host PIN to control the show', { skip: skip || (l
   };
   const control = async (host, cookie) => (await post(host, '/api/pattern', { pattern: 'all' }, cookie)).status;
 
+  // Every route the phone page uses must work without the PIN.
+  const phoneWorks = async () => {
+    for (const url of ['/join', '/api/info', '/api/time', '/api/events?id=phone-1']) {
+      const stop = new AbortController();
+      const r = await fetch(`http://${lan}:19471${url}`, { signal: stop.signal, redirect: 'manual' });
+      stop.abort();
+      assert.ok(r.status < 400, `${url} gave ${r.status}`);
+    }
+    for (const url of ['/api/report', '/api/signal', '/api/quiz/answer']) {
+      assert.notStrictEqual((await post(lan, url, { id: 'phone-1' })).status, 401, url);
+    }
+  };
+
   // No PIN yet: the laptop has control, another device does not and cannot set the PIN.
   assert.strictEqual(await control('127.0.0.1'), 200);
   assert.strictEqual(await control(lan), 401);
   assert.strictEqual((await post(lan, '/api/lock', { pin: '1111' })).status, 401);
-  assert.strictEqual((await post(lan, '/api/report', { id: 'phone-1', caps: {} })).status, 200, 'phones still join');
+  await phoneWorks();
 
   assert.strictEqual((await post('127.0.0.1', '/api/lock', { pin: '2468' }, 'beam_host=app-token')).cookie, '', 'the app keeps its own token');
+  await phoneWorks();
   assert.strictEqual(await control(lan), 401);
   assert.strictEqual(await control('127.0.0.1', 'beam_host=app-token'), 200);
   assert.strictEqual((await post(lan, '/api/unlock', { pin: '0000' })).status, 401);
