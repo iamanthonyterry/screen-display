@@ -51,12 +51,14 @@ function start({ port, pin }) {
       }
     });
     s.wss = new WebSocketServer({ server: s.server, maxPayload: 16 * 1024 * 1024 });
+    s.wss.on('error', () => {}); // ws repeats server errors here; s.server handles them below
 
     s.wss.on('connection', (ws, req) => {
+      ws.on('error', () => {}); // a bad frame closes this socket only
       req.socket.setNoDelay(true);
       ws.alive = true;
       ws.on('pong', () => { ws.alive = true; });
-      const url = new URL(req.url, 'http://x');
+      let url; try { url = new URL(req.url, 'http://x'); } catch { return ws.close(); }
       if (url.searchParams.get('role') === 'host') return onHost(s, ws, url.searchParams.get('token') || '');
       onViewer(s, ws, req);
     });
@@ -68,7 +70,10 @@ function start({ port, pin }) {
       }
     }, 15000);
 
-    s.server.once('error', e => resolve({ ok: false, error: e.code === 'EADDRINUSE' ? `Port ${port} is in use` : e.message }));
+    s.server.once('error', e => {
+      clearInterval(s.ping);
+      resolve({ ok: false, error: e.code === 'EADDRINUSE' ? `Port ${port} is in use` : e.message });
+    });
     s.server.listen(port, '0.0.0.0', () => {
       s.server.on('error', () => {});
       srv = s;
