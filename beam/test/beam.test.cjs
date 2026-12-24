@@ -1,4 +1,4 @@
-// Saved fake-camera checks for Lifepoint Beam. Run with: npm test
+// Saved fake-camera checks for Lifepoint Beam. Run with: pnpm run test:beam
 // It starts its own server on ports 19080 and 19443 with a temporary
 // certificate folder, so it does not touch the real show or its PIN.
 
@@ -17,7 +17,7 @@ const { parseDefaultGateway, parseDefaultRoute, isTunnelInterface, classifyProbe
 const { readPublicDomain, verifyPublicCert } = require('../electron/public-domain.cjs');
 const { restartServer } = require('../electron/server-lifecycle.cjs');
 const { setupUpdater, CHECK_DELAY_MS, CHECK_INTERVAL_MS } = require('../electron/updater.cjs');
-const { readUuid, setUuid, appUuid, findUuidOffset } = require('../scripts/macho-uuid.cjs');
+const { readUuid, setUuid, appUuid, findUuidOffset } = require('../../scripts/macho-uuid.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const HTTP_PORT = 19080;
@@ -1768,7 +1768,7 @@ async function checkUpdaterSettings() {
       const dlg = document.getElementById('settings-dialog');
       const status = document.getElementById('update-status');
       const row = document.getElementById('update-row');
-      return dlg.open && status.textContent === 'Open the Lifepoint Beam app to check for updates.' && row.hidden ? {
+      return dlg.open && status.textContent === 'Open the Lifepoint Screen Display app to check for updates.' && row.hidden ? {
         status: status.textContent, rowHidden: row.hidden,
       } : false;
     })()`), 4000);
@@ -2215,7 +2215,7 @@ async function run() {
     'Show check reports a blocked Local Network permission and how to fix it',
     localRow?.status === 'fail' && localRow.badge === 'Fail' && localRow.detail.includes('macOS is blocking') &&
       localRow.next.includes('System Settings') && localRow.next.includes('Local Network') &&
-      localRow.next.includes('Lifepoint Beam') && localRow.action === 'Open Local Network settings' && localRow.actionShown,
+      localRow.next.includes('Lifepoint Screen Display') && localRow.action === 'Open Local Network settings' && localRow.actionShown,
     localRow ? `${localRow.detail} | ${localRow.next}` : 'no row',
   );
   let openedSettings = false;

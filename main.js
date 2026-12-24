@@ -9,10 +9,10 @@ const qrcode = require('qrcode-generator');
 const syphon = require('./syphon');
 const ndi = require('./ndi');
 const { checkLocalNetwork, SETTINGS_URL } = require('./beam/electron/local-network.cjs');
+const { setupUpdater } = require('./beam/electron/updater.cjs');
 const { restartServer: restartBeamProcess } = require('./beam/electron/server-lifecycle.cjs');
 
 const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
-const ROOT = __dirname;
 const BEAM_DIR = path.join(__dirname, 'beam');
 const BEAM_HTTP_PORT = Number(process.env.PORT_HTTP || 8080);
 const BEAM_CONSOLE_URL = `http://127.0.0.1:${BEAM_HTTP_PORT}/console`;
@@ -21,7 +21,7 @@ const HEADLESS = process.argv.includes('--hidden');
 const APP_NAME = 'Lifepoint Screen Display';
 const APP_ICON = path.join(__dirname, 'build', 'icon.png');
 
-// Use the product name and icon also when the app runs from source (npm start).
+// Use the product name and icon also when the app runs from source (pnpm start).
 app.setName(APP_NAME);
 // v1.0.x saved its settings under the package name. Keep that folder, so an update keeps them.
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'screen-display'));
@@ -342,8 +342,6 @@ async function changeCanvasOutput(target) {
 }
 
 // ---------- Canvas rendering IPC ----------
-ipcMain.handle('updater:version', () => app.getVersion());
-
 ipcMain.handle('remote:start', (_e, opts) => remote.start(opts || {}));
 ipcMain.handle('remote:stop', () => remote.stop());
 ipcMain.handle('remote:qr', (_e, text) => {
@@ -683,37 +681,13 @@ function sendStatus(s) {
   send(beamWin, 'updater:status', s);
 }
 
-function setupUpdater() {
-  let currentStatus = null;
-  const publish = s => { currentStatus = s; sendStatus(s); };
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on('checking-for-update', () => publish({ state: 'checking' }));
-  autoUpdater.on('update-available', i => publish({ state: 'downloading', version: i.version }));
-  autoUpdater.on('update-not-available', () => publish({ state: 'current' }));
-  autoUpdater.on('download-progress', p => publish({ state: 'downloading', percent: Math.round(p.percent) }));
-  autoUpdater.on('update-downloaded', i => publish({ state: 'ready', version: i.version }));
-  autoUpdater.on('error', e => publish({ state: 'error', message: String(e && e.message || e) }));
-
-  ipcMain.handle('updater:status', () => currentStatus);
-  ipcMain.handle('updater:check', () => {
-    if (!app.isPackaged) return sendStatus({ state: 'dev' });
-    autoUpdater.checkForUpdates().catch(() => {});
-  });
-  ipcMain.handle('updater:install', () => autoUpdater.quitAndInstall());
-
-  if (app.isPackaged) {
-    setTimeout(() => autoUpdater.checkForUpdates().catch(() => {}), 5000);
-    setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 4 * 60 * 60 * 1000);
-  }
-}
-
 // ---------- app start ----------
 app.whenReady().then(() => {
   loadSettings();
   if (!app.isPackaged && process.platform === 'darwin' && app.dock) app.dock.setIcon(APP_ICON);
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(ALLOWED.has(perm)));
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => ALLOWED.has(perm));
-  setupUpdater();
+  setupUpdater({ app, ipcMain, autoUpdater, sendStatus });
   ipcMain.handle('beam:check-local-network', () =>
     checkLocalNetwork({ platform: process.platform, packaged: app.isPackaged }));
   ipcMain.handle('beam:open-local-network-settings', () => openLocalNetworkSettings());

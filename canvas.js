@@ -407,7 +407,6 @@ const rmt = {
   })(),
   ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(), urls: [],
 };
-const mirrorOn = () => true; // the main process holds the output target chosen on the home page
 const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
 if (!/^\d{4,8}$/.test(rmt.pin)) { rmt.pin = newPin(); store.set('remotePin', rmt.pin); }
 
@@ -423,7 +422,7 @@ function rmtSendSettings() {
 const rmtStrokeHead = s => ({ id: s.id, c: s.color, w: r4(s.width / areaW), a: s.alpha, cap: s.cap, g: r4(s.glow / areaW), e: s.erase ? 1 : 0 });
 
 function rmtSend(m) {
-  if (mirrorOn() && !m.to) outSend(m);
+  if (!m.to) outSend(m);
   if (rmt.ws && rmt.ws.readyState === 1 && (rmt.viewers.size || m.to)) rmt.ws.send(JSON.stringify(m));
 }
 
@@ -822,10 +821,10 @@ function outSend(m) {
   window.output.send(rest);
 }
 function outSyncBg() {
-  if (mirrorOn()) outSend({ t: 'bg', ...rmtBg() });
+  outSend({ t: 'bg', ...rmtBg() });
 }
 function outSendState() {
-  if (mirrorOn()) outSend({ ...rmtState(), cam: outCam() });
+  outSend({ ...rmtState(), cam: outCam() });
 }
 $('clearBtn').onclick = () => clearInk();
 

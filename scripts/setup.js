@@ -1,5 +1,5 @@
 'use strict';
-// Replaces the install scripts we skip with `npm ci --ignore-scripts`:
+// Replaces the install scripts we skip with `pnpm install --ignore-scripts`:
 //  - electron's own postinstall (downloads the Electron binary)
 //  - node-syphon's postinstall, which curls an unpinned "latest" release. Here the Syphon
 //    framework comes from a pinned release tag and is checked against a SHA-256 hash.

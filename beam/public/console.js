@@ -1918,14 +1918,14 @@ async function checkLocalNetwork() {
   if (!result) {
     return checkFail(
       'The Local Network check did not answer.',
-      'Open System Settings > Privacy & Security > Local Network, turn on Lifepoint Beam, then reopen the app.',
+      'Open System Settings > Privacy & Security > Local Network, turn on Lifepoint Screen Display, then reopen the app.',
       'open-local-network',
     );
   }
   if (result.applicable === false) {
     return checkPass(result.detail || 'This computer does not ask for Local Network permission.');
   }
-  if (result.granted) return checkPass('macOS allows Lifepoint Beam to use the local network.');
+  if (result.granted) return checkPass('macOS allows Lifepoint Screen Display to use the local network.');
   if (result.reason === 'no-network') {
     return checkFail(
       'The laptop is not connected to a Wi-Fi network.',
@@ -1935,13 +1935,13 @@ async function checkLocalNetwork() {
   if (result.reason === 'unknown') {
     return checkFail(
       'The Local Network check could not get an answer from the network.',
-      'Open System Settings > Privacy & Security > Local Network, turn on Lifepoint Beam, then reopen the app.',
+      'Open System Settings > Privacy & Security > Local Network, turn on Lifepoint Screen Display, then reopen the app.',
       'open-local-network',
     );
   }
   return checkFail(
-    'macOS is blocking Local Network access for Lifepoint Beam.',
-    'Press Allow if macOS asks. Otherwise open System Settings > Privacy & Security > Local Network, turn on Lifepoint Beam, then reopen the app.',
+    'macOS is blocking Local Network access for Lifepoint Screen Display.',
+    'Press Allow if macOS asks. Otherwise open System Settings > Privacy & Security > Local Network, turn on Lifepoint Screen Display, then reopen the app.',
     'open-local-network',
   );
 }
@@ -2503,7 +2503,7 @@ useLocalBtn.onclick = async () => {
   if (!section || !statusEl || !button || !row) return;
   const updater = window.beamNative?.updater;
   if (!updater) {
-    statusEl.textContent = 'Open the Lifepoint Beam app to check for updates.';
+    statusEl.textContent = 'Open the Lifepoint Screen Display app to check for updates.';
     row.hidden = true;
     return;
   }

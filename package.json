@@ -38,8 +38,6 @@
       "beam/**",
       "!beam/certs/**",
       "!beam/test/**",
-      "!beam/scripts/**",
-      "!beam/results.json",
       "!node_modules/node-syphon/dist/Frameworks/**"
     ],
     "directories": {
