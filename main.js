@@ -23,6 +23,8 @@ const APP_ICON = path.join(__dirname, 'build', 'icon.png');
 
 // Use the product name and icon also when the app runs from source (npm start).
 app.setName(APP_NAME);
+// v1.0.x saved its settings under the package name. Keep that folder, so an update keeps them.
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'screen-display'));
 if (process.platform === 'win32') app.setAppUserModelId('com.screendisplay.app');
 
 let homeWin = null;
