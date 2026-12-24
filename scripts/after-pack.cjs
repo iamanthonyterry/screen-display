@@ -9,27 +9,22 @@
 
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const { appUuid, patchExecutable } = require('./macho-uuid.cjs');
+const { patchExecutable } = require('./macho-uuid.cjs');
 
-// builder-util Arch enum: 1 = x64, 3 = arm64.
-const ARCH_NAMES = { 1: 'x64', 3: 'arm64' };
+const ARCH_UNIVERSAL = 4; // builder-util Arch enum
 
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
-  // A universal build packs x64 and arm64 separately, merges them, then signs
-  // the merged app. Re-signing the per-arch copies here makes their
-  // CodeResources files differ, so the merge stops. Let electron-builder finish
-  // the universal app; the default Electron UUID stays in that case.
-  if (String(context.appOutDir).includes('universal')) return;
-  const arch = ARCH_NAMES[context.arch];
-  if (!arch) throw new Error(`afterPack: unexpected arch ${context.arch}`);
+  // A universal build runs this for x64, for arm64, and then for the merged app.
+  // Re-signing the per-arch copies makes their CodeResources files differ, so the
+  // merge stops. Change only the merged app.
+  if (String(context.appOutDir).includes('universal') && context.arch !== ARCH_UNIVERSAL) return;
   const { appInfo } = context.packager;
   const appPath = path.join(context.appOutDir, `${appInfo.productFilename}.app`);
   const exe = path.join(appPath, 'Contents', 'MacOS', appInfo.productFilename);
-  const uuid = appUuid(appInfo.id, arch);
-  const { before, after } = patchExecutable(exe, uuid);
-  if (after !== uuid) throw new Error(`afterPack: LC_UUID is ${after}, expected ${uuid}`);
-  console.log(` • afterPack: ${arch} main executable LC_UUID ${before} -> ${after}`);
+  for (const { arch, before, after } of patchExecutable(exe, appInfo.id)) {
+    console.log(` • afterPack: ${arch} main executable LC_UUID ${before} -> ${after}`);
+  }
 
   const plist = path.join(appPath, 'Contents', 'Info.plist');
   const reason = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :NSLocalNetworkUsageDescription', plist], {

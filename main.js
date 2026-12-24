@@ -1,6 +1,7 @@
-const { app, BrowserWindow, session, ipcMain, screen, dialog, shell } = require('electron');
+const { app, BrowserWindow, session, ipcMain, screen, dialog, shell, powerSaveBlocker } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -27,12 +28,24 @@ app.setName(APP_NAME);
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'screen-display'));
 if (process.platform === 'win32') app.setAppUserModelId('com.screendisplay.app');
 
+// Two copies would fight over the ports, the settings and the NDI names. A second
+// start only brings the first copy to the front.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => {
+  if (HEADLESS) return;
+  if (!homeWin) return createHomeWindow();
+  if (homeWin.isMinimized()) homeWin.restore();
+  homeWin.show();
+  homeWin.focus();
+});
+
 let homeWin = null;
 let canvasWin = null; // the Canvas app (was Screen Display): drawing, MIDI, remote, output source
 let beamWin = null; // the Beam dashboard, served by the Beam server on 127.0.0.1:8080
 let beamServer = null;
 let beamOpening = null; // promise while the Beam server and window start
 let beamQuitting = false;
+const beamAppToken = crypto.randomBytes(24).toString('hex'); // keeps this app's Beam window unlocked
 let beamServerError = '';
 let beamServerReady = false; // the current server has answered at least once
 
@@ -103,7 +116,16 @@ function launcherState() {
   const support = beamSupport();
   return { canvas: Boolean(canvasWin), beam: Boolean(beamWin), beamAvailable: support.ok, beamReason: support.reason };
 }
+// Keep the display and the laptop awake while Canvas or Beam is open.
+let awakeId = null;
+function keepAwake() {
+  const want = Boolean(canvasWin || beamWin);
+  if (want === (awakeId !== null)) return;
+  if (want) awakeId = powerSaveBlocker.start('prevent-display-sleep');
+  else { powerSaveBlocker.stop(awakeId); awakeId = null; }
+}
 function sendState() {
+  keepAwake();
   send(homeWin, 'launcher:state', launcherState());
 }
 
@@ -432,8 +454,8 @@ function startBeamServer() {
   beamServerReady = false;
   const child = spawn(process.execPath, [path.join(BEAM_DIR, 'server.mjs')], {
     cwd: app.getPath('userData'),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', BEAM_CERT_DIR: beamCertDir() },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', BEAM_CERT_DIR: beamCertDir(), BEAM_STOP_WITH_PARENT: '1', BEAM_APP_TOKEN: beamAppToken },
+    stdio: ['pipe', 'pipe', 'pipe'], // stdin closes if this app dies, and the server then stops
   });
   beamServer = child;
   child.stdout.on('data', d => process.stdout.write(`[beam] ${d}`));
@@ -582,6 +604,7 @@ async function openBeamWindow() {
         if (process.platform !== 'win32') dialog.showErrorBox('Lifepoint Screen Display — Beam', r.error);
         return r;
       }
+      await session.defaultSession.cookies.set({ url: BEAM_CONSOLE_URL, name: 'beam_host', value: beamAppToken, httpOnly: true, sameSite: 'lax' });
       createBeamWindow();
       sendState();
       return { ok: true };
@@ -590,8 +613,8 @@ async function openBeamWindow() {
   return beamOpening;
 }
 
-// Main process -> Beam server API (outputs and status). With a host PIN set, this
-// uses the Beam window's unlock cookie, so it works only after that window is unlocked.
+// Main process -> Beam server API (outputs and status). This uses
+// the Beam window's host cookie, so a host PIN does not block it.
 async function beamApi(method, pathname) {
   const [host] = await session.defaultSession.cookies.get({ url: BEAM_CONSOLE_URL, name: 'beam_host' });
   const headers = host ? { Cookie: `beam_host=${host.value}` } : {};

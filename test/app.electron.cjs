@@ -1,8 +1,9 @@
 'use strict';
 // Runs the real app hidden, with a fake camera, and checks the parts that broke in live use.
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, powerSaveBlocker } = require('electron');
 const fs = require('fs');
 const os = require('os');
+const { spawn } = require('child_process');
 const path = require('path');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-app-test-'));
@@ -17,6 +18,10 @@ app.setPath('userData', path.join(tmp, 'profile'));
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.on('certificate-error', (e, _wc, _url, _err, _cert, cb) => { e.preventDefault(); cb(true); });
 app.on('window-all-closed', () => {});
+const awake = new Set();
+const { start: blockSleep, stop: allowSleep } = powerSaveBlocker;
+powerSaveBlocker.start = type => { const id = blockSleep.call(powerSaveBlocker, type); awake.add(id); return id; };
+powerSaveBlocker.stop = id => { awake.delete(id); return allowSleep.call(powerSaveBlocker, id); };
 const ndi = require('../ndi');
 require('../main.js');
 
@@ -38,6 +43,23 @@ async function check(name, fn) {
   try { const r = await fn(); ok = r === true; detail = ok ? '' : JSON.stringify(r); } catch (e) { detail = e.message; }
   if (!ok) failed++;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+}
+
+async function appChecks(home) {
+  await check('a second copy of the app closes at once', async () => {
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'main.js'), '--hidden', `--user-data-dir=${path.join(tmp, 'profile')}`], { stdio: 'ignore' });
+    const code = await Promise.race([new Promise(r => child.once('exit', r)), sleep(10000).then(() => 'still open')]);
+    if (code === 'still open') child.kill();
+    return code === 0 || { code };
+  });
+  await check('the laptop stays awake only while Canvas or Beam is open', async () => {
+    const idle = awake.size;
+    await run(home, 'launcher.openCanvas()');
+    await win('canvas.html');
+    const open = awake.size;
+    await run(home, 'launcher.closeCanvas()');
+    return (idle === 0 && open === 1 && awake.size === 0) || { idle, open, after: awake.size };
+  });
 }
 
 async function canvasChecks(home) {
@@ -139,14 +161,18 @@ async function beamChecks(home) {
     return light === 'camera' || { light };
   });
 
-  await check('Home output switches work with a host PIN once Beam is unlocked', async () => {
-    await post('/api/lock', { pin: '2468' });
+  await check('Beam asks for a host PIN first, then stays unlocked in the app', async () => {
+    const asked = await until(() => run(beam, "!document.getElementById('lock-skip').hidden && document.getElementById('app').hidden"));
+    await run(beam, "document.getElementById('lock-pin').value = '2468'; document.getElementById('lock-form').requestSubmit()");
+    const opened = await until(() => run(beam, "!document.getElementById('app').hidden && document.getElementById('conn').textContent === 'live'"));
+    const outside = await (await fetch(BEAM + '/api/info')).json();
+    return (asked && opened && outside.locked && !outside.host) || { asked, opened, outside };
+  });
+
+  await check('Home output switches work with a host PIN', async () => {
     const s = await run(home, 'launcher.status()');
     const r = await run(home, "launcher.setBeamOutput('ndi', false)");
-    const cookies = await session.defaultSession.cookies.get({ name: 'beam_host' });
-    for (const c of cookies) await session.defaultSession.cookies.remove(BEAM, c.name);
-    const locked = await run(home, "launcher.setBeamOutput('ndi', false)");
-    return (Boolean(s.beam.ndi) && r.ok !== false && /Unlock/.test(locked.error)) || { s: s.beam, r, locked };
+    return (Boolean(s.beam.ndi) && r.ok !== false) || { s: s.beam, r };
   });
 
   await check('the Beam server restarts while its window is closed', async () => {
@@ -157,11 +183,17 @@ async function beamChecks(home) {
     process.kill(Number(first), 'SIGKILL');
     return Boolean(await until(() => { const p = pid(); return p && p !== first; }));
   });
+  await check('Beam opens without the PIN after a server restart', async () => {
+    await run(home, 'launcher.openBeam()');
+    const again = await win('/console');
+    return until(() => run(again, "!document.getElementById('app').hidden && document.getElementById('conn').textContent === 'live'"));
+  });
 }
 
 app.whenReady().then(async () => {
   try {
     const home = await win('home.html');
+    await appChecks(home);
     await canvasChecks(home);
     if (process.platform !== 'win32') await beamChecks(home);
   } catch (e) { failed++; console.log('FAIL  test run stopped  (' + e.stack + ')'); }

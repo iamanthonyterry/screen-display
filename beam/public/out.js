@@ -59,12 +59,14 @@ function setQrMode(mode, options = {}) {
   applyQr();
 }
 
+function showJoinCode(setupUrl) {
+  qrImg.src = `/qr?data=${encodeURIComponent(setupUrl)}&format=png&size=900`;
+  qrUrl.textContent = setupUrl.replace(/^https?:\/\//, '');
+}
+
 fetch('/api/info')
   .then((r) => r.json())
-  .then((info) => {
-    qrImg.src = `/qr?data=${encodeURIComponent(info.setupUrl)}&format=png&size=900`;
-    qrUrl.textContent = info.setupUrl.replace(/^https?:\/\//, '');
-  })
+  .then((info) => showJoinCode(info.setupUrl))
   .catch(() => {});
 
 // ---------- stage: team board and quiz screen ----------
@@ -151,6 +153,7 @@ addEventListener('message', (event) => {
   const data = event.data;
   if (!data) return;
   if (data.type === 'qr') setQrMode(data.mode, data);
+  if (data.type === 'join-url') showJoinCode(String(data.setupUrl));
   if (data.type === 'stage') {
     stage.mode = ['show', 'teams', 'quiz'].includes(data.mode) ? data.mode : 'show';
     stage.teams = data.teams || null;

@@ -5,6 +5,8 @@ A Mac and Windows app with two tools, opened from one home page:
 - **Canvas:** draw over a live camera, with MIDI control and a PIN-protected web remote. Sends to a display, a window, NDI or Syphon.
 - **Beam:** turns phones on the same Wi-Fi into a light show, camera feeds, teams or a quiz. Sends to windows, NDI or Syphon.
 
+Beam asks for a host PIN the first time it opens. Other devices need it to control the show; phones that join do not. The app on the laptop stays unlocked.
+
 Syphon is Mac only. On Windows, Beam needs its own public HTTPS certificate.
 
 ## Run it
@@ -25,14 +27,14 @@ pnpm start
 pnpm test
 ```
 
-This runs the Canvas Remote tests, the app tests (hidden, with a fake camera) and the Beam suite. It takes about two minutes. Run the app tests on a Mac.
+This runs the server tests, the app tests (hidden, with a fake camera) and the Beam suite. It takes about two minutes. Run the app tests on a Mac.
 
 ## Release
 
 1. Set the new version in `package.json` and merge to `main`.
 2. Push a matching tag, such as `v1.1.0`.
 
-GitHub Actions builds both apps and publishes the release only if both succeed. Installed apps update from it. The Mac app is signed and notarized; the Windows app is not signed.
+GitHub Actions runs the tests, builds both apps, and publishes the release only if everything succeeds. Installed apps update from it. The Mac app is signed and notarized; the Windows app is not signed.
 
 ## Where things are
 
