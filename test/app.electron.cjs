@@ -1,6 +1,6 @@
 'use strict';
 // Runs the real app hidden, with a fake camera, and checks the parts that broke in live use.
-const { app, BrowserWindow, powerSaveBlocker, session } = require('electron');
+const { app, BrowserWindow, powerSaveBlocker } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
@@ -161,14 +161,18 @@ async function beamChecks(home) {
     return light === 'camera' || { light };
   });
 
-  await check('Home output switches work with a host PIN once Beam is unlocked', async () => {
-    await post('/api/lock', { pin: '2468' });
+  await check('Beam asks for a host PIN first, then stays unlocked in the app', async () => {
+    const asked = await until(() => run(beam, "!document.getElementById('lock-skip').hidden && document.getElementById('app').hidden"));
+    await run(beam, "document.getElementById('lock-pin').value = '2468'; document.getElementById('lock-form').requestSubmit()");
+    const opened = await until(() => run(beam, "!document.getElementById('app').hidden && document.getElementById('conn').textContent === 'live'"));
+    const outside = await (await fetch(BEAM + '/api/info')).json();
+    return (asked && opened && outside.locked && !outside.host) || { asked, opened, outside };
+  });
+
+  await check('Home output switches work with a host PIN', async () => {
     const s = await run(home, 'launcher.status()');
     const r = await run(home, "launcher.setBeamOutput('ndi', false)");
-    const cookies = await session.defaultSession.cookies.get({ name: 'beam_host' });
-    for (const c of cookies) await session.defaultSession.cookies.remove(BEAM, c.name);
-    const locked = await run(home, "launcher.setBeamOutput('ndi', false)");
-    return (Boolean(s.beam.ndi) && r.ok !== false && /Unlock/.test(locked.error)) || { s: s.beam, r, locked };
+    return (Boolean(s.beam.ndi) && r.ok !== false) || { s: s.beam, r };
   });
 
   await check('the Beam server restarts while its window is closed', async () => {
@@ -178,6 +182,11 @@ async function beamChecks(home) {
     const first = pid();
     process.kill(Number(first), 'SIGKILL');
     return Boolean(await until(() => { const p = pid(); return p && p !== first; }));
+  });
+  await check('Beam opens without the PIN after a server restart', async () => {
+    await run(home, 'launcher.openBeam()');
+    const again = await win('/console');
+    return until(() => run(again, "!document.getElementById('app').hidden && document.getElementById('conn').textContent === 'live'"));
   });
 }
 

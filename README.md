@@ -5,6 +5,8 @@ A Mac and Windows app with two tools, opened from one home page:
 - **Canvas:** draw over a live camera, with MIDI control and a PIN-protected web remote. Sends to a display, a window, NDI or Syphon.
 - **Beam:** turns phones on the same Wi-Fi into a light show, camera feeds, teams or a quiz. Sends to windows, NDI or Syphon.
 
+Beam asks for a host PIN the first time it opens. Other devices need it to control the show; phones that join do not. The app on the laptop stays unlocked.
+
 Syphon is Mac only. On Windows, Beam needs its own public HTTPS certificate.
 
 ## Run it

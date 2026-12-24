@@ -23,7 +23,6 @@ const state = {
   pattern: 'all', // how the phones blink together
   color: 'white', // screen light colour
   quality: 'low', // phone video size and frame rate
-  locked: false, // does the dashboard need the host PIN?
   fill: false, // stretch the program picture to fill the screen
   flashLength: 0.25, // flash length as a share of the beat, or 'fixed'
   flashes: 1, // flashes per beat
@@ -73,7 +72,17 @@ const hostLockBtn = document.getElementById('host-lock');
 
 let consoleEvents = null;
 
-function showLock(message = '') {
+// What the lock screen asks for. 'new': this laptop chooses the first PIN.
+// 'wait': another device, before the laptop has a PIN.
+const LOCK_TEXT = {
+  enter: 'Enter the host PIN to control the show.',
+  new: 'Choose a host PIN of 4 to 8 digits. Other devices must enter it to control the show.',
+  wait: 'Beam has no host PIN yet. Set one in Beam on the laptop, then reload this page.',
+};
+let lockMode = 'enter';
+
+function showLock(mode = 'enter') {
+  lockMode = mode;
   if (consoleEvents) {
     consoleEvents.close();
     consoleEvents = null;
@@ -95,8 +104,12 @@ function showLock(message = '') {
   renderOutputs();
   appEl.hidden = true;
   lockEl.hidden = false;
-  lockError.hidden = !message;
-  lockError.textContent = message;
+  lockError.hidden = true;
+  document.getElementById('lock-hint').textContent = LOCK_TEXT[mode];
+  document.getElementById('lock-submit').textContent = mode === 'new' ? 'Set PIN' : 'Unlock';
+  document.getElementById('lock-submit').hidden = mode === 'wait';
+  document.getElementById('lock-skip').hidden = mode !== 'new';
+  lockPin.hidden = mode === 'wait';
   lockPin.focus();
 }
 
@@ -2579,22 +2592,14 @@ useLocalBtn.onclick = async () => {
 // ---------- host lock ----------
 
 const lockDialog = document.getElementById('lock-dialog');
-const lockDialogTitle = document.getElementById('lock-dialog-title');
-const lockDialogText = document.getElementById('lock-dialog-text');
 const setPinForm = document.getElementById('set-pin-form');
 const setPinInput = document.getElementById('set-pin');
-const removePinBtn = document.getElementById('remove-pin');
-
-function updateLockButton() {
-  hostLockBtn.textContent = state.locked ? 'Locked' : 'Lock';
-  hostLockBtn.title = state.locked ? 'Host PIN is on' : 'Set a host PIN';
-}
 
 lockForm.onsubmit = async (event) => {
   event.preventDefault();
   const pin = lockPin.value.trim();
   if (!pin) return;
-  const out = await post('/api/unlock', { pin });
+  const out = await post(lockMode === 'new' ? '/api/lock' : '/api/unlock', { pin });
   if (!out.ok) {
     lockError.textContent = out.error || 'Wrong PIN';
     lockError.hidden = false;
@@ -2607,24 +2612,12 @@ lockForm.onsubmit = async (event) => {
   await startDashboard();
 };
 
-hostLockBtn.onclick = async () => {
-  const info = await (await fetch('/api/info', { cache: 'no-store' })).json();
-  state.locked = Boolean(info.locked);
-  updateLockButton();
-  if (state.locked) {
-    lockDialogTitle.textContent = 'Host PIN is on';
-    lockDialogText.textContent = 'Other devices must enter the PIN to open the dashboard.';
-    setPinForm.hidden = true;
-    removePinBtn.hidden = false;
-  } else {
-    lockDialogTitle.textContent = 'Lock the dashboard';
-    lockDialogText.textContent = 'Set a PIN of 4 to 8 digits. Other devices must enter it to open the dashboard.';
-    setPinForm.hidden = false;
-    removePinBtn.hidden = true;
-    setPinInput.value = '';
-  }
+document.getElementById('lock-skip').onclick = () => startDashboard();
+
+hostLockBtn.onclick = () => {
+  setPinInput.value = '';
   lockDialog.showModal();
-  if (!state.locked) setPinInput.focus();
+  setPinInput.focus();
 };
 
 document.getElementById('close-lock-dialog').onclick = () => lockDialog.close();
@@ -2641,23 +2634,9 @@ setPinForm.onsubmit = async (event) => {
     toast(out.error || 'Could not set the PIN');
     return;
   }
-  state.locked = true;
-  updateLockButton();
   setPinInput.value = '';
   lockDialog.close();
-  toast('Dashboard locked with the host PIN');
-};
-
-removePinBtn.onclick = async () => {
-  const out = await post('/api/lock', { pin: '' });
-  if (!out.ok) {
-    toast(out.error || 'Could not remove the lock');
-    return;
-  }
-  state.locked = false;
-  updateLockButton();
-  lockDialog.close();
-  toast('Host PIN removed');
+  toast('Host PIN saved');
 };
 
 // ---------- modes: light show, team picker, quiz ----------
@@ -3160,8 +3139,6 @@ function showJoinCode(setupUrl) {
 async function startDashboard(given) {
   const info = given || (await (await fetch('/api/info', { cache: 'no-store' })).json());
   state.info = info;
-  state.locked = Boolean(info.locked);
-  updateLockButton();
   lockEl.hidden = true;
   appEl.hidden = false;
 
@@ -3210,10 +3187,8 @@ async function startDashboard(given) {
 async function init() {
   const info = await (await fetch('/api/info', { cache: 'no-store' })).json();
   state.info = info;
-  if (info.locked && !info.host) {
-    showLock();
-    return;
-  }
+  if (!info.host) return showLock(info.locked ? 'enter' : 'wait');
+  if (!info.locked) return showLock('new');
   await startDashboard(info);
 }
 

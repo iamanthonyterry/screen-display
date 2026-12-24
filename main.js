@@ -1,6 +1,7 @@
 const { app, BrowserWindow, session, ipcMain, screen, dialog, shell, powerSaveBlocker } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -44,6 +45,7 @@ let beamWin = null; // the Beam dashboard, served by the Beam server on 127.0.0.
 let beamServer = null;
 let beamOpening = null; // promise while the Beam server and window start
 let beamQuitting = false;
+const beamAppToken = crypto.randomBytes(24).toString('hex'); // keeps this app's Beam window unlocked
 let beamServerError = '';
 let beamServerReady = false; // the current server has answered at least once
 
@@ -452,7 +454,7 @@ function startBeamServer() {
   beamServerReady = false;
   const child = spawn(process.execPath, [path.join(BEAM_DIR, 'server.mjs')], {
     cwd: app.getPath('userData'),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', BEAM_CERT_DIR: beamCertDir(), BEAM_STOP_WITH_PARENT: '1' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', BEAM_CERT_DIR: beamCertDir(), BEAM_STOP_WITH_PARENT: '1', BEAM_APP_TOKEN: beamAppToken },
     stdio: ['pipe', 'pipe', 'pipe'], // stdin closes if this app dies, and the server then stops
   });
   beamServer = child;
@@ -602,6 +604,7 @@ async function openBeamWindow() {
         if (process.platform !== 'win32') dialog.showErrorBox('Lifepoint Screen Display — Beam', r.error);
         return r;
       }
+      await session.defaultSession.cookies.set({ url: BEAM_CONSOLE_URL, name: 'beam_host', value: beamAppToken, httpOnly: true, sameSite: 'lax' });
       createBeamWindow();
       sendState();
       return { ok: true };
@@ -610,8 +613,8 @@ async function openBeamWindow() {
   return beamOpening;
 }
 
-// Main process -> Beam server API (outputs and status). With a host PIN set, this
-// uses the Beam window's unlock cookie, so it works only after that window is unlocked.
+// Main process -> Beam server API (outputs and status). This uses
+// the Beam window's host cookie, so a host PIN does not block it.
 async function beamApi(method, pathname) {
   const [host] = await session.defaultSession.cookies.get({ url: BEAM_CONSOLE_URL, name: 'beam_host' });
   const headers = host ? { Cookie: `beam_host=${host.value}` } : {};

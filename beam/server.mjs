@@ -74,9 +74,12 @@ const CLIENTS = new Map(); // id -> { id, ua, platform, caps, res|null, seen, in
 const CONSOLES = new Set(); // open console event streams
 
 // ---------- host PIN ----------
-// The host can lock the dashboard with a PIN. The PIN is kept as a salted hash
-// in the certificate folder, so it stays after a restart. Unlocking gives this
-// browser a cookie. While a PIN is set, every control route checks the cookie.
+// Other devices need the host PIN to control the show. The PIN is kept as a salted
+// hash in the certificate folder, so it stays after a restart. Unlocking gives this
+// browser a cookie, and every control route checks it. Until a PIN is set, only this
+// laptop can control the show. The desktop app has its own token, so its window is
+// never locked out, not even by a forgotten PIN or a server restart.
+const APP_TOKEN = process.env.BEAM_APP_TOKEN || '';
 const PIN_FILE = process.env.BEAM_PIN_FILE || path.join(CERT_DIR, 'host-pin.json');
 const hostAuth = { salt: '', hash: '', tokens: new Set() };
 
@@ -105,8 +108,11 @@ function parseCookies(req) {
   return out;
 }
 
+const isApp = (req) => Boolean(APP_TOKEN) && parseCookies(req).beam_host === APP_TOKEN;
+
 function isHost(req) {
-  if (!hostAuth.hash) return true;
+  if (isApp(req)) return true;
+  if (!hostAuth.hash) return isLocalRequest(req);
   const token = parseCookies(req).beam_host;
   return Boolean(token && hostAuth.tokens.has(token));
 }
@@ -1115,7 +1121,7 @@ async function handle(req, res, scheme) {
   }
 
   // Phones need these routes to join and to send video. Everything else that
-  // changes the show belongs to the host and needs the cookie when a PIN is set.
+  // changes the show belongs to the host.
   const phoneApi =
     route === '/api/report' ||
     route === '/api/signal' ||
@@ -1618,11 +1624,8 @@ async function handle(req, res, scheme) {
       return json(res, 200, { ok: true, locked: false });
     }
     if (!/^\d{4,8}$/.test(pin)) return json(res, 400, { ok: false, error: 'Use 4 to 8 digits for the PIN' });
-    if (!hostAuth.hash && !isLocalRequest(req)) {
-      return json(res, 403, { ok: false, error: 'Set the first PIN on the laptop itself' });
-    }
     await setHostPin(pin);
-    grantHost(res);
+    if (!isApp(req)) grantHost(res);
     return json(res, 200, { ok: true, locked: true });
   }
 

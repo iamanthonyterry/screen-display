@@ -66,6 +66,42 @@ test('the join code and certificate follow a Wi-Fi change', { skip }, async t =>
   assert.ok(cert.checkIP('10.3.3.3'), 'the running server uses the new certificate');
 });
 
+// The laptop's own Wi-Fi address counts as another device once the server is told that
+// the laptop does not have it.
+const lan = Object.values(os.networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal)?.address;
+test('another device needs the host PIN to control the show', { skip: skip || (lan ? false : 'needs a network') }, async t => {
+  const { dir, env, info } = setup(t, 19471);
+  const fake = path.join(dir, 'fake-net.mjs');
+  fs.writeFileSync(fake, "import os from 'node:os'; os.networkInterfaces = () => ({});");
+  const child = spawn(process.execPath, ['--import', fake, path.join(BEAM, 'server.mjs')], { env: { ...env, HOST_IP: '127.0.0.1', BEAM_APP_TOKEN: 'app-token' }, stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  assert.ok(await until(info));
+  const post = async (host, url, body, cookie = '') => {
+    const r = await fetch(`http://${host}:19471${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify(body) });
+    return { status: r.status, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+  };
+  const control = async (host, cookie) => (await post(host, '/api/pattern', { pattern: 'all' }, cookie)).status;
+
+  // No PIN yet: the laptop has control, another device does not and cannot set the PIN.
+  assert.strictEqual(await control('127.0.0.1'), 200);
+  assert.strictEqual(await control(lan), 401);
+  assert.strictEqual((await post(lan, '/api/lock', { pin: '1111' })).status, 401);
+  assert.strictEqual((await post(lan, '/api/report', { id: 'phone-1', caps: {} })).status, 200, 'phones still join');
+
+  assert.strictEqual((await post('127.0.0.1', '/api/lock', { pin: '2468' }, 'beam_host=app-token')).cookie, '', 'the app keeps its own token');
+  assert.strictEqual(await control(lan), 401);
+  assert.strictEqual(await control('127.0.0.1', 'beam_host=app-token'), 200);
+  assert.strictEqual((await post(lan, '/api/unlock', { pin: '0000' })).status, 401);
+  const { status, cookie } = await post(lan, '/api/unlock', { pin: '2468' });
+  assert.strictEqual(status, 200);
+  assert.strictEqual(await control(lan, cookie), 200);
+
+  // A new PIN logs out other devices, not the app.
+  await post('127.0.0.1', '/api/lock', { pin: '1357' }, 'beam_host=app-token');
+  assert.strictEqual(await control(lan, cookie), 401);
+  assert.strictEqual(await control('127.0.0.1', 'beam_host=app-token'), 200);
+});
+
 test('the server stops when the app is force-quit', { skip }, async t => {
   const { env, info } = setup(t, 19491);
   // Stand-in for the app: starts the server the way main.js does, then gets killed.

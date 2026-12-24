@@ -78,6 +78,20 @@ function page(win, js) {
   return win.webContents.executeJavaScript(js, true);
 }
 
+// A dashboard without a host PIN asks for one first. These checks go past that.
+function skipPinSetup(win) {
+  win.webContents.on('did-finish-load', () => {
+    if (!win.webContents.getURL().endsWith('/console')) return;
+    win.webContents.executeJavaScript(`(async () => {
+      for (let i = 0; i < 100 && document.getElementById('app').hidden; i += 1) {
+        const skip = document.getElementById('lock-skip');
+        if (!skip.hidden) skip.click();
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    })()`, true).catch(() => {});
+  });
+}
+
 function newWindow(url, { backgroundThrottling = true, partition = '' } = {}) {
   const win = new BrowserWindow({
     show: false,
@@ -91,6 +105,7 @@ function newWindow(url, { backgroundThrottling = true, partition = '' } = {}) {
       ...(partition ? { partition } : {}),
     },
   });
+  skipPinSetup(win);
   win.loadURL(url).catch(() => {});
   return win;
 }
@@ -107,6 +122,7 @@ function newAppWindow(url) {
       backgroundThrottling: false,
     },
   });
+  skipPinSetup(win);
   win.loadURL(url).catch(() => {});
   return win;
 }
@@ -2972,11 +2988,11 @@ async function run() {
     document.getElementById('set-pin').value = '2468';
     document.getElementById('set-pin-form').requestSubmit();
   })()`);
-  const lockedBtn = await waitFor(async () => (await page(dash, `document.getElementById('host-lock').textContent`)) === 'Locked', 4000);
+  const pinSet = await waitFor(async () => (await api('/api/info')).data.locked === true, 4000);
   const infoLocked = await api('/api/info');
   check(
     'host PIN is set and saved',
-    Boolean(lockedBtn) && infoLocked.data.locked === true && infoLocked.data.host === false,
+    Boolean(pinSet) && infoLocked.data.locked === true && infoLocked.data.host === false,
     JSON.stringify({ locked: infoLocked.data.locked, host: infoLocked.data.host }),
   );
   const pinFile = path.join(tempDir, 'host-pin.json');
@@ -3076,18 +3092,15 @@ async function run() {
     `${burstMs} ms for 3 guesses`,
   );
 
-  await page(dash, `document.getElementById('host-lock').click()`);
-  await waitFor(() => page(dash, `document.getElementById('lock-dialog').open && !document.getElementById('remove-pin').hidden`), 2500);
-  await page(dash, `document.getElementById('remove-pin').click()`);
-  const lockRemoved = await waitFor(async () => (await page(dash, `document.getElementById('host-lock').textContent`)) === 'Lock', 4000);
+  await page(dash, `fetch('/api/lock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"pin":""}' }).then((r) => r.status)`);
   const infoOpen = await api('/api/info');
   const openControl = await api('/api/pattern', { pattern: 'all' });
   check(
-    'host can remove the lock',
-    Boolean(lockRemoved) && infoOpen.data.locked === false && openControl.status === 200,
+    'without a PIN the laptop itself has control',
+    infoOpen.data.locked === false && openControl.status === 200,
     JSON.stringify({ locked: infoOpen.data.locked, status: openControl.status }),
   );
-  check('removing the lock deletes the PIN file', !fs.existsSync(pinFile));
+  check('removing the PIN deletes the PIN file', !fs.existsSync(pinFile));
   await api('/api/prune', {});
 
   // Only the hidden-window dashboard should be open for the NDI check.

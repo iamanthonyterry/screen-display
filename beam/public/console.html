@@ -15,7 +15,7 @@
       <span class="badge" id="count">0 phones</span>
       <button class="small" id="settings-button" title="Settings">Settings</button>
       <button class="small" id="show-check">Show check</button>
-      <button class="small" id="host-lock">Lock</button>
+      <button class="small" id="host-lock" title="Change the host PIN">Host PIN</button>
       <button class="primary" id="open-join">Add phones</button>
     </header>
 
@@ -355,10 +355,10 @@
 
   <dialog id="lock-dialog" class="small-dialog">
     <div class="dialog-head">
-      <h2 id="lock-dialog-title">Lock the dashboard</h2>
+      <h2>Host PIN</h2>
       <button class="small" id="close-lock-dialog" type="button">Close</button>
     </div>
-    <p class="note" id="lock-dialog-text"></p>
+    <p class="note">Other devices must enter this PIN to control the show. The app on this laptop stays unlocked. A new PIN logs out every other device.</p>
     <form id="set-pin-form">
       <div class="stack">
         <label>PIN (4 to 8 digits)
@@ -367,15 +367,15 @@
       </div>
       <button class="primary wide" id="save-pin" type="submit">Set PIN</button>
     </form>
-    <button class="wide" id="remove-pin" type="button" hidden>Remove lock</button>
   </dialog>
 
   <div class="lock" id="lock" hidden>
     <form class="lock-box" id="lock-form">
       <span class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="18" r="2.4" fill="currentColor"/><path d="M12 4v6.2M5.9 7.6l3.5 4.3M18.1 7.6l-3.5 4.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Lifepoint Beam</span>
-      <p class="hint">Enter the host PIN to open the dashboard.</p>
+      <p class="hint" id="lock-hint"></p>
       <input id="lock-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Host PIN" aria-label="Host PIN" />
-      <button class="primary wide" type="submit">Unlock</button>
+      <button class="primary wide" id="lock-submit" type="submit">Unlock</button>
+      <button class="wide" id="lock-skip" type="button" hidden>Use only this laptop for now</button>
       <div class="status bad" id="lock-error" hidden></div>
     </form>
   </div>
