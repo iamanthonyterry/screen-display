@@ -7,9 +7,9 @@
   "packageManager": "pnpm@10.34.10",
   "scripts": {
     "start": "node scripts/start-dev.cjs",
-    "build:win": "electron-builder --win nsis --x64",
+    "build:win": "electron-builder --win nsis --x64 --publish never",
     "release:win": "electron-builder --win nsis --x64 --publish always",
-    "build:mac": "electron-builder --mac dmg zip --universal",
+    "build:mac": "electron-builder --mac dmg zip --universal --publish never",
     "release:mac": "electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
     "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam",

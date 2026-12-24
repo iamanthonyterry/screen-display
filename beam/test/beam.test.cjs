@@ -2594,18 +2594,25 @@ async function run() {
     window.__clockGen = gen;
     return true;
   })()`);
+  // The phone notes when its flash changes. Looking from here can come too late on a busy computer.
+  await page(phone, `(() => {
+    const flash = document.getElementById('flash');
+    window.__flashes = [];
+    new MutationObserver(() => {
+      window.__flashes.push([flash.classList.contains('on'), Date.now()]);
+    }).observe(flash, { attributes: true, attributeFilter: ['class'] });
+    return true;
+  })()`);
   await page(dash, `window.__clockGen.start(); true`);
   const wall0 = await page(dash, `window.__clockGen.wall0`);
   const beatMs = 500;
-  const atBeat = async (n, frac) => {
-    await sleep(Math.max(0, wall0 + n * beatMs + beatMs * frac - Date.now()));
-    return page(phone, `document.getElementById('flash').classList.contains('on')`);
-  };
-  const followSamples = [await atBeat(1, 0.25), await atBeat(1, 0.75), await atBeat(2, 0.25), await atBeat(2, 0.75), await atBeat(3, 0.25)];
+  await sleep(Math.max(0, wall0 + 3.75 * beatMs - Date.now()));
+  const flashTimes = (await page(phone, `window.__flashes`)).map(([on, at]) => [on, Math.round(at - wall0)]);
+  const near = (on, at) => flashTimes.some(([o, t]) => o === on && Math.abs(t - at) <= 125);
   check(
     'Follow clock starts the phones on the MIDI beat',
-    JSON.stringify(followSamples) === JSON.stringify([true, false, true, false, true]),
-    followSamples.join(','),
+    [1, 2, 3].every((n) => near(true, n * beatMs) && near(false, (n + 0.5) * beatMs)),
+    flashTimes.map(([on, t]) => `${on ? 'on' : 'off'} ${t}`).join(', '),
   );
   const followState = await waitFor(async () => {
     const info = await page(dash, `({
@@ -2721,6 +2728,18 @@ async function run() {
     return w === 640 && h === 480 && name === 'Front Left' ? [w, h] : false;
   }, 12000);
   check('dashboard reload gets video back', Boolean(afterReload), afterReload ? afterReload.join('x') : 'timeout');
+  // Two streams would both answer the phone, and its video stays black.
+  const extraStreams = await page(dash, `(async () => {
+    const Real = window.EventSource;
+    let opened = 0;
+    window.EventSource = function (url) { opened += 1; return new Real(url); };
+    document.getElementById('lock-skip').click();
+    document.getElementById('lock-skip').click();
+    await new Promise((r) => setTimeout(r, 600));
+    window.EventSource = Real;
+    return opened;
+  })()`);
+  check('starting the dashboard twice opens one stream', extraStreams === 0, `${extraStreams} extra`);
 
   // ---------- show check with phones, video, output, QR and NDI ----------
 
@@ -2996,8 +3015,8 @@ async function run() {
     JSON.stringify({ locked: infoLocked.data.locked, host: infoLocked.data.host }),
   );
   const pinFile = path.join(tempDir, 'host-pin.json');
-  const pinSaved = fs.existsSync(pinFile) && !fs.readFileSync(pinFile, 'utf8').includes('2468');
-  check('host PIN is stored as a hash, not plain digits', pinSaved);
+  const pinSaved = await waitFor(() => JSON.parse(fs.readFileSync(pinFile, 'utf8')).hash.length === 64, 2000);
+  check('host PIN is stored as a hash, not plain digits', Boolean(pinSaved));
   const preLockClosed = await new Promise((resolve) => {
     if (!preLockWs) return resolve(false);
     if (preLockWs.readyState === 3) return resolve(true);

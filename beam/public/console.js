@@ -3138,6 +3138,8 @@ function showJoinCode(setupUrl) {
 
 async function startDashboard(given) {
   const info = given || (await (await fetch('/api/info', { cache: 'no-store' })).json());
+  // A double press starts this twice. Two streams would both answer the phone.
+  if (consoleEvents) return;
   state.info = info;
   lockEl.hidden = true;
   appEl.hidden = false;
