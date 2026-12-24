@@ -2721,6 +2721,18 @@ async function run() {
     return w === 640 && h === 480 && name === 'Front Left' ? [w, h] : false;
   }, 12000);
   check('dashboard reload gets video back', Boolean(afterReload), afterReload ? afterReload.join('x') : 'timeout');
+  // Two streams would both answer the phone, and its video stays black.
+  const extraStreams = await page(dash, `(async () => {
+    const Real = window.EventSource;
+    let opened = 0;
+    window.EventSource = function (url) { opened += 1; return new Real(url); };
+    document.getElementById('lock-skip').click();
+    document.getElementById('lock-skip').click();
+    await new Promise((r) => setTimeout(r, 600));
+    window.EventSource = Real;
+    return opened;
+  })()`);
+  check('starting the dashboard twice opens one stream', extraStreams === 0, `${extraStreams} extra`);
 
   // ---------- show check with phones, video, output, QR and NDI ----------
 
