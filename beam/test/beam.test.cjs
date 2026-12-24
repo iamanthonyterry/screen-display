@@ -1639,7 +1639,7 @@ function checkReleaseConfig() {
     return workflow.slice(at, next === -1 ? undefined : next);
   };
   const appleSecrets = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
-  const buildSteps = [stepText('npm run release:mac'), stepText('npm run build:mac')];
+  const buildSteps = [stepText('pnpm run release:mac'), stepText('pnpm run build:mac')];
   const signingMapped = buildSteps.every(step =>
     appleSecrets.every(name => step.includes(name + ': ${{ secrets.' + name + ' }}')) &&
     !step.includes('CSC_LINK'));
@@ -1662,8 +1662,8 @@ function checkReleaseConfig() {
     pkg.scripts?.['build:mac']?.includes('dmg zip --universal') &&
     pkg.scripts?.['release:win']?.includes('--publish always') &&
     /tags:\s*\[['"]v\*['"]\]/.test(workflow) && /workflow_dispatch/.test(workflow) &&
-    workflow.includes('npm run release:mac') && workflow.includes('npm run build:mac') &&
-    workflow.includes('npm run release:win') && workflow.includes('npm run build:win') &&
+    workflow.includes('pnpm run release:mac') && workflow.includes('pnpm run build:mac') &&
+    workflow.includes('pnpm run release:win') && workflow.includes('pnpm run build:win') &&
     workflow.includes('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}') &&
     signingMapped && keychainReady &&
     workflow.includes('macos-latest') && workflow.includes('windows-latest');
