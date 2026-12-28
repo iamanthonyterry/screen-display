@@ -29,7 +29,8 @@ function lanUrls(port) {
 
 const send = (ws, m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
 
-function start({ port, pin }) {
+// html: the viewer page to serve in place of remote.html.
+function start({ port, pin }, html) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) return Promise.resolve({ ok: false, error: 'Invalid port' });
   if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin)) return Promise.resolve({ ok: false, error: 'PIN must be 4–8 digits' });
 
@@ -40,7 +41,7 @@ function start({ port, pin }) {
 
   return stop().then(() => new Promise(resolve => {
     const s = { port, pin, token: crypto.randomBytes(24).toString('hex'), host: null, viewers: new Map(), fails: new Map(), seq: 0 };
-    const page = fs.readFileSync(path.join(__dirname, 'remote.html'));
+    const page = html || fs.readFileSync(path.join(__dirname, 'remote.html'));
 
     s.server = http.createServer((req, res) => {
       if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/?'))) {

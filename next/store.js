@@ -95,4 +95,10 @@ function importProfile(text) {
   return cleanProfile(data.profile);
 }
 
-module.exports = { APP_NAME, MAX_LOGO, cleanProfile, fromV1, load, save, exportProfile, importProfile };
+// The phone page, named for the organization instead of the 1.x product.
+function remotePage(html, name) {
+  const safe = name.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  return html.replace(/<svg class="brand-mark"[\s\S]*?<\/svg>/g, '').replace(/Lifepoint Canvas/g, () => safe);
+}
+
+module.exports = { APP_NAME, MAX_LOGO, remotePage, cleanCanvas, cleanProfile, fromV1, load, save, exportProfile, importProfile };

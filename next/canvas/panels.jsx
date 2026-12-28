@@ -1,0 +1,129 @@
+// The controls around the Program picture. They only read the engine's state and call it.
+import { Image, ScrollView, Text, View } from 'react-native';
+import { PENS, WEB_TOOLS, ACTIONS, noteName } from './engine';
+import { Button, s } from '../kit';
+
+const field = t => ({ font: '13px system-ui, sans-serif', color: t.textPrimary, background: t.surface, border: `1px solid ${t.border}`, borderRadius: 8, padding: 6, minWidth: 0 });
+
+export function Pick({ label, value, options, onChange, t }) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, font: '13px system-ui, sans-serif', color: t.textSecondary }}>
+      {label}
+      <select value={String(value)} onChange={e => onChange(e.target.value)} style={field(t)}>
+        {options.map(([v, l]) => <option key={String(v)} value={String(v)}>{l}</option>)}
+      </select>
+    </label>
+  );
+}
+function Input({ label, t, ...props }) {
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, font: '13px system-ui, sans-serif', color: t.textSecondary }}>
+      {label}
+      <input style={props.type === 'checkbox' ? undefined : field(t)} {...props} />
+    </label>
+  );
+}
+const Head = ({ children, t }) => <Text accessibilityRole="header" style={[s.heading, { color: t.textPrimary }]}>{children}</Text>;
+const Note = ({ children, t }) => <Text style={[s.text, { color: t.textSecondary }]}>{children}</Text>;
+
+export function Sources({ c, engine, t }) {
+  const set = engine.set;
+  return (
+    <ScrollView contentContainerStyle={s.stack}>
+      <Head t={t}>Background</Head>
+      <Pick t={t} label="Show" value={c.bgMode} onChange={v => set('bgMode', v)} options={[['camera', 'Camera / NDI'], ['blank', 'Blank color']]} />
+      {c.bgMode === 'blank' ? <Input t={t} label="Color" type="color" value={c.bgColor} onChange={e => set('bgColor', e.target.value)} /> : (
+        <>
+          <Pick t={t} label="Source" value={c.camera} onChange={v => engine.camera(v)}
+            options={[['', 'None'], ...c.cameras.map(x => [x.id, x.label])]} />
+          <Pick t={t} label="Fit" value={c.fit} onChange={v => set('fit', v)}
+            options={[['contain', 'Fit (letterbox)'], ['cover', 'Fill (crop centered)'], ['crop', 'Crop (choose side)'], ['fill', 'Stretch']]} />
+          {c.fit === 'crop' ? <Pick t={t} label="Keep" value={c.crop} onChange={v => set('crop', v)}
+            options={[['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center']]} /> : null}
+        </>
+      )}
+      {c.cameraError ? <Note t={t}>{c.cameraError}</Note> : null}
+      <Head t={t}>Drawing area</Head>
+      <Pick t={t} label="Width" value={c.areaWidth} onChange={v => set('areaWidth', +v)} options={[[1, 'Full screen'], [0.5, '1/2 width'], [0.3333333, '1/3 width']]} />
+      {c.areaWidth < 1 ? <Pick t={t} label="Position" value={c.areaSide} onChange={v => set('areaSide', v)} options={[['right', 'Right'], ['center', 'Center'], ['left', 'Left']]} /> : null}
+      <Input t={t} label="Show notices" type="checkbox" checked={c.notify} onChange={e => set('notify', e.target.checked)} />
+    </ScrollView>
+  );
+}
+
+function Pens({ c, engine, t }) {
+  return (
+    <>
+      <View style={s.row}>
+        {PENS.map((p, i) => (
+          <Button key={p.name} label={p.name} on={c.pen === i} onPress={() => engine.run('pen' + i)} t={t}
+            swatch={p.eraser ? null : p.custom ? c.customColor : p.color} />
+        ))}
+      </View>
+      <Input t={t} label="Custom color" type="color" value={c.customColor} onChange={e => engine.set('customColor', e.target.value)} />
+      <Input t={t} label="Size" type="range" min="0.5" max="3" step="0.1" value={c.size} onChange={e => engine.set('size', +e.target.value)} />
+    </>
+  );
+}
+
+function Outputs({ out, setOutput, outputName, t }) {
+  return (
+    <>
+      <Pick t={t} label="Screen" value={out.display} onChange={v => setOutput('display', v)}
+        options={[['', 'Off'], ['window', 'Window'], ...out.displays.map(d => [d.id, d.label])]} />
+      <Input t={t} label={`NDI “${outputName} Program”`} type="checkbox" checked={out.ndi} onChange={e => setOutput('ndi', e.target.checked)} />
+      <Pick t={t} label="NDI size" value={out.ndiSize} onChange={v => setOutput('ndiSize', v)} options={[['720', '1280×720'], ['1080', '1920×1080'], ['4k', '3840×2160']]} />
+      {out.ndi ? <Note t={t}>{out.ndiStatus ? `Sending, ${out.ndiStatus.clients} connection${out.ndiStatus.clients === 1 ? '' : 's'}` : 'Starting…'}</Note> : null}
+      <Input t={t} label="Syphon" type="checkbox" checked={out.syphon} onChange={e => setOutput('syphon', e.target.checked)} />
+      {Object.values(out.error).filter(Boolean).map(e => <Note key={e} t={t}>{e}</Note>)}
+    </>
+  );
+}
+
+function Remote({ c, engine, t }) {
+  const set = engine.set;
+  const toggle = (key, order, id, on) => set(key, order.filter(x => x === id ? on : c[key].includes(x)));
+  const pens = PENS.map((_, i) => i), tools = WEB_TOOLS.map(x => x[0]);
+  return (
+    <>
+      <Input t={t} label="Allow remote view and draw" type="checkbox" checked={c.remoteOn} onChange={e => set('remoteOn', e.target.checked)} />
+      {!c.remoteOn ? null : (
+        <>
+          <Note t={t}>{c.remoteStatus || `${c.viewers} viewer${c.viewers === 1 ? '' : 's'}`}</Note>
+          <Input t={t} label="Port" type="number" key={'port' + c.remotePort} defaultValue={c.remotePort} onBlur={e => set('remotePort', +e.target.value)} />
+          <Input t={t} label="PIN" inputMode="numeric" maxLength={8} key={'pin' + c.remotePin} defaultValue={c.remotePin} onBlur={e => set('remotePin', e.target.value)} />
+          <View style={s.row}><Button label="New PIN" onPress={engine.newPin} t={t} /></View>
+          <Pick t={t} label="Notes side" value={c.notesSide} onChange={v => set('notesSide', v)} options={[['right', 'Right'], ['left', 'Left'], ['top', 'Top'], ['bottom', 'Bottom']]} />
+          {c.qr ? <Image source={{ uri: c.qr }} accessibilityLabel="Join QR code" style={{ width: 180, height: 180 }} /> : null}
+          {c.urls.map(u => <Text key={u} selectable style={[s.text, { color: t.textPrimary }]}>{u}</Text>)}
+          <Note t={t}>On the same Wi‑Fi, open an address above in a browser and enter the PIN.</Note>
+          <Note t={t}>Pens on the web page</Note>
+          {PENS.map((p, i) => <Input key={p.name} t={t} label={p.name} type="checkbox" checked={c.webPens.includes(i)} onChange={e => toggle('webPens', pens, i, e.target.checked)} />)}
+          <Note t={t}>Tools on the web page</Note>
+          {WEB_TOOLS.map(([id, label]) => <Input key={id} t={t} label={label} type="checkbox" checked={c.webTools.includes(id)} onChange={e => toggle('webTools', tools, id, e.target.checked)} />)}
+        </>
+      )}
+    </>
+  );
+}
+
+function Controls({ c, engine, t }) {
+  return (
+    <>
+      <Head t={t}>MIDI</Head>
+      <Note t={t}>{c.midiStatus}</Note>
+      <Pick t={t} label="Input" value={c.midiIn} onChange={v => engine.set('midiIn', v)} options={[['all', 'All inputs'], ...c.midiInputs.map(i => [i.id, i.name])]} />
+      {ACTIONS.map(([id, label]) => (
+        <View key={id} style={s.line}>
+          <Text style={[s.text, s.grow, { color: t.textPrimary }]}>{label}{'\n'}<Text style={{ color: t.textSecondary }}>{noteName(c.midiMap[id])}</Text></Text>
+          <Button label={c.learning === id ? '…' : 'Learn'} on={c.learning === id} onPress={() => engine.set('learning', c.learning === id ? null : id)} t={t} />
+          <Button label="✕" name={`Unassign ${label}`} onPress={() => engine.set('midiMap', { ...c.midiMap, [id]: null })} t={t} />
+        </View>
+      ))}
+      <Note t={t}>Press Learn, then play a note. Last note: {c.lastNote == null ? 'none' : noteName(c.lastNote)}</Note>
+      <Note t={t}>Keys: C clear, Z undo, H hide, E eraser, P next pen, 1–9 pens, F full screen. Triple‑tap clears.</Note>
+    </>
+  );
+}
+
+export const TABS = { Pens, Outputs, Remote, Controls };

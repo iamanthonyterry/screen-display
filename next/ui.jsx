@@ -1,37 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppRegistry, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { createCanvas } from './canvas/engine';
+import { Sources, TABS } from './canvas/panels';
+import { Button, s as kit, sans, title } from './kit';
 import tokens from './tokens';
 
 const { radius, spacing } = tokens;
 // Video is judged against neutral gray in both themes, so this does not follow the theme.
 const SURROUND = '#171717';
-const sans = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-const title = '"Shantell Sans", ui-rounded, system-ui, sans-serif';
+const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
 
-function Button({ label, on, onPress, t }) {
+// The Program picture and the surface you draw on. Plain elements: the engine draws into them.
+function Stage({ els, c }) {
+  const ref = name => node => { els.current[name] = node; };
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: !!on }} onPress={onPress}
-      style={[s.button, { backgroundColor: on ? t.accent : t.surface, borderColor: t.border }]}>
-      <Text style={[s.text, { color: on ? '#FFFFFF' : t.textPrimary }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-// An area whose controls arrive in a later phase: says so instead of showing dead buttons.
-function Area({ name, note, t, style }) {
-  return (
-    <View style={[s.area, { backgroundColor: t.backgroundSecondary, borderColor: t.border }, style]}>
-      <Text accessibilityRole="header" style={[s.heading, { color: t.textPrimary }]}>{name}</Text>
-      <Text style={[s.text, { color: t.textSecondary }]}>{note}</Text>
-    </View>
-  );
-}
-
-function Monitor({ name, t }) {
-  return (
-    <View style={s.monitor}>
-      <Text style={[s.text, { color: t.textSecondary }]}>{name}</Text>
-      <View style={s.screen}><Text style={[s.text, { color: '#C4C4C4' }]}>No video yet</Text></View>
+    <View style={[st.center, { backgroundColor: SURROUND }]}>
+      <Text style={[kit.text, { color: '#C4C4C4' }]}>Program</Text>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size' }}>
+        <div ref={ref('frame')} style={{ position: 'relative', width: 'min(100cqw, 100cqh * 16 / 9)', aspectRatio: '16 / 9', background: '#000' }}>
+          <div ref={ref('strip')} style={{ position: 'absolute', top: 0, bottom: 0, overflow: 'hidden', touchAction: 'none', cursor: 'crosshair' }}>
+            <video ref={ref('video')} autoPlay muted playsInline style={fill} />
+            <div style={{ ...fill, opacity: c?.hidden ? 0 : 1, transition: 'opacity .25s' }}>
+              <canvas ref={ref('committed')} style={fill} />
+              <canvas ref={ref('live')} style={fill} />
+            </div>
+          </div>
+          {c?.bgMode === 'camera' && !c.live ? <div style={{ ...fill, pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#C4C4C4', font: '13px system-ui' }}>No video source. Choose one under Sources.</div> : null}
+          {c?.toast ? <div role="status" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', pointerEvents: 'none', background: 'rgba(0,0,0,.7)', color: '#fff', padding: '4px 12px', borderRadius: 999, font: '13px system-ui' }}>{c.toast}</div> : null}
+        </div>
+      </div>
     </View>
   );
 }
@@ -40,10 +37,10 @@ function Field({ label, value, onSave, t }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
-    <View style={s.field}>
-      <Text style={[s.text, { color: t.textSecondary }]}>{label}</Text>
+    <View style={st.field}>
+      <Text style={[kit.text, { color: t.textSecondary }]}>{label}</Text>
       <TextInput accessibilityLabel={label} value={text} onChangeText={setText} onBlur={() => onSave(text)}
-        onSubmitEditing={() => onSave(text)} style={[s.input, { color: t.textPrimary, backgroundColor: t.surface, borderColor: t.border }]} />
+        onSubmitEditing={() => onSave(text)} style={[st.input, { color: t.textPrimary, backgroundColor: t.surface, borderColor: t.border }]} />
     </View>
   );
 }
@@ -52,31 +49,31 @@ function Settings({ data, run, t }) {
   const { profile } = data;
   const save = changes => run(() => window.show.saveProfile({ ...profile, ...changes }));
   return (
-    <ScrollView contentContainerStyle={s.settings}>
-      <Text accessibilityRole="header" style={[s.heading, { color: t.textPrimary }]}>Organization</Text>
+    <ScrollView contentContainerStyle={st.settings}>
+      <Text accessibilityRole="header" style={[kit.heading, { color: t.textPrimary }]}>Organization</Text>
       <Field label="Organization name" value={profile.name} onSave={name => save({ name })} t={t} />
       <Field label="Output source name" value={profile.outputName} onSave={outputName => save({ outputName })} t={t} />
-      <Text style={[s.text, { color: t.textSecondary }]}>Receivers will see “{profile.outputName} Program” once outputs are added.</Text>
-      <Text style={[s.text, { color: t.textSecondary }]}>Accent color</Text>
-      <View style={s.row}>
+      <Text style={[kit.text, { color: t.textSecondary }]}>Receivers will see “{profile.outputName} Program” when NDI or Syphon is on.</Text>
+      <Text style={[kit.text, { color: t.textSecondary }]}>Accent color</Text>
+      <View style={kit.row}>
         {Object.entries(tokens.accents).map(([key, hex]) => (
           <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${key} accent`} accessibilityState={{ selected: profile.accent === key }}
-            onPress={() => save({ accent: key })} style={[s.swatch, { backgroundColor: hex, borderColor: profile.accent === key ? t.textPrimary : 'transparent' }]} />
+            onPress={() => save({ accent: key })} style={[st.swatch, { backgroundColor: hex, borderColor: profile.accent === key ? t.textPrimary : 'transparent' }]} />
         ))}
       </View>
-      <View style={s.row}>
+      <View style={kit.row}>
         <Button label="Dark" on={profile.theme === 'dark'} onPress={() => save({ theme: 'dark' })} t={t} />
         <Button label="Light" on={profile.theme === 'light'} onPress={() => save({ theme: 'light' })} t={t} />
       </View>
-      <View style={s.row}>
+      <View style={kit.row}>
         <Button label="Choose logo" onPress={() => run(window.show.chooseLogo)} t={t} />
         {profile.logo ? <Button label="Remove logo" onPress={() => save({ logo: '' })} t={t} /> : null}
       </View>
-      <View style={s.row}>
+      <View style={kit.row}>
         <Button label="Export profile" onPress={() => run(window.show.exportProfile)} t={t} />
         <Button label="Import profile" onPress={() => run(window.show.importProfile)} t={t} />
       </View>
-      <Text style={[s.text, { color: t.textSecondary }]}>
+      <Text style={[kit.text, { color: t.textSecondary }]}>
         {data.imported ? `${data.imported} Canvas settings carried over from the earlier version.` : 'No earlier Canvas settings were found.'}
       </Text>
     </ScrollView>
@@ -86,64 +83,74 @@ function Settings({ data, run, t }) {
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [settings, setSettings] = useState(false);
-  const run = action => action().then(next => { setData(next); setError(''); })
-    .catch(e => setError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')));
+  const [tab, setTab] = useState('Pens');
+  const [c, setCanvas] = useState(null);
+  const [out, setOut] = useState(null);
+  const els = useRef({}), engine = useRef(null);
+  const fail = e => setError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+  const run = action => action().then(next => { setData(next); setError(''); }).catch(fail);
   useEffect(() => { run(window.show.state); }, []);
-  if (!data) return <Text style={s.text}>{error || 'Starting…'}</Text>;
+  const ready = !!data;
+  useEffect(() => {
+    if (!ready) return;
+    let gone = false;
+    window.show.canvasSettings().then(saved => {
+      if (gone) return;
+      engine.current = createCanvas(els.current, window.show, saved, setCanvas);
+      window.engine = engine.current; // for the app's own test
+    }).catch(fail);
+    window.show.outputs().then(setOut).catch(fail);
+    window.show.onOutputsChanged(setOut);
+    return () => { gone = true; engine.current?.dispose(); };
+  }, [ready]);
+  if (!data) return <Text style={kit.text}>{error || 'Starting…'}</Text>;
 
   const { profile } = data;
   const t = { ...tokens[profile.theme], accent: tokens.accents[profile.accent] };
+  const panel = [st.side, st.area, { backgroundColor: t.backgroundSecondary, borderColor: t.border }];
+  const setOutput = (kind, value) => window.show.setOutput(kind, value).then(setOut).catch(fail);
+  const Tab = TABS[tab];
   return (
-    <View style={[s.root, { backgroundColor: t.backgroundPrimary }]}>
-      <View style={[s.top, { borderColor: t.border }]}>
-        {profile.logo ? <Image source={{ uri: profile.logo }} resizeMode="contain" accessibilityLabel={`${profile.name} logo`} style={s.logo} /> : null}
-        <Text accessibilityRole="header" style={[s.brand, { color: t.textPrimary }]}>{profile.name}</Text>
-        <Text style={[s.text, s.grow, { color: t.textSecondary }]}>{data.appName}</Text>
-        <Button label={settings ? 'Done' : 'Settings'} on={settings} onPress={() => setSettings(!settings)} t={t} />
+    <View style={[st.root, { backgroundColor: t.backgroundPrimary }]}>
+      <View style={[st.top, { borderColor: t.border }]}>
+        {profile.logo ? <Image source={{ uri: profile.logo }} resizeMode="contain" accessibilityLabel={`${profile.name} logo`} style={st.logo} /> : null}
+        <Text accessibilityRole="header" style={[st.brand, { color: t.textPrimary }]}>{profile.name}</Text>
+        <Text style={[kit.text, kit.grow, { color: t.textSecondary }]}>{data.appName}</Text>
+        <Button label="Clear" onPress={() => engine.current?.run('clear')} t={t} />
+        <Button label="Undo" onPress={() => engine.current?.run('undo')} t={t} />
+        <Button label={c?.hidden ? 'Show drawing' : 'Hide drawing'} on={c?.hidden} onPress={() => engine.current?.run('toggleHide')} t={t} />
+        <Button label="Settings" on={tab === 'Settings'} onPress={() => setTab(tab === 'Settings' ? 'Pens' : 'Settings')} t={t} />
       </View>
-      {error ? <Text accessibilityRole="alert" style={[s.text, s.error, { color: t.statusError }]}>{error}</Text> : null}
-      <View style={s.body}>
-        <Area name="Sources" note="Cameras, NDI and media arrive with the switcher." t={t} style={s.side} />
-        <View style={[s.center, { backgroundColor: SURROUND }]}>
-          <Monitor name="Preview" t={tokens.dark} />
-          <Monitor name="Program" t={tokens.dark} />
-        </View>
-        <View style={[s.side, s.area, { backgroundColor: t.backgroundSecondary, borderColor: t.border }]}>
-          {settings ? <Settings data={data} run={run} t={t} /> : (
-            <>
-              <Text accessibilityRole="header" style={[s.heading, { color: t.textPrimary }]}>Properties</Text>
-              <Text style={[s.text, { color: t.textSecondary }]}>Drawing and output settings arrive with Canvas.</Text>
-            </>
+      {error ? <Text accessibilityRole="alert" style={[kit.text, st.error, { color: t.statusError }]}>{error}</Text> : null}
+      <View style={st.body}>
+        <View style={panel}>{c ? <Sources c={c} engine={engine.current} t={t} /> : null}</View>
+        <Stage els={els} c={c} />
+        <View style={panel}>
+          <View style={kit.row}>{Object.keys(TABS).map(name => <Button key={name} label={name} on={tab === name} onPress={() => setTab(name)} t={t} />)}</View>
+          {tab === 'Settings' ? <Settings data={data} run={run} t={t} /> : (
+            <ScrollView contentContainerStyle={kit.stack}>
+              {c && out ? <Tab c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} t={t} /> : null}
+            </ScrollView>
           )}
         </View>
       </View>
-      <Area name="Cue list" note="Scenes and cues arrive with show control." t={t} style={s.bottom} />
     </View>
   );
 }
 
-const s = StyleSheet.create({
+const st = StyleSheet.create({
   root: { flex: 1, padding: spacing.sm, gap: spacing.sm, overflow: 'hidden' },
   top: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingBottom: spacing.sm, borderBottomWidth: 1 },
   logo: { width: 32, height: 32 },
   brand: { fontFamily: title, fontWeight: '700', fontSize: 20 },
-  heading: { fontFamily: title, fontWeight: '600', fontSize: 16 },
-  text: { fontFamily: sans, fontSize: 13 },
-  grow: { flex: 1 },
   error: { paddingHorizontal: spacing.xs },
   body: { flex: 1, flexDirection: 'row', gap: spacing.sm, minHeight: 0 },
   side: { width: 240 },
-  center: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: spacing.sm, padding: spacing.sm, borderRadius: radius.card },
-  monitor: { flex: 1, minWidth: 0, gap: spacing.xs },
-  screen: { aspectRatio: 16 / 9, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' },
+  center: { flex: 1, minWidth: 0, gap: spacing.xs, padding: spacing.sm, borderRadius: radius.card },
   area: { borderWidth: 1, borderRadius: radius.card, padding: spacing.sm, gap: spacing.sm },
-  bottom: { height: 110 },
   settings: { gap: spacing.sm },
   field: { gap: spacing.xs },
   input: { fontFamily: sans, fontSize: 13, borderWidth: 1, borderRadius: radius.control, padding: spacing.sm },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  button: { borderWidth: 1, borderRadius: radius.control, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, minHeight: 30, justifyContent: 'center' },
   swatch: { width: 30, height: 30, borderRadius: radius.pill, borderWidth: 3 },
 });
 
