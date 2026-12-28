@@ -1,0 +1,55 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { act, cleanShow, layers, createFade } = require('../switcher');
+const store = require('../store');
+
+test('the first start shows what Canvas showed', () => {
+  const cam = cleanShow(null, { cam: 'abc', fit: 'cover' });
+  assert.deepStrictEqual([cam.sources[0].type, cam.sources[0].device, cam.sources[0].fit], ['camera', 'abc', 'cover']);
+  assert.strictEqual(cam.program, cam.scenes[0].id);
+  const blank = cleanShow(null, { bgMode: 'blank', bgColor: '#00ff00', cam: 'abc' });
+  assert.deepStrictEqual([blank.sources[0].type, blank.sources[0].color], ['color', '#00ff00']);
+});
+
+test('cut swaps Preview and Program; deleting what is live falls back', () => {
+  let show = cleanShow(null);
+  const first = show.program;
+  show = cleanShow(act(show, { t: 'addSource', source: { type: 'color', color: '#ff0000', name: 'Red' } }));
+  const red = show.scenes[1].id;
+  show = cleanShow(act(show, { t: 'preview', ref: red }));
+  show = cleanShow(act(show, { t: 'cut' }));
+  assert.deepStrictEqual([show.program, show.preview], [red, first]);
+  show = cleanShow(act(show, { t: 'removeScene', id: red }));
+  assert.strictEqual(show.program, first);
+  assert.strictEqual(act(show, { t: 'removeScene', id: first }), show, 'the last scene stays');
+  show = cleanShow(act(show, { t: 'preview', ref: 'source:nothing' }));
+  assert.strictEqual(show.preview, first);
+});
+
+test('unsafe values from a file are dropped', () => {
+  const show = cleanShow({ sources: [{ id: 'a', type: 'image', file: '../../secret.png' }, { id: 'b', type: 'web' }, { id: '../x', type: 'color' }], scenes: [{ id: 's', a: 'gone', layout: 'spiral' }], routes: { ndi: 'source:gone', display: 'multiview' }, fadeMs: 1e9 });
+  assert.deepStrictEqual(show.sources.map(s => [s.id, s.file]), [['a', '']]);
+  assert.deepStrictEqual(show.scenes, [{ id: 's', name: 'Scene', layout: 'full', a: '', b: '' }]);
+  assert.deepStrictEqual(show.routes, { display: 'multiview', ndi: 'program', syphon: 'program' });
+  assert.strictEqual(show.fadeMs, 500);
+});
+
+test('scenes and routing return after a restart', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sd-sw-')), 'show.json');
+  const show = cleanShow(act(cleanShow(null), { t: 'route', output: 'ndi', ref: 'clean' }));
+  store.save(file, { ...store.load(file), show });
+  assert.deepStrictEqual(store.load(file).show, show);
+  fs.rmSync(path.dirname(file), { recursive: true });
+});
+
+test('layouts and fades', () => {
+  assert.deepStrictEqual(layers({ layout: 'side', a: 'x', b: 'y' }, 100, 50).map(l => [l.source, l.x, l.w]), [['x', 0, 50], ['y', 50, 50]]);
+  const fade = createFade('one');
+  fade.go('two', 1000, 0);
+  assert.deepStrictEqual(fade.at(250), { from: 'one', to: 'two', mix: 0.25 });
+  fade.go('two', 0, 300); // Cut finishes it
+  assert.deepStrictEqual(fade.at(300), { from: 'two', to: 'two', mix: 1 });
+});

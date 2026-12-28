@@ -40,6 +40,60 @@ const phone = (port, pin) => new Promise(resolve => {
 let failed = false;
 const step = name => console.log('PASS', name);
 
+// The colour in the middle of a picture in the page.
+const PIXEL = sel => `(() => { const v = document.querySelector('${sel}'); const c = document.createElement('canvas'); c.width = c.height = 1; c.getContext('2d').drawImage(v, (v.videoWidth || v.width) / 2, (v.videoHeight || v.height) / 2, 1, 1, 0, 0, 1, 1); return [...c.getContext('2d').getImageData(0, 0, 1, 1).data].slice(0, 3); })()`;
+const near = (p, want) => p.every((v, i) => Math.abs(v - want[i]) < 45);
+const PROGRAM = 'video', PREVIEW = 'video[aria-label=Preview]';
+
+// Adds a source (which makes its own scene) and returns the scene's id.
+const addScene = (js, source) => js(`window.show.act({ t: 'addSource', source: ${JSON.stringify(source)} }).then(s => s.scenes[s.scenes.length - 1].id)`);
+const onProgram = (js, ref) => js(`window.show.act({ t: 'preview', ref: '${ref}' }).then(() => window.show.act({ t: 'cut' }))`);
+
+async function switching(js) {
+  const red = await addScene(js, { type: 'color', color: '#ff0000', name: 'Red' });
+  const blue = await addScene(js, { type: 'color', color: '#0000ff', name: 'Blue' });
+  await onProgram(js, red);
+  await until('red on Program', async () => near(await js(PIXEL(PROGRAM)), [255, 0, 0]));
+  await js(`window.show.act({ t: 'preview', ref: '${blue}' })`);
+  await until('blue on Preview', async () => near(await js(PIXEL(PREVIEW)), [0, 0, 255]));
+  assert.ok(near(await js(PIXEL(PROGRAM)), [255, 0, 0]), 'choosing Preview changed Program');
+  await js(`window.show.act({ t: 'cut' })`);
+  await until('blue on Program', async () => near(await js(PIXEL(PROGRAM)), [0, 0, 255]));
+  step('Preview does not touch Program; Cut swaps them');
+
+  await js(`window.show.act({ t: 'fadeMs', ms: 2000 }).then(() => window.show.act({ t: 'fade' }))`);
+  await wait(1100);
+  const mid = await js(PIXEL(PROGRAM));
+  assert.ok(mid[0] > 50 && mid[2] > 50, 'no blend halfway through the fade: ' + mid);
+  await until('red after the fade', async () => near(await js(PIXEL(PROGRAM)), [255, 0, 0]));
+  step('Fade blends from one scene to the other');
+
+  await js(`window.show.act({ t: 'removeScene', id: '${red}' })`);
+  await until('another scene after deleting the live one', async () => !near(await js(PIXEL(PROGRAM)), [255, 0, 0]));
+  step('deleting the live scene moves Program to another');
+
+}
+
+async function ndiInput(js) {
+  const sender = () => spawn('node', [path.join(__dirname, 'ndi-send.js'), 'SD Test Input'], { stdio: 'ignore' });
+  let child = sender();
+  try {
+    let name;
+    await until('the NDI source', async () => (name = (await js(`window.show.outputs()`)).ndiSources.find(n => n.includes('(SD Test Input)'))), 30000);
+    const scene = await addScene(js, { type: 'ndi', ndi: name, name: 'NDI in' });
+    await onProgram(js, scene);
+    await until('green from NDI', async () => near(await js(PIXEL(PROGRAM)), [0, 255, 0]), 10000).catch(async e => { throw new Error(e.message + ' ' + JSON.stringify([name, (await js('window.show.outputs()')).sources, await js(PIXEL(PROGRAM))])); });
+    child.kill();
+    const lost = async () => Object.values((await js(`window.show.outputs()`)).sources).includes('lost');
+    await until('the source to show as lost', lost, 30000);
+    child = sender();
+    await until('green again', async () => !(await lost()) && near(await js(PIXEL(PROGRAM)), [0, 255, 0]), 30000);
+    step('an NDI source plays, shows as lost when it stops, and comes back');
+    const names = (await js(`window.show.outputs()`)).ndiSources;
+    assert.ok(!names.some(n => n.includes('(Screen Display Program)')), 'our own output is offered as a source');
+  } finally { child.kill(); }
+}
+
 async function ndi(js, win) {
   await js(`window.show.setOutput('ndi', true)`);
   let r = await probe('Screen Display Program', 3);
@@ -62,14 +116,24 @@ async function ndi(js, win) {
   await js(`window.engine.run('toggleHide')`);
   step('hiding the drawing removes it from NDI');
 
-  await js(`window.engine.set('areaWidth', 0.5); window.engine.set('areaSide', 'right'); window.engine.set('bgMode', 'blank'); window.engine.set('bgColor', '#0000ff')`);
+  await js(`window.engine.set('areaWidth', 0.5); window.engine.set('areaSide', 'right')`);
+  const scene = await addScene(js, { type: 'color', color: '#0000ff', name: 'Strip blue' });
+  const before = await js(`window.show.switcher().then(s => s.program)`);
+  await onProgram(js, scene);
   await wait(1000);
   r = await probe('Screen Display Program', 2);
   console.log('NDI strip', JSON.stringify(r));
   assert.strictEqual(r.left[3], 0, 'outside the drawing area must be transparent');
   assert.ok(r.right[2] > 230 && r.right[0] < 30 && r.right[3] === 255, 'the blank colour is wrong: ' + r.right);
   step('a half-width area is transparent outside, and blank colour fills it');
-  await js(`window.engine.set('areaWidth', 1); window.engine.set('bgMode', 'camera')`);
+  await js(`window.engine.set('areaWidth', 1)`);
+  await onProgram(js, before);
+  await js(`window.show.act({ t: 'route', output: 'ndi', ref: 'clean' })`);
+  await wait(800);
+  r = await probe('Screen Display Program', 2);
+  assert.ok(r.red < 100 && r.changes > 20, 'the clean route has ink, or no camera: ' + JSON.stringify(r));
+  await js(`window.show.act({ t: 'route', output: 'ndi', ref: 'program' })`);
+  step('an output can show Program without the drawing');
   await js(`window.show.setOutput('ndi', false)`);
 }
 
@@ -79,8 +143,11 @@ async function main(win) {
   win.webContents.on('console-message', e => { if (e.level === 'error') console.log('CONSOLE', e.message); });
   await until('the engine', () => js('!!window.engine'));
   // Like 1.x, a camera that was never chosen is not opened unless it is NDI's, so choose one.
-  await js(`navigator.mediaDevices.enumerateDevices().then(d => window.engine.camera(d.find(x => x.kind === 'videoinput').deviceId))`);
-  await until('the camera', () => js(`document.querySelector('video').videoWidth > 0`));
+  await until('the monitors', () => js(`document.querySelector('video').videoWidth > 0`));
+  const device = await js(`navigator.mediaDevices.enumerateDevices().then(d => d.find(x => x.kind === 'videoinput').deviceId)`);
+  const camera = await addScene(js, { type: 'camera', device, name: 'Camera' });
+  await onProgram(js, camera);
+  await until('the camera', async () => !near(await js(PIXEL(PROGRAM)), [0, 0, 0]));
   step('the fake camera shows in Program');
 
   const box = await js(`(() => { const r = document.querySelector('video').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
@@ -98,6 +165,9 @@ async function main(win) {
   // NDI is skipped on CI; run it on a real computer.
   if (process.env.CI) console.log('SKIP NDI on CI');
   else await ndi(js, win);
+  await switching(js);
+  if (!process.env.CI) await ndiInput(js);
+  await onProgram(js, camera);
 
   await js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === 'Full screen').click()`, true); // needs a user gesture
   await until('full screen pens', () => js(`!!document.fullscreenElement && document.fullscreenElement.textContent.includes('Exit full screen')`));
@@ -162,18 +232,27 @@ async function main(win) {
 
   await click('Outputs');
   await js(`window.show.setOutput('display', 'window')`);
-  await until('the output window', () => BrowserWindow.getAllWindows().some(w => w.isVisible() && w.webContents.getURL().endsWith('/output.html')));
+  const find = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Screen Display Output');
+  await until('the output window', () => !!find());
+  await js(`window.engine.run('pen0')`);
   await drag(0.2, 0.3, 0.8, 0.3);
-  const output = BrowserWindow.getAllWindows().find(w => w.isVisible() && w.webContents.getURL().endsWith('/output.html'));
-  await until('ink on the output window', () => output.webContents.executeJavaScript(`(() => { const c = document.getElementById('committed'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; return d.some((v, i) => i % 4 === 3 && v > 0); })()`));
+  const output = find();
+  await wait(1500);
+  await until('ink on the output window', () => output.webContents.executeJavaScript(`(() => { const c = document.querySelector('canvas'); if (!c || !c.width) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 110 && d[i + 2] < 110) return true; return false; })()`));
   if (process.env.SD_SHOTS) fs.writeFileSync(path.join(process.env.SD_SHOTS, 'canvas.png'), (await win.webContents.capturePage()).resize({ width: 1280 }).toPNG());
-  await js(`window.show.setOutput('display', '')`);
-  step('a display output mirrors the drawing');
+  step('a display output carries the drawing');
+  const green = await addScene(js, { type: 'color', color: '#00ff00', name: 'Green' });
+  await js(`window.show.act({ t: 'preview', ref: '${green}' }).then(() => window.show.act({ t: 'route', output: 'display', ref: 'preview' }))`);
+  await until('Preview on the screen output while Program stays', async () => near(await output.webContents.executeJavaScript(PIXEL('canvas')), [0, 255, 0]) && !near(await js(PIXEL(PROGRAM)), [0, 255, 0]));
+  step('an output can show something other than Program');
+  output.close();
+  await until('the output turned off', async () => (await js(`window.show.outputs()`)).display === '' && !find());
 
   if (process.platform === 'darwin' && !process.env.CI) {
     await js(`window.show.setOutput('syphon', true)`);
+    await wait(1500);
     const s = await js(`window.show.outputs()`);
-    console.log('SYPHON', s.syphon, s.error.syphon || 'started');
+    console.log('SYPHON', s.syphon, s.errors.join('; ') || 'started');
     await js(`window.show.setOutput('syphon', false)`);
   }
 
@@ -191,5 +270,5 @@ app.on('browser-window-created', (_e, w) => w.webContents.once('did-finish-load'
     app.exit(failed ? 1 : 0);
   });
 }));
-setTimeout(() => { console.log('FAIL the test took too long'); app.exit(1); }, 150000);
+setTimeout(() => { console.log('FAIL the test took too long'); app.exit(1); }, 300000);
 require('../main.js');

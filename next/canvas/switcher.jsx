@@ -1,0 +1,117 @@
+// The switcher's controls: the scene bar, and the lists of scenes and sources.
+import { useEffect, useState } from 'react';
+import { Text, View } from 'react-native';
+import { LAYOUTS } from '../switcher';
+import { Pick, Input, Head, Note } from './panels';
+import { Button, s } from '../kit';
+
+const TALLY = { program: '#ef4444', preview: '#22c55e' };
+const LAYOUT_NAMES = { full: 'One source', pip: 'Picture in picture', side: 'Side by side', lower: 'Lower third picture' };
+const TYPE_NAMES = { camera: 'Camera', ndi: 'NDI', screen: 'Screen or window', image: 'Picture', color: 'Color' };
+
+export function SceneBar({ show, t }) {
+  return (
+    <View style={s.row}>
+      {show.scenes.map((x, i) => (
+        <Button key={x.id} label={`${i + 1}  ${x.name}`} on={show.preview === x.id} t={t}
+          name={`${x.name}${show.program === x.id ? ', on Program' : ''}`}
+          swatch={show.program === x.id ? TALLY.program : show.preview === x.id ? TALLY.preview : null}
+          onPress={() => window.show.act({ t: 'preview', ref: x.id })} />
+      ))}
+      <Button label="+ Scene" onPress={() => window.show.act({ t: 'addScene' })} t={t} />
+    </View>
+  );
+}
+
+function SceneEditor({ show, t }) {
+  const scene = show.scenes.find(x => x.id === show.preview);
+  if (!scene) return <Note t={t}>Preview is showing one source.</Note>;
+  const change = patch => window.show.act({ t: 'scene', scene: { id: scene.id, ...patch } });
+  const sources = [['', 'Nothing'], ...show.sources.map(x => [x.id, x.name])];
+  return (
+    <>
+      <Input t={t} label="Name" key={scene.id + scene.name} defaultValue={scene.name} onBlur={e => change({ name: e.target.value })} />
+      <Pick t={t} label="Layout" value={scene.layout} onChange={v => change({ layout: v })} options={LAYOUTS.map(l => [l, LAYOUT_NAMES[l]])} />
+      <Pick t={t} label={scene.layout === 'full' ? 'Source' : 'First source'} value={scene.a} onChange={v => change({ a: v })} options={sources} />
+      {scene.layout === 'full' ? null : <Pick t={t} label="Second source" value={scene.b} onChange={v => change({ b: v })} options={sources} />}
+      {show.scenes.length > 1 ? <View style={s.row}><Button label="Delete scene" onPress={() => window.show.act({ t: 'removeScene', id: scene.id })} t={t} /></View> : null}
+    </>
+  );
+}
+
+function useCameras() {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    let gone = false;
+    const find = async () => (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    const look = async () => {
+      let found = await find();
+      if (!found.some(c => c.label)) { // a throwaway request fills in the names
+        try { (await navigator.mediaDevices.getUserMedia({ video: true })).getTracks().forEach(x => x.stop()); found = await find(); } catch { /* no camera access */ }
+      }
+      if (!gone) setList(found.map(c => [c.deviceId, c.label || 'Camera']));
+    };
+    look();
+    navigator.mediaDevices.addEventListener('devicechange', look);
+    return () => { gone = true; navigator.mediaDevices.removeEventListener('devicechange', look); };
+  }, []);
+  return list;
+}
+
+function SourceRow({ source, state, choices, t }) {
+  const [open, setOpen] = useState(false);
+  const change = patch => window.show.act({ t: 'source', source: { id: source.id, ...patch } });
+  const key = { camera: 'device', ndi: 'ndi', screen: 'screen' }[source.type];
+  const options = key && [['', 'Choose…'], ...choices];
+  if (key && source[key] && !options.some(o => o[0] === source[key])) options.push([source[key], source.type === 'ndi' ? source[key] : 'Not connected']);
+  return (
+    <View style={s.stack}>
+      <View style={s.line}>
+        <Text style={[s.text, s.grow, { color: t.textPrimary }]}>{source.name}{'\n'}<Text style={{ color: t.textSecondary }}>{TYPE_NAMES[source.type]}{state && state !== 'live' ? ` · ${state === 'lost' ? 'signal lost' : state === 'starting' ? 'starting' : 'not available'}` : ''}</Text></Text>
+        <Button label="Edit" name={`Edit ${source.name}`} on={open} onPress={() => setOpen(!open)} t={t} />
+      </View>
+      {open ? (
+        <>
+          <Input t={t} label="Name" key={source.name} defaultValue={source.name} onBlur={e => change({ name: e.target.value })} />
+          {key ? <Pick t={t} label="Input" value={source[key]} onChange={v => change({ [key]: v })} options={options} /> : null}
+          {source.type === 'color' ? <Input t={t} label="Color" type="color" value={source.color} onChange={e => change({ color: e.target.value })} /> : (
+            <Pick t={t} label="Fit" value={source.fit} onChange={v => change({ fit: v })}
+              options={[['contain', 'Fit (letterbox)'], ['cover', 'Fill (crop centered)'], ['crop', 'Crop (choose side)'], ['fill', 'Stretch']]} />
+          )}
+          {source.fit === 'crop' ? <Pick t={t} label="Keep" value={source.crop} onChange={v => change({ crop: v })}
+            options={[['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center']]} /> : null}
+          <View style={s.row}>
+            <Button label="Preview alone" onPress={() => window.show.act({ t: 'preview', ref: 'source:' + source.id })} t={t} />
+            <Button label="Remove" name={`Remove ${source.name}`} onPress={() => window.show.act({ t: 'removeSource', id: source.id })} t={t} />
+          </View>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+export function Library({ show, out, t }) {
+  const cameras = useCameras();
+  const [screens, setScreens] = useState([]);
+  const ndi = (out?.ndiSources || []).map(n => [n, n]);
+  const choices = { camera: cameras, ndi, screen: screens };
+  const add = source => window.show.act({ t: 'addSource', source });
+  // the list of screens is read only when someone works with screen capture
+  const listScreens = () => window.show.screens().then(list => setScreens(list.map(x => [x.id, x.name])));
+  return (
+    <>
+      <Head t={t}>Scene in Preview</Head>
+      <SceneEditor show={show} t={t} />
+      <Head t={t}>Sources</Head>
+      {show.sources.map(x => <SourceRow key={x.id} source={x} state={out?.sources?.[x.id]} choices={choices[x.type] || []} t={t} />)}
+      <Pick t={t} label="Add a source" value="" onChange={v => {
+        if (v === 'image') return window.show.addImage();
+        if (v === 'screen') listScreens();
+        if (v.startsWith('camera:')) add({ type: 'camera', device: v.slice(7), name: cameras.find(c => c[0] === v.slice(7))?.[1] });
+        else if (v.startsWith('ndi:')) add({ type: 'ndi', ndi: v.slice(4), name: v.slice(4) });
+        else if (v) add({ type: v, name: TYPE_NAMES[v] });
+      }} options={[['', 'Choose…'], ...cameras.map(c => ['camera:' + c[0], 'Camera: ' + c[1]]), ...ndi.map(n => ['ndi:' + n[0], 'NDI: ' + n[0]]), ['screen', 'Screen or window'], ['image', 'Picture…'], ['color', 'Color']]} />
+      {show.sources.some(x => x.type === 'screen') && !screens.length ? <View style={s.row}><Button label="List screens" onPress={listScreens} t={t} /></View> : null}
+    </>
+  );
+}

@@ -12,11 +12,18 @@ Run from source, 2.0 uses its own settings folder (`screen-display-next-dev`). A
 
 ## What is in it
 
-Everything Canvas does: drawing, pens and eraser, camera with fit and crop, blank color, half and third width,
-MIDI with learn, the phone remote, and display, NDI and Syphon outputs.
+A video switcher with drawing on top: sources (camera, NDI, screen or window, picture, color), scenes
+(one source, picture in picture, side by side, lower third picture), Preview and Program with Cut and Fade,
+multiview, and a choice of what the screen, NDI and Syphon outputs show. Drawing, MIDI and the phone remote
+work as Canvas did; half and third width apply to every scene.
 
-- `canvas/engine.js`: the behavior of 1.x `canvas.js`, drawing in a fixed 1920×1080 frame.
-- `mixer-preload.js`: the NDI picture, sent as UYVY, or RGBA when part of the frame is see-through.
-- Display and Syphon outputs use the 1.x `output.html` and `syphon.js`; the remote uses `remote-server.js` and `remote.html`.
+Keys: 1–9 put a scene on Preview, Enter cuts, Space fades, Shift 1–9 pick pens.
 
-Not done yet: switcher, Beam, packaging, updates and renaming an installed app. Beam's settings stay where 1.x keeps them.
+- `mixer/`: a hidden window that opens each source once and renders every picture. It sends NDI and Syphon,
+  draws the screen output window, and streams the interface's monitors over a local WebRTC connection.
+- `switcher.js`: the saved sources, scenes and routing, and the fade timing.
+- `canvas/engine.js`: the drawing behavior of 1.x `canvas.js`, in a fixed 1920×1080 frame.
+- The phone remote uses the 1.x `remote-server.js` and `remote.html`.
+
+Not done yet: video files, text, web pages and audio; Beam feeds and tally; packaging, updates and renaming
+an installed app. Beam's settings stay where 1.x keeps them.

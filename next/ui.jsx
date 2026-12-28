@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppRegistry, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { createCanvas, PENS } from './canvas/engine';
-import { Sources, TABS } from './canvas/panels';
+import { DrawingArea, Pick, TABS } from './canvas/panels';
+import { Library, SceneBar } from './canvas/switcher';
+import { watchMonitors } from './monitors';
 import { Button, s as kit, sans, title } from './kit';
 import tokens from './tokens';
 
@@ -10,8 +12,37 @@ const { radius, spacing } = tokens;
 const SURROUND = '#171717';
 const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
 
+// A picture from the mixer.
+function Monitor({ stream, label }) {
+  const el = useRef(null);
+  useEffect(() => { if (el.current && el.current.srcObject !== stream) el.current.srcObject = stream || null; }, [stream]);
+  return <video ref={el} aria-label={label} autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />;
+}
+
+// Preview or multiview, with the two ways to put Preview on Program.
+function Below({ streams, show, t }) {
+  const [multi, setMulti] = useState(false);
+  return (
+    <View style={st.below}>
+      <View style={st.preview}>
+        <View style={kit.line}>
+          <Button label="Preview" on={!multi} onPress={() => setMulti(false)} t={tokens.dark} />
+          <Button label="Multiview" on={multi} onPress={() => setMulti(true)} t={tokens.dark} />
+        </View>
+        <div style={{ flex: 1, minHeight: 0 }}><Monitor label={multi ? 'Multiview' : 'Preview'} stream={multi ? streams.multiview : streams.preview} /></div>
+      </View>
+      <View style={st.take}>
+        <Button label="Cut" onPress={() => window.show.act({ t: 'cut' })} t={tokens.dark} />
+        <Button label="Fade" onPress={() => window.show.act({ t: 'fade' })} t={tokens.dark} />
+        <Pick label="Fade time" t={tokens.dark} value={show.fadeMs} onChange={ms => window.show.act({ t: 'fadeMs', ms: +ms })}
+          options={[[250, '¼ s'], [500, '½ s'], [1000, '1 s'], [2000, '2 s']]} />
+      </View>
+    </View>
+  );
+}
+
 // The Program picture and the surface you draw on. Plain elements: the engine draws into them.
-function Stage({ els, c, engine }) {
+function Stage({ els, c, engine, children }) {
   const ref = name => node => { els.current[name] = node; };
   // In full screen the panels are gone, so touch users get pens and a way out on the picture.
   const [full, setFull] = useState(false);
@@ -29,14 +60,13 @@ function Stage({ els, c, engine }) {
       {/* Full screen uses this box, not the frame: the browser stretches the full-screen element, and the frame must stay 16:9. */}
       <div ref={ref('screen')} style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size', background: full ? '#000' : undefined }}>
         <div ref={ref('frame')} style={{ position: 'relative', width: 'min(100cqw, 100cqh * 16 / 9)', aspectRatio: '16 / 9', background: '#000' }}>
+          <video ref={ref('video')} autoPlay muted playsInline style={fill} />
           <div ref={ref('strip')} style={{ position: 'absolute', top: 0, bottom: 0, overflow: 'hidden', touchAction: 'none', cursor: 'crosshair' }}>
-            <video ref={ref('video')} autoPlay muted playsInline style={fill} />
             <div style={{ ...fill, opacity: c?.hidden ? 0 : 1, transition: 'opacity .25s' }}>
               <canvas ref={ref('committed')} style={fill} />
               <canvas ref={ref('live')} style={fill} />
             </div>
           </div>
-          {c?.bgMode === 'camera' && !c.live ? <div style={{ ...fill, pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#C4C4C4', font: '13px system-ui' }}>No video source. Choose one under Sources.</div> : null}
           {full && c ? (
             <View style={[kit.row, st.floating]}>
               {PENS.map((p, i) => <Button key={p.name} label={p.name} on={c.pen === i} onPress={() => engine.run('pen' + i)} t={tokens.dark} />)}
@@ -47,6 +77,7 @@ function Stage({ els, c, engine }) {
           {c?.toast ? <div role="status" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', pointerEvents: 'none', background: 'rgba(0,0,0,.7)', color: '#fff', padding: '4px 12px', borderRadius: 999, font: '13px system-ui' }}>{c.toast}</div> : null}
         </div>
       </div>
+      {children}
     </View>
   );
 }
@@ -104,6 +135,8 @@ function App() {
   const [tab, setTab] = useState('Pens');
   const [c, setCanvas] = useState(null);
   const [out, setOut] = useState(null);
+  const [show, setShow] = useState(null);
+  const [streams, setStreams] = useState({});
   const els = useRef({}), engine = useRef(null);
   const fail = e => setError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
   const run = action => action().then(next => { setData(next); setError(''); }).catch(fail);
@@ -111,15 +144,21 @@ function App() {
   const ready = !!data;
   useEffect(() => {
     if (!ready) return;
-    let gone = false;
+    let gone = false, stopWatching = null;
     window.show.canvasSettings().then(saved => {
       if (gone) return;
       engine.current = createCanvas(els.current, window.show, saved, setCanvas);
       window.engine = engine.current; // for the app's own test
+      window.show.switcher().then(setShow);
+      window.show.onSwitcher(setShow);
+      stopWatching = watchMonitors(window.show, (name, stream) => {
+        setStreams(all => ({ ...all, [name]: stream }));
+        if (name === 'program') engine.current?.video(stream);
+      });
     }).catch(fail);
     window.show.outputs().then(setOut).catch(fail);
     window.show.onOutputsChanged(setOut);
-    return () => { gone = true; engine.current?.dispose(); };
+    return () => { gone = true; stopWatching?.(); engine.current?.dispose(); };
   }, [ready]);
   if (!data) return <Text style={kit.text}>{error || 'Starting…'}</Text>;
 
@@ -141,13 +180,20 @@ function App() {
       </View>
       {error ? <Text accessibilityRole="alert" style={[kit.text, st.error, { color: t.statusError }]}>{error}</Text> : null}
       <View style={st.body}>
-        <View style={panel}>{c ? <Sources c={c} engine={engine.current} t={t} /> : null}</View>
-        <Stage els={els} c={c} engine={engine.current} />
+        <View style={panel}>
+          <ScrollView contentContainerStyle={kit.stack}>
+            {show ? <Library show={show} out={out} t={t} /> : null}
+            {c ? <DrawingArea c={c} engine={engine.current} t={t} /> : null}
+          </ScrollView>
+        </View>
+        <Stage els={els} c={c} engine={engine.current}>
+          {show ? <><SceneBar show={show} t={tokens.dark} /><Below streams={streams} show={show} t={t} /></> : null}
+        </Stage>
         <View style={panel}>
           <View style={kit.row}>{Object.keys(TABS).map(name => <Button key={name} label={name} on={tab === name} onPress={() => setTab(name)} t={t} />)}</View>
           {tab === 'Settings' ? <Settings data={data} run={run} t={t} /> : (
             <ScrollView contentContainerStyle={kit.stack}>
-              {c && out ? <Tab c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} t={t} /> : null}
+              {c && out && show ? <Tab show={show} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} t={t} /> : null}
             </ScrollView>
           )}
         </View>
@@ -165,6 +211,9 @@ const st = StyleSheet.create({
   body: { flex: 1, flexDirection: 'row', gap: spacing.sm, minHeight: 0 },
   side: { width: 240 },
   center: { flex: 1, minWidth: 0, gap: spacing.xs, padding: spacing.sm, borderRadius: radius.card },
+  below: { flexDirection: 'row', gap: spacing.sm, height: '32%', minHeight: 150 },
+  preview: { flex: 1, gap: spacing.xs, minWidth: 0 },
+  take: { gap: spacing.xs, justifyContent: 'flex-end', width: 100 },
   floating: { position: 'absolute', left: spacing.sm, right: spacing.sm, bottom: spacing.sm, justifyContent: 'center' },
   area: { borderWidth: 1, borderRadius: radius.card, padding: spacing.sm, gap: spacing.sm },
   settings: { gap: spacing.sm },

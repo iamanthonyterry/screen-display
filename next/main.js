@@ -1,11 +1,12 @@
 // Screen Display 2.0 shell: one window. Not part of the released 1.x app.
-const { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, screen, session } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, powerSaveBlocker, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
 const qrcode = require('qrcode-generator');
 const remote = require('../remote-server');
 const { createOutputs, NDI_SIZES } = require('./outputs');
+const switcher = require('./switcher');
 
 const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
 
@@ -53,25 +54,60 @@ handle('state', () => view());
 let outputs = null;
 const toWindow = (channel, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(channel, ...a); };
 const outputState = () => ({ ...outputs.status(), ndiSize: state.ndiSize });
-const ndiName = () => `${state.profile.outputName} Program`;
+const mediaDir = () => path.join(app.getPath('userData'), 'media');
+let take = { n: 0, ms: 0 };
+const mixerConfig = () => ({
+  show: state.show, take, name: `${state.profile.outputName} Program`, ndiSize: state.ndiSize, mediaDir: mediaDir(),
+  area: { frac: state.canvas.areaWidth ?? 1, side: state.canvas.areaSide ?? 'left' },
+});
+
+// One operator action. Scene numbers (keys and MIDI) are turned into references here.
+function act(a) {
+  if (!a || typeof a !== 'object') return state.show;
+  if (a.t === 'scene' && a.n) a = { t: 'preview', ref: state.show.scenes[a.n - 1]?.id };
+  // pictures are added by source:image only, which copies the file in
+  if (a.t === 'addSource' && a.source?.type === 'image') return state.show;
+  if (a.t === 'cut' || a.t === 'fade') take = { n: take.n + 1, ms: a.t === 'fade' ? state.show.fadeMs : 0 };
+  commit({ show: switcher.cleanShow(switcher.act(state.show, a)) });
+  outputs.push();
+  toWindow('switcher:changed', state.show);
+  return state.show;
+}
 
 handle('canvas:settings', () => state.canvas);
-handle('canvas:set', (key, value) => { later({ canvas: store.cleanCanvas({ ...state.canvas, [key]: value }) }); });
+handle('canvas:set', (key, value) => {
+  later({ canvas: store.cleanCanvas({ ...state.canvas, [key]: value }) });
+  if (key === 'areaWidth' || key === 'areaSide') outputs.push();
+});
+handle('switcher:state', () => state.show);
+handle('switcher:act', a => act(a));
+handle('source:image', async () => {
+  const r = await dialog.showOpenDialog(win, { filters: [{ name: 'PNG or JPEG', extensions: ['png', 'jpg', 'jpeg'] }] });
+  if (r.canceled) return state.show;
+  const from = r.filePaths[0];
+  if (fs.statSync(from).size > 20_000_000) throw new Error('The picture must be smaller than 20 MB.');
+  const file = `${switcher.newId()}.${/\.png$/i.test(from) ? 'png' : 'jpg'}`;
+  fs.mkdirSync(mediaDir(), { recursive: true });
+  fs.copyFileSync(from, path.join(mediaDir(), file));
+  const source = { type: 'image', name: path.parse(from).name.slice(0, 60), file };
+  commit({ show: switcher.cleanShow(switcher.act(state.show, { t: 'addSource', source })) });
+  outputs.push();
+  toWindow('switcher:changed', state.show);
+  return state.show;
+});
+// Asking for this list is what makes macOS ask for screen recording, so it runs only on request.
+handle('screens', async () => (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }))
+  .filter(s => !s.name.startsWith('Screen Display')).map(s => ({ id: s.id, name: s.name })));
 handle('outputs:state', () => outputState());
 handle('outputs:set', (kind, value) => {
-  if (kind === 'display') outputs.openDisplay(typeof value === 'string' ? value : '');
-  else if (kind === 'ndi') value ? outputs.openNdi(ndiName(), state.ndiSize) : outputs.stopNdi();
-  else if (kind === 'syphon') value ? outputs.openSyphon(ndiName()) : outputs.stopSyphon();
-  else if (kind === 'ndiSize' && NDI_SIZES[value]) {
-    commit({ ndiSize: value });
-    if (outputs.status().ndi) outputs.openNdi(ndiName(), value);
-  }
+  if (kind === 'ndiSize' && NDI_SIZES[value]) { commit({ ndiSize: value }); outputs.push(); }
+  else if (['display', 'ndi', 'syphon'].includes(kind)) outputs.set(kind, value);
   return outputState();
 });
 const fromWindow = event => event.senderFrame === win?.webContents.mainFrame;
-ipcMain.on('canvas:msg', (e, m) => { if (fromWindow(e) && m && typeof m === 'object') outputs.message(m); });
-ipcMain.on('output:ready', e => outputs.ready(e.sender));
-ipcMain.on('mixer:status', (e, s) => outputs.mixerStatus(e.sender, s));
+ipcMain.on('canvas:msg', (e, m) => { if (fromWindow(e) && m && typeof m === 'object') outputs.ink(m); });
+ipcMain.on('monitor:signal', (e, m) => { if (fromWindow(e) && m && typeof m === 'object') outputs.signal(m); });
+for (const channel of ['mixer:ready', 'mixer:signal', 'mixer:ndi-sources', 'mixer:status']) ipcMain.on(channel, (e, p) => outputs.fromMixer(e.sender, channel, p));
 
 let remoteOpts = null; // set while the remote is on
 const phonePage = () => store.remotePage(fs.readFileSync(path.join(__dirname, '..', 'remote.html'), 'utf8'), state.profile.name);
@@ -87,11 +123,7 @@ function renamed(changes) {
   const before = state.profile.outputName, organization = state.profile.name;
   const next = commit(changes);
   if (state.profile.name !== organization && remoteOpts) remote.start(remoteOpts, phonePage()); // same port: only the page changes
-  const on = outputs.status();
-  if (state.profile.outputName !== before) {
-    if (on.ndi) outputs.openNdi(ndiName(), state.ndiSize);
-    if (on.syphon) outputs.openSyphon(ndiName());
-  }
+  if (state.profile.outputName !== before) outputs.push();
   return next;
 }
 handle('profile:save', profile => renamed({ profile: store.cleanProfile(profile) }));
@@ -123,7 +155,13 @@ app.whenReady().then(async () => {
   const own = url => String(url).startsWith('file://');
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(ALLOWED.has(perm) && own(wc.getURL())));
   session.defaultSession.setPermissionCheckHandler((wc, perm) => ALLOWED.has(perm) && (!wc || own(wc.getURL())));
-  outputs = createOutputs({ onReadyWanted: () => toWindow('outputs:ready'), onChange: () => toWindow('outputs:changed', outputState()) });
+  if (!state.show) commit({ show: switcher.cleanShow(null, state.canvas) });
+  outputs = createOutputs({
+    config: mixerConfig,
+    onReady: () => toWindow('outputs:ready'), // the drawing page sends the mixer its strokes
+    onStatus: () => toWindow('outputs:changed', outputState()),
+    onSignal: m => toWindow('monitor:signal', m),
+  });
   screen.on('display-added', () => outputs.displaysChanged());
   screen.on('display-removed', () => outputs.displaysChanged());
   powerSaveBlocker.start('prevent-display-sleep');

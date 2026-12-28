@@ -1,136 +1,113 @@
-// Output windows: a display or window, NDI, and Syphon. Each mirrors the drawing page's messages.
+// The mixer window (hidden, see mixer/preload.js) and the display window it draws into.
 const { BrowserWindow, screen } = require('electron');
 const path = require('path');
-const syphon = require('../syphon');
 
 const NDI_SIZES = { '720': [1280, 720], '1080': [1920, 1080], '4k': [3840, 2160] };
-const ROOT = path.join(__dirname, '..');
-const PAGE = path.join(ROOT, 'output.html'); // the 1.x output page, as it is
 
-function createOutputs({ onReadyWanted, onChange }) {
-  const wins = { display: null, ndi: null, syphon: null };
+// config(): the saved side of what the mixer needs. The rest (which outputs are on) lives here.
+function createOutputs({ config, onReady, onStatus, onSignal }) {
   const want = { display: '', ndi: false, syphon: false };
-  const error = { display: '', ndi: '', syphon: '' };
-  let view = { w: 1920, h: 1080 }, ndiStatus = null;
+  let mixer = null, output = null, status = { sources: {}, errors: {}, ndi: null }, ndiSources = [], error = '', closing = false, crashes = 0, seen = '';
 
-  const alive = w => w && !w.isDestroyed();
-  const send = (w, ...a) => { if (alive(w)) w.webContents.send(...a); };
-  const close = kind => {
-    const w = wins[kind];
-    wins[kind] = null;
-    if (kind === 'syphon') syphon.stop();
-    if (kind === 'ndi') ndiStatus = null;
-    if (alive(w)) w.destroy();
-  };
-  const make = (options, preload = path.join(ROOT, 'preload.js')) => {
-    const { webPreferences, ...rest } = options;
-    const w = new BrowserWindow({
-      backgroundColor: '#000000', show: false, autoHideMenuBar: true, title: 'Screen Display Output', ...rest,
-      webPreferences: { contextIsolation: true, sandbox: true, preload, ...webPreferences },
-    });
-    w.on('page-title-updated', e => e.preventDefault());
-    w.setMenuBarVisibility(false);
-    return w;
-  };
-
-  function openDisplay(target) {
-    close('display');
-    want.display = ''; error.display = '';
-    if (!target) return;
-    let w;
-    if (target === 'window') w = make({ width: 640, height: 360, useContentSize: true });
-    else {
-      const d = screen.getAllDisplays().find(d => String(d.id) === target);
-      if (!d) { error.display = 'Display not found'; return; }
-      w = make({ ...d.bounds, frame: false, skipTaskbar: true, resizable: false });
-    }
-    wins.display = w; want.display = target;
-    w.loadFile(PAGE);
-    w.once('ready-to-show', () => {
-      if (!alive(w)) return;
-      w.show();
-      if (target === 'window') return;
-      w.setAlwaysOnTop(true, 'screen-saver');
-      if (process.platform === 'darwin') w.setSimpleFullScreen(true); else w.setFullScreen(true);
-    });
-    w.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') w.close(); });
-    w.on('closed', () => { if (wins.display === w) { wins.display = null; want.display = ''; onChange(); } });
-  }
-
-  function openNdi(name, size) {
-    close('ndi');
-    want.ndi = true; error.ndi = '';
-    const [width, height] = NDI_SIZES[size] || NDI_SIZES['1080'];
-    const w = wins.ndi = make({
-      width, height, useContentSize: true, transparent: true, hasShadow: false, backgroundColor: '#00000000',
-      webPreferences: {
-        sandbox: false, offscreen: true, backgroundThrottling: false,
-        additionalArguments: [`--sd-width=${width}`, `--sd-height=${height}`, `--sd-name=${name}`],
+  const name = () => config().name;
+  const send = (channel, ...a) => { if (mixer && !mixer.isDestroyed()) mixer.webContents.send(channel, ...a); };
+  function push() {
+    const c = config();
+    send('mixer:config', {
+      ...c,
+      outputs: {
+        display: want.display,
+        ndi: want.ndi ? { name: name(), size: c.ndiSize } : null,
+        syphon: want.syphon ? { name: name() } : null,
       },
-    }, path.join(__dirname, 'mixer-preload.js'));
-    w.webContents.setFrameRate(30);
-    w.loadFile(PAGE);
-  }
-
-  // Syphon renders the output page at the drawing area's own size and hands over each painted frame.
-  function fitSyphon() {
-    const w = wins.syphon;
-    if (!alive(w)) return;
-    const clamp = v => Math.min(4096, Math.max(16, Math.round(v)));
-    const [cw, ch] = w.getContentSize();
-    if (cw !== clamp(view.w) || ch !== clamp(view.h)) w.setContentSize(clamp(view.w), clamp(view.h));
-  }
-
-  function openSyphon(name) {
-    close('syphon');
-    want.syphon = false; error.syphon = '';
-    const r = syphon.start(name);
-    if (!r.ok) { error.syphon = r.error; return; }
-    want.syphon = true;
-    const w = wins.syphon = make({ width: view.w, height: view.h, useContentSize: true, webPreferences: { offscreen: true } });
-    w.webContents.setFrameRate(30);
-    w.webContents.on('paint', (_e, _dirty, image) => {
-      const { width, height } = image.getSize();
-      syphon.publish(image.toBitmap(), width, height);
     });
-    fitSyphon();
-    w.loadFile(PAGE);
   }
 
-  return {
-    openDisplay, openNdi, openSyphon,
-    stopNdi() { close('ndi'); want.ndi = false; error.ndi = ''; },
-    stopSyphon() { close('syphon'); want.syphon = false; error.syphon = ''; },
-    // A message from the drawing page, for every output.
-    message(m) {
-      const v = m.t === 'state' ? m.view : m.t === 'view' ? m : null;
-      if (v && v.w > 0 && v.h > 0) { view = { w: v.w, h: v.h }; fitSyphon(); }
-      for (const w of Object.values(wins)) send(w, 'output:msg', m);
+  const report = () => {
+    const next = JSON.stringify(api.status());
+    if (next !== seen) { seen = next; onStatus(); }
+  };
+
+  function start() {
+    const w = mixer = new BrowserWindow({
+      show: false, title: 'Screen Display Mixer',
+      webPreferences: { contextIsolation: true, sandbox: false, backgroundThrottling: false, preload: path.join(__dirname, 'mixer', 'preload.js') },
+    });
+    w.webContents.on('console-message', e => { if (e.level === 'error') console.error('mixer:', e.message); });
+    w.webContents.setWindowOpenHandler(({ url, frameName }) => {
+      const target = frameName.replace(/^sd-output:/, '');
+      if (url !== 'about:blank' || target === frameName) return { action: 'deny' };
+      const d = target === 'window' ? null : screen.getAllDisplays().find(d => String(d.id) === target);
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          // the same settings as the mixer, or the window gets its own process and cannot be drawn into
+          webPreferences: { contextIsolation: true, sandbox: false, backgroundThrottling: false },
+          show: true, backgroundColor: '#000000', autoHideMenuBar: true, title: 'Screen Display Output', useContentSize: true,
+          ...(d ? { ...d.bounds, frame: false, skipTaskbar: true, resizable: false } : { width: 640, height: 360 }),
+        },
+      };
+    });
+    w.webContents.on('did-create-window', (child, { frameName }) => {
+      output = child;
+      child.setMenuBarVisibility(false);
+      child.on('page-title-updated', e => e.preventDefault());
+      if (frameName !== 'sd-output:window') {
+        child.setAlwaysOnTop(true, 'screen-saver');
+        if (process.platform === 'darwin') child.setSimpleFullScreen(true); else child.setFullScreen(true);
+      }
+      child.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') child.close(); });
+      // Closed by the operator: turn the output off, or the mixer would open it again.
+      child.on('closed', () => { if (output === child) { output = null; if (!closing && 'sd-output:' + want.display === frameName) { want.display = ''; push(); report(); } } });
+    });
+    // A mixer that dies takes every output with it, so it is started again (a few times).
+    w.webContents.on('render-process-gone', (_e, details) => {
+      if (closing) return;
+      console.error('mixer stopped:', details.reason);
+      output?.destroy(); w.destroy();
+      if (++crashes <= 3) start(); else { error = 'The video mixer stopped. Restart the app.'; report(); }
+    });
+    w.loadFile(path.join(__dirname, 'mixer', 'mixer.html'));
+  }
+
+  const api = {
+    push,
+    set(kind, value) {
+      if (kind === 'display') {
+        const known = value === 'window' || screen.getAllDisplays().some(d => String(d.id) === value);
+        want.display = known ? value : '';
+        error = value && !known ? 'Display not found' : '';
+      } else if (kind === 'ndi' || kind === 'syphon') want[kind] = !!value;
+      push();
     },
-    ready(sender) {
-      const kind = Object.keys(wins).find(k => alive(wins[k]) && wins[k].webContents === sender);
-      if (!kind) return;
-      if (kind === 'ndi') send(wins.ndi, 'output:msg', { t: 'ndiFrame' });
-      onReadyWanted();
-    },
-    mixerStatus(sender, s) {
-      if (!alive(wins.ndi) || sender !== wins.ndi.webContents) return;
-      if (s.error) { close('ndi'); want.ndi = false; error.ndi = s.error; } else ndiStatus = s;
-      onChange();
+    ink: m => send('mixer:ink', m),
+    signal: m => send('mixer:signal', m),
+    fromMixer(sender, channel, payload) {
+      if (!mixer || mixer.isDestroyed() || sender !== mixer.webContents) return;
+      if (channel === 'mixer:ready') { push(); onReady(); }
+      else if (channel === 'mixer:signal') onSignal(payload);
+      else if (channel === 'mixer:ndi-sources') { ndiSources = payload; report(); }
+      else if (channel === 'mixer:status') {
+        if (payload.fatal) error = payload.fatal; else status = payload;
+        report();
+      }
     },
     displaysChanged() {
-      if (want.display && want.display !== 'window' && !screen.getAllDisplays().some(d => String(d.id) === want.display)) openDisplay('');
-      onChange();
+      if (want.display && want.display !== 'window' && !screen.getAllDisplays().some(d => String(d.id) === want.display)) api.set('display', '');
+      report();
     },
     status() {
       const primary = screen.getPrimaryDisplay().id;
       return {
-        ...want, error: { ...error }, ndiStatus,
+        ...want, ndiStatus: want.ndi ? status.ndi : null, sources: status.sources, ndiSources,
+        errors: [error, ...Object.values(status.errors || {})].filter(Boolean),
         displays: screen.getAllDisplays().map((d, i) => ({ id: String(d.id), label: `Display ${i + 1}${d.id === primary ? ' (main)' : ''}: ${d.bounds.width}×${d.bounds.height}` })),
       };
     },
-    closeAll() { for (const k of Object.keys(wins)) close(k); },
+    closeAll() { closing = true; output?.destroy(); mixer?.destroy(); output = mixer = null; },
   };
+  start();
+  return api;
 }
 
 module.exports = { createOutputs, NDI_SIZES };

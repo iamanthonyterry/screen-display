@@ -15,7 +15,7 @@ export function Pick({ label, value, options, onChange, t }) {
     </label>
   );
 }
-function Input({ label, t, ...props }) {
+export function Input({ label, t, ...props }) {
   return (
     <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, font: '13px system-ui, sans-serif', color: t.textSecondary }}>
       {label}
@@ -23,31 +23,18 @@ function Input({ label, t, ...props }) {
     </label>
   );
 }
-const Head = ({ children, t }) => <Text accessibilityRole="header" style={[s.heading, { color: t.textPrimary }]}>{children}</Text>;
-const Note = ({ children, t }) => <Text style={[s.text, { color: t.textSecondary }]}>{children}</Text>;
+export const Head = ({ children, t }) => <Text accessibilityRole="header" style={[s.heading, { color: t.textPrimary }]}>{children}</Text>;
+export const Note = ({ children, t }) => <Text style={[s.text, { color: t.textSecondary }]}>{children}</Text>;
 
-export function Sources({ c, engine, t }) {
+export function DrawingArea({ c, engine, t }) {
   const set = engine.set;
   return (
-    <ScrollView contentContainerStyle={s.stack}>
-      <Head t={t}>Background</Head>
-      <Pick t={t} label="Show" value={c.bgMode} onChange={v => set('bgMode', v)} options={[['camera', 'Camera / NDI'], ['blank', 'Blank color']]} />
-      {c.bgMode === 'blank' ? <Input t={t} label="Color" type="color" value={c.bgColor} onChange={e => set('bgColor', e.target.value)} /> : (
-        <>
-          <Pick t={t} label="Source" value={c.camera} onChange={v => engine.camera(v)}
-            options={[['', 'None'], ...c.cameras.map(x => [x.id, x.label])]} />
-          <Pick t={t} label="Fit" value={c.fit} onChange={v => set('fit', v)}
-            options={[['contain', 'Fit (letterbox)'], ['cover', 'Fill (crop centered)'], ['crop', 'Crop (choose side)'], ['fill', 'Stretch']]} />
-          {c.fit === 'crop' ? <Pick t={t} label="Keep" value={c.crop} onChange={v => set('crop', v)}
-            options={[['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center']]} /> : null}
-        </>
-      )}
-      {c.cameraError ? <Note t={t}>{c.cameraError}</Note> : null}
+    <>
       <Head t={t}>Drawing area</Head>
       <Pick t={t} label="Width" value={c.areaWidth} onChange={v => set('areaWidth', +v)} options={[[1, 'Full screen'], [0.5, '1/2 width'], [0.3333333, '1/3 width']]} />
       {c.areaWidth < 1 ? <Pick t={t} label="Position" value={c.areaSide} onChange={v => set('areaSide', v)} options={[['right', 'Right'], ['center', 'Center'], ['left', 'Left']]} /> : null}
       <Input t={t} label="Show notices" type="checkbox" checked={c.notify} onChange={e => set('notify', e.target.checked)} />
-    </ScrollView>
+    </>
   );
 }
 
@@ -66,16 +53,21 @@ function Pens({ c, engine, t }) {
   );
 }
 
-function Outputs({ out, setOutput, outputName, t }) {
+function Outputs({ out, show, setOutput, outputName, t }) {
+  const routes = [['program', 'Program'], ['clean', 'Program without drawing'], ['preview', 'Preview'], ['multiview', 'Multiview'], ...show.sources.map(x => ['source:' + x.id, x.name])];
+  const route = (output, label) => <Pick t={t} label={label} value={show.routes[output]} onChange={ref => window.show.act({ t: 'route', output, ref })} options={routes} />;
   return (
     <>
       <Pick t={t} label="Screen" value={out.display} onChange={v => setOutput('display', v)}
         options={[['', 'Off'], ['window', 'Window'], ...out.displays.map(d => [d.id, d.label])]} />
+      {route('display', 'Screen shows')}
       <Input t={t} label={`NDI “${outputName} Program”`} type="checkbox" checked={out.ndi} onChange={e => setOutput('ndi', e.target.checked)} />
+      {route('ndi', 'NDI shows')}
       <Pick t={t} label="NDI size" value={out.ndiSize} onChange={v => setOutput('ndiSize', v)} options={[['720', '1280×720'], ['1080', '1920×1080'], ['4k', '3840×2160']]} />
       {out.ndi ? <Note t={t}>{out.ndiStatus ? `Sending, ${out.ndiStatus.clients} connection${out.ndiStatus.clients === 1 ? '' : 's'}` : 'Starting…'}</Note> : null}
       <Input t={t} label="Syphon" type="checkbox" checked={out.syphon} onChange={e => setOutput('syphon', e.target.checked)} />
-      {Object.values(out.error).filter(Boolean).map(e => <Note key={e} t={t}>{e}</Note>)}
+      {route('syphon', 'Syphon shows')}
+      {out.errors.map(e => <Note key={e} t={t}>{e}</Note>)}
     </>
   );
 }
@@ -121,7 +113,7 @@ function Controls({ c, engine, t }) {
         </View>
       ))}
       <Note t={t}>Press Learn, then play a note. Last note: {c.lastNote == null ? 'none' : noteName(c.lastNote)}</Note>
-      <Note t={t}>Keys: C clear, Z undo, H hide, E eraser, P next pen, 1–9 pens, F full screen. Triple‑tap clears.</Note>
+      <Note t={t}>Keys: C clear, Z undo, H hide, E eraser, P next pen, 1–9 scenes to Preview, Enter cut, Space fade, Shift 1–9 pens, F full screen. Triple‑tap clears.</Note>
     </>
   );
 }

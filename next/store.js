@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { accents } = require('./tokens');
+const { cleanShow } = require('./switcher');
 
 const APP_NAME = 'Screen Display';
 const MAX_LOGO = 1_400_000; // characters, about a 1 MB picture
@@ -59,7 +60,8 @@ function fromV1(storage, launcher) {
   return { canvas: cleanCanvas(parsed), ndiSize: oneOf('720', '1080', '4k')(launcher?.ndiSize) ?? '1080' };
 }
 
-const fresh = () => ({ version: 1, profile: cleanProfile(), canvas: {}, ndiSize: '1080', imported: false });
+// show (sources, scenes, routing) is null until main has seeded it from the Canvas settings.
+const fresh = () => ({ version: 1, profile: cleanProfile(), canvas: {}, ndiSize: '1080', imported: false, show: null });
 
 // An unreadable file is set aside, never overwritten.
 function load(file) {
@@ -71,7 +73,7 @@ function load(file) {
   try {
     const s = JSON.parse(text);
     if (s?.version !== 1) throw new Error('unknown version');
-    return { version: 1, profile: cleanProfile(s.profile), canvas: cleanCanvas(s.canvas), ndiSize: s.ndiSize, imported: s.imported === true };
+    return { version: 1, profile: cleanProfile(s.profile), canvas: cleanCanvas(s.canvas), ndiSize: s.ndiSize, imported: s.imported === true, show: s.show ? cleanShow(s.show) : null };
   } catch {
     fs.renameSync(file, `${file}.unreadable-${Date.now()}`);
     return fresh();

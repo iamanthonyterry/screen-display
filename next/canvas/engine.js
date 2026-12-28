@@ -21,6 +21,7 @@ export const WEB_TOOLS = [
 // [id, label, default MIDI note]
 export const ACTIONS = [
   ['clear', 'Clear drawing', 60], ['toggleHide', 'Hide / show', 61], ['hide', 'Hide only', null], ['show', 'Show only', null],
+  ['cut', 'Cut', null], ['fade', 'Fade', null], ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ['scene' + n, `Scene ${n} to Preview`, null]),
   ['nextPen', 'Next pen', 62], ['prevPen', 'Previous pen', 63], ['undo', 'Undo stroke', 70],
   ...PENS.map((p, i) => ['pen' + i, `Pen ${i + 1}: ${p.name}`, i < 6 ? 64 + i : null]),
 ];
@@ -36,7 +37,7 @@ const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000
 
 // els: { frame, strip, video, committed, live }. bridge: the preload's window.show.
 export function createCanvas(els, bridge, saved, onChange) {
-  const { screen, frame, strip, video, committed, live } = els;
+  const { screen, frame, strip, video, committed, live } = els; // video: the mixer's Program picture, without ink
   const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
   const get = (k, d) => saved[k] === undefined ? d : saved[k];
   const all = PENS.map((_, i) => i), tools = WEB_TOOLS.map(t => t[0]);
@@ -46,10 +47,9 @@ export function createCanvas(els, bridge, saved, onChange) {
     pen: get('pen', 0), size: get('size', 1), customColor: get('customColor', PENS[CUSTOM].color), notify: get('notify', true),
     midiMap: get('midiMap', null) || Object.fromEntries(ACTIONS.map(a => [a[0], a[2]])), midiIn: get('midiIn', 'all'),
     areaWidth: get('areaWidth', 1), areaSide: get('areaSide', 'left'),
-    bgMode: get('bgMode', 'camera'), bgColor: get('bgColor', '#000000'), fit: get('fit', 'contain'), crop: get('crop', 'left'), cam: get('cam', ''),
     remoteOn: get('remoteOn', false), remotePort: get('remotePort', 8787), remotePin: get('remotePin', ''),
     notesSide: get('notesSide', 'right'), webPens: keep(get('webPens'), all), webTools: keep(get('webTools'), tools),
-    hidden: false, cameras: [], camera: '', cameraError: '', live: false, midiInputs: [], midiStatus: '', learning: null, lastNote: null,
+    hidden: false, midiInputs: [], midiStatus: '', learning: null, lastNote: null,
     viewers: 0, remoteStatus: '', urls: [], qr: '', toast: '',
   };
   if (!state.webPens.length) state.webPens = all;
@@ -58,7 +58,7 @@ export function createCanvas(els, bridge, saved, onChange) {
   let strokes = [], strokeSeq = 0, lastTap = null, rafPending = false, toastTimer;
   const active = new Map(); // pointerId, or a remote stroke id -> stroke
   const rmt = { ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(), run: 0 };
-  let stream = null, cameraRun = 0, midiAccess = null, disposed = false;
+  let stream = null, midiAccess = null, disposed = false;
 
   const changed = () => onChange({ ...state });
   const persist = (k, v) => bridge.setCanvas(k, v);
@@ -213,7 +213,9 @@ export function createCanvas(els, bridge, saved, onChange) {
     toast('Pen: ' + PENS[state.pen].name);
   }
   function run(id) {
-    if (id === 'clear') clearInk();
+    if (id === 'cut' || id === 'fade') bridge.act({ t: id });
+    else if (id.startsWith('scene')) bridge.act({ t: 'scene', n: +id.slice(5) });
+    else if (id === 'clear') clearInk();
     else if (id === 'undo') undo();
     else if (id === 'toggleHide') setHidden(!state.hidden);
     else if (id === 'hide') setHidden(true);
@@ -227,10 +229,10 @@ export function createCanvas(els, bridge, saved, onChange) {
   // ---------- outputs and remote messages ----------
   const flat = pts => pts.flatMap(p => [r4(p.x / areaW), r4(p.y / areaH)]);
   const head = s => ({ id: s.id, c: s.color, w: r4(s.width / areaW), a: s.alpha, cap: s.cap, g: r4(s.glow / areaW), e: s.erase ? 1 : 0 });
-  const bg = () => ({ mode: state.bgMode, color: state.bgColor, fit: state.fit, crop: state.crop });
+  // The mixer's picture is a whole frame. A strip shows its part of it: cover, held to that side.
+  const bg = () => ({ mode: 'camera', color: '#000000', fit: state.areaWidth < 1 ? 'crop' : 'contain', crop: state.areaSide });
   const area = () => ({ w: W, h: H, frac: state.areaWidth, side: state.areaSide });
   const web = () => ({ pens: [...state.webPens], tools: [...state.webTools] });
-  const outCam = () => state.bgMode === 'camera' && stream ? state.camera : null;
   const snapshot = () => {
     const enc = (s, open) => ({ ...head(s), p: flat(s.pts), open });
     return {
@@ -241,13 +243,12 @@ export function createCanvas(els, bridge, saved, onChange) {
   function send(m) {
     if (!m.to) {
       const { except, ...rest } = m;
-      if (rest.t === 'bg') rest.cam = outCam();
       bridge.mirror(rest);
     }
     if (rmt.ws && rmt.ws.readyState === 1 && (rmt.viewers.size || m.to)) rmt.ws.send(JSON.stringify(m));
   }
   const sendSettings = () => send({ t: 'settings', view: { w: areaW, h: areaH }, bg: bg(), notesSide: state.notesSide, web: web() });
-  const sendOutputs = () => bridge.mirror({ ...snapshot(), cam: outCam() });
+  const sendOutputs = () => bridge.mirror(snapshot());
   bridge.onOutputsReady(() => { if (!disposed) sendOutputs(); });
 
   // --- remote input (untrusted: validate everything) ---
@@ -414,52 +415,12 @@ export function createCanvas(els, bridge, saved, onChange) {
     changed();
   }
 
-  // ---------- camera ----------
-  async function startCamera(deviceId) {
-    const mine = ++cameraRun;
-    if (stream) stream.getTracks().forEach(t => t.stop());
-    stream = null;
-    video.srcObject = null;
-    state.camera = deviceId || ''; state.live = false; state.cameraError = '';
+  // ---------- the picture behind the drawing ----------
+  function setVideo(next) {
+    stream = next;
+    video.srcObject = next;
+    video.play().catch(() => {});
     syncTracks();
-    send({ t: 'bg', ...bg() });
-    changed();
-    if (!deviceId || state.bgMode !== 'camera') return;
-    try {
-      const opened = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
-        audio: false,
-      });
-      if (mine !== cameraRun || disposed) return opened.getTracks().forEach(t => t.stop());
-      stream = opened;
-      video.srcObject = stream;
-      syncTracks();
-      state.live = true; state.cam = deviceId;
-      persist('cam', deviceId);
-      send({ t: 'bg', ...bg() });
-    } catch (err) {
-      if (mine !== cameraRun) return;
-      state.cameraError = 'Camera error: ' + err.name;
-    }
-    changed();
-  }
-  async function listCameras() {
-    const find = async () => (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
-    let cams = await find();
-    if (!cams.some(c => c.label)) {
-      try {
-        // A throwaway request is needed so device labels are populated.
-        const tmp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        tmp.getTracks().forEach(t => t.stop());
-      } catch { state.cameraError = 'Camera access denied'; return changed(); }
-      cams = await find();
-    }
-    if (disposed) return;
-    state.cameras = cams.map(c => ({ id: c.deviceId, label: c.label || 'Camera' }));
-    // Another device came or went: leave a camera that is still live alone.
-    if (stream && stream.getVideoTracks()[0].readyState === 'live' && cams.some(c => c.deviceId === state.camera)) return changed();
-    const pick = cams.find(c => c.deviceId === state.cam) || cams.find(c => /ndi/i.test(c.label));
-    if (pick && state.bgMode === 'camera') startCamera(pick.deviceId); else changed();
   }
 
   // ---------- MIDI ----------
@@ -490,16 +451,6 @@ export function createCanvas(els, bridge, saved, onChange) {
   }
 
   // ---------- settings ----------
-  function background() {
-    const blank = state.bgMode === 'blank';
-    strip.style.background = blank ? state.bgColor : '#000';
-    video.style.display = blank ? 'none' : '';
-    const crop = state.fit === 'crop';
-    video.style.objectFit = crop ? 'cover' : state.fit;
-    video.style.objectPosition = crop ? { left: 'left center', right: 'right center', top: 'center top', bottom: 'center bottom', center: 'center center' }[state.crop] : '';
-    send({ t: 'bg', ...bg() });
-    sendSettings();
-  }
   function set(key, value) {
     if (key === 'learning') { state.learning = value; return changed(); }
     if (key === 'remotePin' && !/^\d{4,8}$/.test(value)) return changed();
@@ -508,12 +459,8 @@ export function createCanvas(els, bridge, saved, onChange) {
     state[key] = value;
     persist(key, value);
     if (key === 'customColor' && state.pen !== CUSTOM) return setPen(CUSTOM);
-    if (key === 'areaWidth' || key === 'areaSide') { layout(); send({ t: 'view', w: areaW, h: areaH }); send({ t: 'area', ...area() }); sendSettings(); sendOutputs(); }
-    else if (['bgMode', 'bgColor', 'fit', 'crop'].includes(key)) {
-      background();
-      // blank releases the camera; coming back opens the saved one
-      if (key === 'bgMode') startCamera(value === 'blank' ? '' : state.cam);
-    } else if (['remoteOn', 'remotePort', 'remotePin'].includes(key)) applyRemote();
+    if (key === 'areaWidth' || key === 'areaSide') { layout(); send({ t: 'view', w: areaW, h: areaH }); send({ t: 'area', ...area() }); send({ t: 'bg', ...bg() }); sendSettings(); sendOutputs(); }
+    else if (['remoteOn', 'remotePort', 'remotePin'].includes(key)) applyRemote();
     else if (key === 'notesSide') { send({ t: 'notesSide', side: value }); sendSettings(); }
     else if (key === 'webPens' || key === 'webTools') send({ t: 'web', ...web() });
     else if (key === 'midiIn') bindInputs();
@@ -533,29 +480,28 @@ export function createCanvas(els, bridge, saved, onChange) {
       else if (k === 'z') undo();
       else if (k === 'e') setPen(ERASER);
       else if (k === 'p') setPen(state.pen + 1);
-      else if (k >= '1' && k <= String(PENS.length)) setPen(+k - 1);
+      // 1–9 pick a scene, Shift with 1–9 picks a pen. e.code, so Shift does not change the key.
+      else if (/^Digit[1-9]$/.test(e.code)) e.shiftKey ? setPen(+e.code.slice(5) - 1) : run('scene' + e.code.slice(5));
+      else if ((k === 'enter' || k === ' ') && !e.target.closest?.('[role=button]')) { e.preventDefault(); run(k === ' ' ? 'fade' : 'cut'); }
     }],
   ];
   for (const [t, type, fn] of listeners) t.addEventListener(type, fn);
 
   if (!/^\d{4,8}$/.test(state.remotePin)) { state.remotePin = newPin(); persist('remotePin', state.remotePin); }
   layout();
-  background();
+  send({ t: 'bg', ...bg() });
+  sendOutputs();
   applyRemote();
-  navigator.mediaDevices.addEventListener('devicechange', listCameras);
-  listCameras();
   navigator.requestMIDIAccess?.().then(a => { midiAccess = a; a.onstatechange = bindInputs; bindInputs(); })
     .catch(() => { state.midiStatus = 'permission denied'; changed(); });
   changed();
 
   return {
-    set, run, midi, camera: startCamera, newPin: () => set('remotePin', newPin()),
+    set, run, midi, video: setVideo, newPin: () => set('remotePin', newPin()),
     dispose() {
       disposed = true;
       resized.disconnect();
       for (const [t, type, fn] of listeners) t.removeEventListener(type, fn);
-      navigator.mediaDevices.removeEventListener('devicechange', listCameras);
-      if (stream) stream.getTracks().forEach(t => t.stop());
       clearTimeout(rmt.retry);
       const ws = rmt.ws; rmt.ws = null; ws?.close();
     },
