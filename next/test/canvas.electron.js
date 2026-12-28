@@ -74,7 +74,7 @@ async function ndi(js, win) {
 }
 
 async function main(win) {
-  const js = code => win.webContents.executeJavaScript(code);
+  const js = (code, gesture) => win.webContents.executeJavaScript(code, gesture);
   const click = label => js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
   win.webContents.on('console-message', e => { if (e.level === 'error') console.log('CONSOLE', e.message); });
   await until('the engine', () => js('!!window.engine'));
@@ -98,6 +98,13 @@ async function main(win) {
   // GitHub's Macs cannot discover NDI sources, so this part runs on a real computer only.
   if (process.env.CI) console.log('SKIP NDI (no network discovery on GitHub)');
   else await ndi(js, win);
+
+  await js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === 'Full screen').click()`, true); // needs a user gesture
+  await until('full screen pens', () => js(`!!document.fullscreenElement && document.fullscreenElement.textContent.includes('Exit full screen')`));
+  await wait(2500); // macOS animates into full screen
+  await click('Exit full screen');
+  await until('full screen to end', () => js('!document.fullscreenElement'));
+  step('full screen drawing offers pens and a way out');
 
   // remote
   const port = 8793;

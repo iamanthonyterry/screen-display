@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppRegistry, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { createCanvas } from './canvas/engine';
+import { createCanvas, PENS } from './canvas/engine';
 import { Sources, TABS } from './canvas/panels';
 import { Button, s as kit, sans, title } from './kit';
 import tokens from './tokens';
@@ -11,11 +11,21 @@ const SURROUND = '#171717';
 const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
 
 // The Program picture and the surface you draw on. Plain elements: the engine draws into them.
-function Stage({ els, c }) {
+function Stage({ els, c, engine }) {
   const ref = name => node => { els.current[name] = node; };
+  // In full screen the panels are gone, so touch users get pens and a way out on the picture.
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const sync = () => setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
   return (
     <View style={[st.center, { backgroundColor: SURROUND }]}>
-      <Text style={[kit.text, { color: '#C4C4C4' }]}>Program</Text>
+      <View style={kit.line}>
+        <Text style={[kit.text, kit.grow, { color: '#C4C4C4' }]}>Program</Text>
+        <Button label="Full screen" onPress={() => els.current.frame.requestFullscreen()} t={tokens.dark} />
+      </View>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size' }}>
         <div ref={ref('frame')} style={{ position: 'relative', width: 'min(100cqw, 100cqh * 16 / 9)', aspectRatio: '16 / 9', background: '#000' }}>
           <div ref={ref('strip')} style={{ position: 'absolute', top: 0, bottom: 0, overflow: 'hidden', touchAction: 'none', cursor: 'crosshair' }}>
@@ -26,6 +36,13 @@ function Stage({ els, c }) {
             </div>
           </div>
           {c?.bgMode === 'camera' && !c.live ? <div style={{ ...fill, pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#C4C4C4', font: '13px system-ui' }}>No video source. Choose one under Sources.</div> : null}
+          {full && c ? (
+            <View style={[kit.row, st.floating]}>
+              {PENS.map((p, i) => <Button key={p.name} label={p.name} on={c.pen === i} onPress={() => engine.run('pen' + i)} t={tokens.dark} />)}
+              <Button label="Clear" onPress={() => engine.run('clear')} t={tokens.dark} />
+              <Button label="Exit full screen" onPress={() => document.exitFullscreen()} t={tokens.dark} />
+            </View>
+          ) : null}
           {c?.toast ? <div role="status" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', pointerEvents: 'none', background: 'rgba(0,0,0,.7)', color: '#fff', padding: '4px 12px', borderRadius: 999, font: '13px system-ui' }}>{c.toast}</div> : null}
         </div>
       </div>
@@ -124,7 +141,7 @@ function App() {
       {error ? <Text accessibilityRole="alert" style={[kit.text, st.error, { color: t.statusError }]}>{error}</Text> : null}
       <View style={st.body}>
         <View style={panel}>{c ? <Sources c={c} engine={engine.current} t={t} /> : null}</View>
-        <Stage els={els} c={c} />
+        <Stage els={els} c={c} engine={engine.current} />
         <View style={panel}>
           <View style={kit.row}>{Object.keys(TABS).map(name => <Button key={name} label={name} on={tab === name} onPress={() => setTab(name)} t={t} />)}</View>
           {tab === 'Settings' ? <Settings data={data} run={run} t={t} /> : (
@@ -147,6 +164,7 @@ const st = StyleSheet.create({
   body: { flex: 1, flexDirection: 'row', gap: spacing.sm, minHeight: 0 },
   side: { width: 240 },
   center: { flex: 1, minWidth: 0, gap: spacing.xs, padding: spacing.sm, borderRadius: radius.card },
+  floating: { position: 'absolute', left: spacing.sm, right: spacing.sm, bottom: spacing.sm, justifyContent: 'center' },
   area: { borderWidth: 1, borderRadius: radius.card, padding: spacing.sm, gap: spacing.sm },
   settings: { gap: spacing.sm },
   field: { gap: spacing.xs },
