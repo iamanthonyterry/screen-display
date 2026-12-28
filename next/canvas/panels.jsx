@@ -63,7 +63,7 @@ function Outputs({ out, show, setOutput, outputName, t }) {
       {route('display', 'Screen shows')}
       <Input t={t} label={`NDI “${outputName} Program”`} type="checkbox" checked={out.ndi} onChange={e => setOutput('ndi', e.target.checked)} />
       {route('ndi', 'NDI shows')}
-      <Pick t={t} label="NDI size" value={out.ndiSize} onChange={v => setOutput('ndiSize', v)} options={[['720', '1280×720'], ['1080', '1920×1080'], ['4k', '3840×2160']]} />
+      <Pick t={t} label="Output size" value={out.ndiSize} onChange={v => setOutput('ndiSize', v)} options={[['720', '1280×720'], ['1080', '1920×1080'], ['4k', '3840×2160']]} />
       {out.ndi ? <Note t={t}>{out.ndiStatus ? `Sending, ${out.ndiStatus.clients} connection${out.ndiStatus.clients === 1 ? '' : 's'}` : 'Starting…'}</Note> : null}
       <Input t={t} label="Syphon" type="checkbox" checked={out.syphon} onChange={e => setOutput('syphon', e.target.checked)} />
       {route('syphon', 'Syphon shows')}

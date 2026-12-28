@@ -469,9 +469,13 @@ export function createCanvas(els, bridge, saved, onChange) {
   }
 
   const listeners = [
+    // A button clicked with a pointer lets go of focus, so Enter and Space still cut and fade.
+    // Keyboard presses (detail 0) keep focus where it is.
+    [window, 'click', e => { if (e.detail) e.target.closest?.('[role=button]')?.blur(); }, true], // capture: a press stops the event
     [strip, 'pointerdown', down], [strip, 'pointermove', move], [strip, 'pointerup', up], [strip, 'pointercancel', up],
     [strip, 'contextmenu', e => e.preventDefault()],
     [window, 'keydown', e => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault(); // a held key must not cut again and again
       if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen().catch(() => {});
@@ -485,7 +489,7 @@ export function createCanvas(els, bridge, saved, onChange) {
       else if ((k === 'enter' || k === ' ') && !e.target.closest?.('[role=button]')) { e.preventDefault(); run(k === ' ' ? 'fade' : 'cut'); }
     }],
   ];
-  for (const [t, type, fn] of listeners) t.addEventListener(type, fn);
+  for (const [t, type, fn, capture] of listeners) t.addEventListener(type, fn, capture);
 
   if (!/^\d{4,8}$/.test(state.remotePin)) { state.remotePin = newPin(); persist('remotePin', state.remotePin); }
   layout();
@@ -501,7 +505,7 @@ export function createCanvas(els, bridge, saved, onChange) {
     dispose() {
       disposed = true;
       resized.disconnect();
-      for (const [t, type, fn] of listeners) t.removeEventListener(type, fn);
+      for (const [t, type, fn, capture] of listeners) t.removeEventListener(type, fn, capture);
       clearTimeout(rmt.retry);
       const ws = rmt.ws; rmt.ws = null; ws?.close();
     },

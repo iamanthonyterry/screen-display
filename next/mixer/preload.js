@@ -25,7 +25,7 @@ async function run() {
   let config = null, mediaDir = '';
   const ink = createInk();
   const names = new Set(); // every output name this run, so none of them is offered as a source
-  const sources = createSources({ grandi, mediaUrl: f => pathToFileURL(path.join(mediaDir, f)).href, ownNames: () => [...names] });
+  const sources = createSources({ grandi, mediaFile: f => path.join(mediaDir, f), ownNames: () => [...names] });
   const canvases = new Map(); // bus name -> canvas, kept from tick to tick
   const canvas = (name, w, h) => {
     let c = canvases.get(name);
@@ -108,11 +108,11 @@ async function run() {
     if (!grandi) { errors.ndi = ndiError; return; }
     const [w, h] = NDI_SIZES[want.size] || NDI_SIZES['1080'];
     const out = ndi = { key, w, h, sender: null, encoder: null, close() { this.encoder?.close(); this.sender?.destroy(); } };
-    names.add(want.name);
     try {
       const sender = await grandi.send({ name: want.name, clockVideo: false });
       if (ndi !== out) return sender.destroy();
       out.sender = sender;
+      names.add(sender.sourceName());
       out.encoder = createEncoder((bytes, mode, xres, yres) => sender.video({
         xres, yres, frameRateN: FPS, frameRateD: 1, pictureAspectRatio: xres / yres,
         fourCC: mode === 'rgba' ? grandi.FourCC.RGBA : grandi.FourCC.UYVY, frameFormatType: grandi.FrameType.Progressive,
@@ -129,7 +129,6 @@ async function run() {
     if (!name) return;
     const r = syphon.start(name);
     if (!r.ok) { errors.syphon = r.error; return; }
-    names.add(name);
     syph = { name, encoder: createEncoder((bytes, _mode, w, h) => syphon.publish(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), w, h)) };
   }
 

@@ -1,6 +1,6 @@
 // The switcher's controls: the scene bar, and the lists of scenes and sources.
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { LAYOUTS } from '../switcher';
 import { Pick, Input, Head, Note } from './panels';
 import { Button, s } from '../kit';
@@ -10,8 +10,9 @@ const LAYOUT_NAMES = { full: 'One source', pip: 'Picture in picture', side: 'Sid
 const TYPE_NAMES = { camera: 'Camera', ndi: 'NDI', screen: 'Screen or window', image: 'Picture', color: 'Color' };
 
 export function SceneBar({ show, t }) {
+  // one line that scrolls, so many scenes never squeeze the Program picture
   return (
-    <View style={s.row}>
+    <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={s.line}>
       {show.scenes.map((x, i) => (
         <Button key={x.id} label={`${i + 1}  ${x.name}`} on={show.preview === x.id} t={t}
           name={`${x.name}${show.program === x.id ? ', on Program' : ''}`}
@@ -19,7 +20,7 @@ export function SceneBar({ show, t }) {
           onPress={() => window.show.act({ t: 'preview', ref: x.id })} />
       ))}
       <Button label="+ Scene" onPress={() => window.show.act({ t: 'addScene' })} t={t} />
-    </View>
+    </ScrollView>
   );
 }
 

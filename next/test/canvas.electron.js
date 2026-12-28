@@ -1,6 +1,6 @@
 // The whole Canvas path with a fake camera: draw, receive NDI, join as a phone, send MIDI.
 // Run with: electron next/test/canvas.electron.js
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog, nativeImage } = require('electron');
 const assert = require('assert');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -41,7 +41,7 @@ let failed = false;
 const step = name => console.log('PASS', name);
 
 // The colour in the middle of a picture in the page.
-const PIXEL = sel => `(() => { const v = document.querySelector('${sel}'); const c = document.createElement('canvas'); c.width = c.height = 1; c.getContext('2d').drawImage(v, (v.videoWidth || v.width) / 2, (v.videoHeight || v.height) / 2, 1, 1, 0, 0, 1, 1); return [...c.getContext('2d').getImageData(0, 0, 1, 1).data].slice(0, 3); })()`;
+const PIXEL = (sel, fx = 0.5, fy = 0.5) => `(() => { const v = document.querySelector('${sel}'); const c = document.createElement('canvas'); c.width = c.height = 1; c.getContext('2d').drawImage(v, (v.videoWidth || v.width) * ${fx}, (v.videoHeight || v.height) * ${fy}, 1, 1, 0, 0, 1, 1); return [...c.getContext('2d').getImageData(0, 0, 1, 1).data].slice(0, 3); })()`;
 const near = (p, want) => p.every((v, i) => Math.abs(v - want[i]) < 45);
 const PROGRAM = 'video', PREVIEW = 'video[aria-label=Preview]';
 
@@ -68,10 +68,40 @@ async function switching(js) {
   await until('red after the fade', async () => near(await js(PIXEL(PROGRAM)), [255, 0, 0]));
   step('Fade blends from one scene to the other');
 
+  // Cut in the middle of a fade lands on the scene being faded to, and does not swap back.
+  await js(`window.show.act({ t: 'preview', ref: '${blue}' }).then(() => window.show.act({ t: 'fade' }))`);
+  await wait(500);
+  await js(`window.show.act({ t: 'fade' })`); // ignored while one runs
+  await js(`window.show.act({ t: 'cut' })`);
+  await wait(400);
+  assert.ok(near(await js(PIXEL(PROGRAM)), [0, 0, 255]), 'Cut during a fade did not finish it: ' + await js(PIXEL(PROGRAM)));
+  assert.strictEqual(await js(`window.show.switcher().then(s => s.program)`), blue);
+  step('Cut during a fade finishes it');
+  await onProgram(js, red);
+
   await js(`window.show.act({ t: 'removeScene', id: '${red}' })`);
   await until('another scene after deleting the live one', async () => !near(await js(PIXEL(PROGRAM)), [255, 0, 0]));
   step('deleting the live scene moves Program to another');
 
+}
+
+async function pictures(js) {
+  // left half magenta, right half see-through
+  const w = 160, h = 90, raw = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w / 2; x++) raw.set([255, 0, 255, 255], (y * w + x) * 4);
+  const png = path.join(dir, 'third.png');
+  fs.writeFileSync(png, nativeImage.createFromBitmap(raw, { width: w, height: h }).toPNG());
+  const open = dialog.showOpenDialog;
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [png] });
+  const picture = await js(`window.show.addImage().then(s => s.sources[s.sources.length - 1].id)`);
+  dialog.showOpenDialog = open;
+  const blue = await addScene(js, { type: 'color', color: '#0000ff', name: 'Under' });
+  await js(`window.show.act({ t: 'scene', scene: { id: '${blue}', layout: 'lower', b: '${picture}' } })`);
+  await onProgram(js, blue);
+  // the picture is 16:9 in a box three times as wide as high: a third of the box, centred
+  await until('the lower third', async () => near(await js(PIXEL(PROGRAM, 0.42, 0.85)), [255, 0, 255]) && near(await js(PIXEL(PROGRAM, 0.58, 0.85)), [0, 0, 255]));
+  assert.ok(near(await js(PIXEL(PROGRAM, 0.5, 0.3)), [0, 0, 255]));
+  step('a picture plays as a lower third, see-through where the file is');
 }
 
 async function ndiInput(js) {
@@ -89,6 +119,13 @@ async function ndiInput(js) {
     child = sender();
     await until('green again', async () => !(await lost()) && near(await js(PIXEL(PROGRAM)), [0, 255, 0]), 30000);
     step('an NDI source plays, shows as lost when it stops, and comes back');
+    child.kill();
+    await until('the source to stop', lost, 30000);
+    child = spawn('node', [path.join(__dirname, 'ndi-send.js'), 'SD Test Input', 'still'], { stdio: 'ignore' });
+    await until('the quiet sender', async () => !(await lost()), 30000);
+    await wait(7000);
+    assert.ok(!(await lost()) && near(await js(PIXEL(PROGRAM)), [0, 255, 0]), 'a connected sender that stops sending frames went away');
+    step('a connected NDI source that sends nothing new keeps its picture');
     const names = (await js(`window.show.outputs()`)).ndiSources;
     assert.ok(!names.some(n => n.includes('(Screen Display Program)')), 'our own output is offered as a source');
   } finally { child.kill(); }
@@ -166,6 +203,23 @@ async function main(win) {
   if (process.env.CI) console.log('SKIP NDI on CI');
   else await ndi(js, win);
   await switching(js);
+  await pictures(js);
+  if (!process.env.CI) {
+    await js(`window.show.setOutput('ndi', true)`);
+    const r = await probe('Screen Display Program', 2); // a tainted canvas would send nothing
+    assert.ok(!r.error && r.width === 1920, 'NDI stopped with a picture on Program: ' + JSON.stringify(r));
+    await js(`window.show.setOutput('ndi', false)`);
+  }
+
+  // A real click on a scene, then Enter: it must cut, not press the scene again.
+  const target = await addScene(js, { type: 'color', color: '#ffff00', name: 'Yellow' });
+  const at = await js(`(() => { const b = [...document.querySelectorAll('[role=button]')].find(b => b.textContent.endsWith('Yellow')); b.scrollIntoView(); const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+  for (const type of ['mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 });
+  await until('the scene on Preview', () => js(`window.show.switcher().then(s => s.preview === '${target}')`));
+  await wait(200);
+  for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Enter' });
+  await until('Enter to cut', () => js(`window.show.switcher().then(s => s.program === '${target}')`));
+  step('click a scene, then Enter cuts to it');
   if (!process.env.CI) await ndiInput(js);
   await onProgram(js, camera);
 
@@ -255,6 +309,23 @@ async function main(win) {
     console.log('SYPHON', s.syphon, s.errors.join('; ') || 'started');
     await js(`window.show.setOutput('syphon', false)`);
   }
+
+  // the mixer dies: it starts again, and the picture, ink and outputs come back
+  await onProgram(js, camera);
+  await drag(0.2, 0.8, 0.8, 0.8);
+  if (!process.env.CI) await js(`window.show.setOutput('ndi', true)`);
+  const mixerWindow = () => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('mixer/mixer.html'));
+  const old = mixerWindow();
+  old.webContents.forcefullyCrashRenderer();
+  await until('a new mixer', () => mixerWindow() && mixerWindow() !== old);
+  await wait(3000);
+  await until('the camera again', async () => !near(await js(PIXEL(PROGRAM)), [0, 0, 0]));
+  if (!process.env.CI) {
+    const r = await probe('Screen Display Program', 3);
+    assert.ok(r.red > 1000 && r.changes > 20, 'NDI or the ink did not come back: ' + JSON.stringify(r));
+    await js(`window.show.setOutput('ndi', false)`);
+  }
+  step('the mixer restarts after a crash');
 
   await wait(600);
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'show.json'), 'utf8')).canvas;

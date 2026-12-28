@@ -1,7 +1,8 @@
 // Opens each source once, however many scenes use it. picture() returns something drawImage takes.
+const fs = require('fs');
 const { fitRect } = require('../fit');
 
-function createSources({ grandi, mediaUrl, ownNames }) {
+function createSources({ grandi, mediaFile, ownNames }) {
   const open = new Map(); // source id -> { key, picture, close, state }
   let finder = null, found = [];
 
@@ -9,7 +10,7 @@ function createSources({ grandi, mediaUrl, ownNames }) {
     finder ||= await grandi.find({ showLocalSources: true });
     await finder.wait(500);
     // never this app's own outputs: that would feed the picture back into itself
-    found = finder.sources().filter(s => !ownNames().some(n => s.name.endsWith(`(${n})`)));
+    found = finder.sources().filter(s => !ownNames().includes(s.name)); // full name: another computer may use ours
     return found.map(s => s.name);
   }
 
@@ -65,7 +66,8 @@ function createSources({ grandi, mediaUrl, ownNames }) {
           lastSeen = performance.now();
         }
         // a sender that went away leaves its last picture for 2 s, then the source shows as lost
-        entry.state = !frame ? entry.state : performance.now() - lastSeen < 2000 ? 'live' : 'lost';
+        // a connected sender may go quiet (a slide that does not change); that is still live
+        entry.state = !frame ? entry.state : receiver.connections() > 0 || performance.now() - lastSeen < 2000 ? 'live' : 'lost';
         // a sender that comes back may have a new address: find it again
         if (entry.state === 'lost' && receiver.connections() === 0 && performance.now() - lastSeen > 5000) { release(); stamp = null; lastSeen = performance.now(); timer = setTimeout(connect, 0); }
       } catch (e) { entry.state = 'lost'; console.error('NDI in', e.message); }
@@ -78,13 +80,14 @@ function createSources({ grandi, mediaUrl, ownNames }) {
     entry.close = () => { closed = true; clearTimeout(timer); frame?.close(); frame = null; release(); };
   }
 
-  function still(entry, src) {
-    const img = new Image();
-    img.onload = () => { entry.state = 'live'; };
-    img.onerror = () => { entry.state = 'Picture not found'; };
-    img.src = src;
-    entry.picture = () => entry.state === 'live' ? { image: img, w: img.naturalWidth, h: img.naturalHeight } : null;
-    entry.close = () => {};
+  // Read as bytes: an <img> from a file:// address would taint the canvas and stop every output.
+  function still(entry, file) {
+    let image = null, closed = false;
+    Promise.resolve().then(() => createImageBitmap(new Blob([fs.readFileSync(mediaFile(file))])))
+      .then(b => { if (closed) return b.close(); image = b; entry.state = 'live'; })
+      .catch(() => { entry.state = 'Picture not found'; });
+    entry.picture = () => image && { image, w: image.width, h: image.height };
+    entry.close = () => { closed = true; image?.close(); image = null; };
   }
 
   function create(source) {
@@ -93,7 +96,7 @@ function createSources({ grandi, mediaUrl, ownNames }) {
     if (source.type === 'camera') video(entry, { deviceId: { exact: source.device }, ...size });
     else if (source.type === 'screen') video(entry, { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: source.screen, maxFrameRate: 30 } });
     else if (source.type === 'ndi') { if (grandi) ndi(entry, source.ndi); else entry.state = 'NDI is not available'; }
-    else if (source.type === 'image') still(entry, mediaUrl(source.file));
+    else if (source.type === 'image') still(entry, source.file);
     else { entry.state = 'live'; entry.picture = () => ({ color: source.color }); }
     return entry;
   }

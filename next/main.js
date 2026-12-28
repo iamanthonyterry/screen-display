@@ -55,7 +55,7 @@ let outputs = null;
 const toWindow = (channel, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(channel, ...a); };
 const outputState = () => ({ ...outputs.status(), ndiSize: state.ndiSize });
 const mediaDir = () => path.join(app.getPath('userData'), 'media');
-let take = { n: 0, ms: 0 };
+let take = { n: 0, ms: 0 }, fadeEnds = 0;
 const mixerConfig = () => ({
   show: state.show, take, name: `${state.profile.outputName} Program`, ndiSize: state.ndiSize, mediaDir: mediaDir(),
   area: { frac: state.canvas.areaWidth ?? 1, side: state.canvas.areaSide ?? 'left' },
@@ -67,8 +67,17 @@ function act(a) {
   if (a.t === 'scene' && a.n) a = { t: 'preview', ref: state.show.scenes[a.n - 1]?.id };
   // pictures are added by source:image only, which copies the file in
   if (a.t === 'addSource' && a.source?.type === 'image') return state.show;
-  if (a.t === 'cut' || a.t === 'fade') take = { n: take.n + 1, ms: a.t === 'fade' ? state.show.fadeMs : 0 };
-  commit({ show: switcher.cleanShow(switcher.act(state.show, a)) });
+  if (a.t === 'cut' || a.t === 'fade') {
+    const fading = Date.now() < fadeEnds;
+    if (fading && a.t === 'fade') return state.show;
+    const ms = a.t === 'fade' ? state.show.fadeMs : 0;
+    take = { n: take.n + 1, ms };
+    fadeEnds = ms ? Date.now() + ms : 0;
+    // Cut during a fade finishes it. Preview and Program already swapped when it began.
+    if (fading) { outputs.push(); return state.show; }
+  }
+  // saved a moment later, so dragging a color does not write to disk at every step
+  later({ show: switcher.cleanShow(switcher.act(state.show, a)) });
   outputs.push();
   toWindow('switcher:changed', state.show);
   return state.show;
