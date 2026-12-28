@@ -95,13 +95,16 @@ async function main(win) {
   await until('ink', async () => await inked() > 100);
   step('drawing with the mouse leaves ink');
 
-  // GitHub's Macs cannot discover NDI sources, so this part runs on a real computer only.
-  if (process.env.CI) console.log('SKIP NDI (no network discovery on GitHub)');
+  // NDI is skipped on CI; run it on a real computer.
+  if (process.env.CI) console.log('SKIP NDI on CI');
   else await ndi(js, win);
 
   await js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === 'Full screen').click()`, true); // needs a user gesture
   await until('full screen pens', () => js(`!!document.fullscreenElement && document.fullscreenElement.textContent.includes('Exit full screen')`));
   await wait(2500); // macOS animates into full screen
+  // Ink and video must line up, so the drawing area keeps 16:9 on a screen of any shape.
+  const shape = await js(`(() => { const r = document.querySelector('video').getBoundingClientRect(); return r.width / r.height; })()`);
+  assert.ok(Math.abs(shape - 16 / 9) < 0.02, 'full screen is not 16:9: ' + shape);
   await click('Exit full screen');
   await until('full screen to end', () => js('!document.fullscreenElement'));
   step('full screen drawing offers pens and a way out');
@@ -132,6 +135,17 @@ async function main(win) {
   p.send({ t: 'cmd', c: 'clear' });
   await until('clear', async () => await inked() === 0);
   p.ws.close();
+
+  // The real phone page: PIN, then live video over WebRTC.
+  const mobile = new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { backgroundThrottling: false } });
+  await mobile.loadURL(`http://127.0.0.1:${port}/`);
+  await mobile.webContents.executeJavaScript(`document.getElementById('pin').value = '135790'; document.getElementById('go').click()`);
+  await until('video on the phone page', () => mobile.webContents.executeJavaScript(`document.getElementById('video').videoWidth > 0`), 20000);
+  step('the phone page joins and receives the camera');
+  mobile.destroy();
+  await js(`window.show.state().then(s => window.show.saveProfile({ ...s.profile, name: 'Renamed Church' }))`);
+  await until('the new name on the phone page', async () => (await (await fetch(`http://127.0.0.1:${port}/`)).text()).includes('Renamed Church'));
+  step('renaming the organization reaches the phone page');
   step('a phone joins with the PIN, draws both ways, undoes and clears');
 
   // MIDI: the handler the input devices feed

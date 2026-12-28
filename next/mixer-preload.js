@@ -88,7 +88,8 @@ async function run() {
       const r = fitRect(video.videoWidth, video.videoHeight, w, h, css === 'cover' && crop !== 'center' ? 'crop' : css, crop);
       ctx.drawImage(video, x + r.x, y + r.y, r.w, r.h);
     }
-    if (!ink.classList.contains('hidden')) for (const c of ink.children) ctx.drawImage(c, x, y, w, h);
+    ctx.globalAlpha = Number(getComputedStyle(ink).opacity); // follows the page's fade when hiding
+    if (ctx.globalAlpha) for (const c of ink.children) ctx.drawImage(c, x, y, w, h);
     ctx.restore();
     return w < width - 1;
   }

@@ -36,7 +36,7 @@ const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000
 
 // els: { frame, strip, video, committed, live }. bridge: the preload's window.show.
 export function createCanvas(els, bridge, saved, onChange) {
-  const { frame, strip, video, committed, live } = els;
+  const { screen, frame, strip, video, committed, live } = els;
   const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
   const get = (k, d) => saved[k] === undefined ? d : saved[k];
   const all = PENS.map((_, i) => i), tools = WEB_TOOLS.map(t => t[0]);
@@ -527,7 +527,7 @@ export function createCanvas(els, bridge, saved, onChange) {
     [window, 'keydown', e => {
       if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : frame.requestFullscreen().catch(() => {});
+      if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen().catch(() => {});
       else if (k === 'c') clearInk();
       else if (k === 'h') setHidden(!state.hidden);
       else if (k === 'z') undo();

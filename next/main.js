@@ -73,9 +73,10 @@ ipcMain.on('canvas:msg', (e, m) => { if (fromWindow(e) && m && typeof m === 'obj
 ipcMain.on('output:ready', e => outputs.ready(e.sender));
 ipcMain.on('mixer:status', (e, s) => outputs.mixerStatus(e.sender, s));
 
-handle('remote:start', opts => remote.start(opts || {},
-  store.remotePage(fs.readFileSync(path.join(__dirname, '..', 'remote.html'), 'utf8'), state.profile.name)));
-handle('remote:stop', () => remote.stop());
+let remoteOpts = null; // set while the remote is on
+const phonePage = () => store.remotePage(fs.readFileSync(path.join(__dirname, '..', 'remote.html'), 'utf8'), state.profile.name);
+handle('remote:start', opts => { remoteOpts = opts || {}; return remote.start(remoteOpts, phonePage()); });
+handle('remote:stop', () => { remoteOpts = null; return remote.stop(); });
 handle('remote:qr', text => {
   const qr = qrcode(0, 'M');
   qr.addData(String(text || ''));
@@ -83,8 +84,9 @@ handle('remote:qr', text => {
   return qr.createDataURL(4, 8);
 });
 function renamed(changes) {
-  const before = state.profile.outputName;
+  const before = state.profile.outputName, organization = state.profile.name;
   const next = commit(changes);
+  if (state.profile.name !== organization && remoteOpts) remote.start(remoteOpts, phonePage()); // same port: only the page changes
   const on = outputs.status();
   if (state.profile.outputName !== before) {
     if (on.ndi) outputs.openNdi(ndiName(), state.ndiSize);
@@ -130,6 +132,7 @@ app.whenReady().then(async () => {
     title: store.APP_NAME,
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false, preload: path.join(__dirname, 'preload.js') },
   });
+  win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen()); });
   win.on('closed', () => { outputs.closeAll(); app.quit(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());

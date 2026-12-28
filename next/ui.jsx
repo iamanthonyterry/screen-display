@@ -24,9 +24,10 @@ function Stage({ els, c, engine }) {
     <View style={[st.center, { backgroundColor: SURROUND }]}>
       <View style={kit.line}>
         <Text style={[kit.text, kit.grow, { color: '#C4C4C4' }]}>Program</Text>
-        <Button label="Full screen" onPress={() => els.current.frame.requestFullscreen()} t={tokens.dark} />
+        <Button label="Full screen" onPress={() => els.current.screen.requestFullscreen()} t={tokens.dark} />
       </View>
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size' }}>
+      {/* Full screen uses this box, not the frame: the browser stretches the full-screen element, and the frame must stay 16:9. */}
+      <div ref={ref('screen')} style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size', background: full ? '#000' : undefined }}>
         <div ref={ref('frame')} style={{ position: 'relative', width: 'min(100cqw, 100cqh * 16 / 9)', aspectRatio: '16 / 9', background: '#000' }}>
           <div ref={ref('strip')} style={{ position: 'absolute', top: 0, bottom: 0, overflow: 'hidden', touchAction: 'none', cursor: 'crosshair' }}>
             <video ref={ref('video')} autoPlay muted playsInline style={fill} />

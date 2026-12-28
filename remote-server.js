@@ -36,17 +36,17 @@ function start({ port, pin }, html) {
 
   if (srv && srv.port === port) {
     srv.pin = pin;
+    if (html) srv.page = html;
     return Promise.resolve({ ok: true, port, token: srv.token, urls: lanUrls(port) });
   }
 
   return stop().then(() => new Promise(resolve => {
-    const s = { port, pin, token: crypto.randomBytes(24).toString('hex'), host: null, viewers: new Map(), fails: new Map(), seq: 0 };
-    const page = html || fs.readFileSync(path.join(__dirname, 'remote.html'));
+    const s = { port, pin, page: html || fs.readFileSync(path.join(__dirname, 'remote.html')), token: crypto.randomBytes(24).toString('hex'), host: null, viewers: new Map(), fails: new Map(), seq: 0 };
 
     s.server = http.createServer((req, res) => {
       if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/?'))) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-        res.end(page);
+        res.end(s.page);
       } else {
         res.writeHead(404); res.end();
       }
