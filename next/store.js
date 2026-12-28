@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { accents } = require('./tokens');
 
-const APP_NAME = 'Screen Display'; // working name until the product has a new one
+const APP_NAME = 'Screen Display';
 const MAX_LOGO = 1_400_000; // characters, about a 1 MB picture
 const PENS = 9; // same order as 1.x: MIDI notes refer to pens by position
 const WEB_TOOLS = ['custom', 'size', 'undo', 'clear', 'hide', 'penOnly', 'fullscreen', 'hideBar'];

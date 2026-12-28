@@ -1,6 +1,6 @@
 # Screen Display 2.0 (in progress)
 
-The rebuild: React Native (react-native-web) in Electron, one window. "Screen Display" is a working name.
+The rebuild: React Native (react-native-web) in Electron, one window.
 The released 1.x app is the code at the repo root and is not affected by anything here.
 
     pnpm install --ignore-scripts && pnpm run setup   # once
