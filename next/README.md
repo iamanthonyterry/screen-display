@@ -25,5 +25,18 @@ Keys: 1–9 put a scene on Preview, Enter cuts, Space fades, Shift 1–9 pick pe
 - `canvas/engine.js`: the drawing behavior of 1.x `canvas.js`, in a fixed 1920×1080 frame.
 - The phone remote uses the 1.x `remote-server.js` and `remote.html`.
 
-Not done yet: video files, text, web pages and audio; Beam feeds and tally; packaging, updates and renaming
-an installed app. Beam's settings stay where 1.x keeps them.
+## Beam
+
+Turn on **Beam** to start the phone server (the same `beam/server.mjs` 1.x runs). Phones join by the code, their
+cameras are in the switcher (the **Phones** view under Program, the scene editor and the outputs), and each phone on
+air or in Preview says so. Light show, MIDI clock, team picker, quiz, join code, show check, host PIN and own
+domain are in the Beam tab. Team and quiz screens are a source called **Beam screen**: put it on air with Cut or Fade.
+
+- `beam.js`: starts and stops the server and passes its events on. It never joins a server it did not start.
+- `mixer/phones.js`: takes the phones' video. `beam-show.js`: tempo, MIDI clock, phone health and the show check.
+
+Differences from 1.x: one screen window instead of several; output windows do not switch to the team or quiz
+screen by themselves; Beam's saved MIDI input and join-code options start fresh (MIDI input is the one under Controls).
+
+Not done yet: video files, text, web pages and audio; one server and PIN for Beam and the drawing remote;
+packaging, updates and renaming an installed app.

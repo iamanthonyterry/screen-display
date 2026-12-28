@@ -118,9 +118,21 @@ async function main(win) {
   // the panel itself
   await js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === 'Beam').click()`);
   await until('the Beam panel', () => js(`document.body.innerText.includes('25 phones')`));
-  await js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === 'Phones' && b.getAttribute('aria-label') === null).click()`);
-  await wait(1000);
-  if (process.env.SD_SHOTS) fs.writeFileSync(path.join(process.env.SD_SHOTS, 'beam.png'), (await win.webContents.capturePage()).resize({ width: 1280 }).toPNG());
+  const press = label => until('button ' + label, () => js(`(() => { const b = [...document.querySelectorAll('[role=button]')].find(b => (b.getAttribute('aria-label') || b.textContent) === ${JSON.stringify(label)}); b?.click(); return !!b; })()`), 5000);
+  const shows = text => until(text, () => js(`document.body.innerText.includes(${JSON.stringify(text)})`));
+  const shot = async name => { await wait(600); if (process.env.SD_SHOTS) fs.writeFileSync(path.join(process.env.SD_SHOTS, name), (await win.webContents.capturePage()).resize({ width: 1280 }).toPNG()); };
+  // a press on the phone sheet puts that camera in Preview
+  await js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === 'Phones' && !b.getAttribute('aria-label')).click()`);
+  await until('the phone on the sheet', () => js(`window.show.outputs().then(o => o.sheet.length === 1)`));
+  await js(`(() => { const box = document.querySelector('video[aria-label=Phones]').parentElement, r = box.getBoundingClientRect(); box.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })()`);
+  await until('the pressed phone in Preview', () => js(`window.show.switcher().then(s => s.preview === 'phone:${id}')`));
+  await shot('beam.png');
+  await press('Phone list'); await shows('Video quality'); await shot('beam-phones.png');
+  await press('Setup'); await press('Run show check'); await shows('Clock sync'); await shot('beam-setup.png');
+  await press('Tempo and light'); await press('Mode: Team picker'); await press('Shuffle teams'); await shows('#1 Team 1');
+  await press('Mode: Quiz'); await shows('Start quiz'); await press('Start quiz'); await press('Reveal answer'); await shows('✓'); await press('End quiz'); await shot('beam-quiz.png');
+  await press('Mode: Light show'); await press('Start beats'); await shows('running');
+  step('the phone sheet, phone list, show check, teams, quiz and tempo work from the panel');
 
   await js(`window.show.setBeamOn(false)`);
   await until('the server gone', () => new Promise(r => http.get('http://127.0.0.1:19180/api/info', x => { x.resume(); r(false); }).on('error', () => r(true))));

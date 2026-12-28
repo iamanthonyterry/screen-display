@@ -235,7 +235,7 @@ export function Beam({ beam, beat, out, show, t }) {
           <Text selectable style={[s.text, { color: t.textPrimary }]}>{beam.setupUrl}</Text>
           <Choice t={t} label="Mode" value={beam.mode} options={[['show', 'Light show'], ['teams', 'Team picker'], ['quiz', 'Quiz']]} onPick={mode => ask('mode', { mode })} />
           {beam.mode === 'show' ? null : <View style={s.row}><Button label="Put this screen in Preview" onPress={() => window.show.act({ t: 'preview', ref: 'beam' })} t={t} /></View>}
-          <Choice t={t} value={part} options={[['Show', beam.mode === 'show' ? 'Light show' : 'Controls'], ['Phones', 'Phones'], ['Setup', 'Setup']]} onPick={setPart} />
+          <Choice t={t} value={part} options={[['Show', { show: 'Tempo and light', teams: 'Teams', quiz: 'Questions' }[beam.mode]], ['Phones', 'Phone list'], ['Setup', 'Setup']]} onPick={setPart} />
           {part === 'Phones' ? <Phones beam={beam} out={out} t={t} />
             : part === 'Setup' ? <Setup beam={beam} out={out} show={show} t={t} />
               : beam.mode === 'teams' ? <Teams beam={beam} t={t} /> : beam.mode === 'quiz' ? <Quiz beam={beam} t={t} /> : <Show beam={beam} beat={beat} t={t} />}
