@@ -14,6 +14,8 @@ const { encode } = require('./stamp');
       data.fill(96, y * width * 4, (y + 1) * width * 4);
       data.fill(230, (y * width + bar) * 4, (y * width + bar + 80) * 4);
     }
+    // An orange patch, so a colour mistake in the input path shows.
+    for (let y = height / 8; y < height / 4; y++) for (let x = width * 3 / 4; x < width * 7 / 8; x++) data.set([0, 128, 255, 255], (y * width + x) * 4);
     encode(data, width, seq & 0xffff, Date.now());
     await sender.video({ xres: width, yres: height, frameRateN: 30, frameRateD: 1, pictureAspectRatio: 16 / 9, fourCC: g.FourCC.BGRA, frameFormatType: g.FrameType.Progressive, lineStrideBytes: width * 4, data });
   }

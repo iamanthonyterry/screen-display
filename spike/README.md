@@ -5,13 +5,13 @@ out to a display window and two NDI sources (Program with drawing, Clean without
 
 From the repo root: `pnpm install --ignore-scripts && pnpm run setup`. Then in this folder:
 
-    pnpm install --ignore-workspace
+    pnpm install --ignore-workspace --ignore-scripts
     pnpm test
     pnpm start
     pnpm run measure -- --minutes=30
     pnpm run measure -- --minutes=3 --size=2160
 
-macOS asks for Camera and Local Network access on the first run. The report is written to `dist/`.
+macOS asks for Camera and Local Network access on the first run; if you allow the camera after 15 seconds, open the app again. The report is written to `dist/`.
 Latency is measured from the test source sending a frame to another process receiving it from each output,
 so it includes two NDI hops on one machine. It does not include camera or display delay.
 
@@ -26,5 +26,13 @@ so it includes two NDI hops on one machine. It does not include camera or displa
 | Latency p50 / p99 / max | 39-41 / 43-46 / 126-136 ms | 145-150 / 191 / 256-278 ms |
 | CPU (as Electron reports it) | 10% | 28% |
 
-Memory did not grow. 1080p holds; 4K does not.
+Memory did not grow. At 4K, this untuned spike (two 4K outputs, the test source and both receivers on one Mac) did not
+keep up; the cause is not diagnosed. The fake camera delivers about 20 frames a second, so a real 30 fps camera is a
+heavier load than these runs.
+
+Checked by eye on saved frames: camera and NDI blend mid-fade, NDI colors are correct, ink is in Program and the display
+window and absent from Clean, and the display window keeps updating.
+
+Design finding: loading `grandi` in the window needs `nodeIntegration` on and context isolation off. The real app should
+keep that in a mixer window that loads only local files, apart from the interface and anything phones or remotes reach.
 Not tested: real camera, an external display, frame delivery to the display window, NDI over a network, the service Mac.
