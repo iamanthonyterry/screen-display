@@ -12,10 +12,12 @@
     "build:mac": "electron-builder --mac dmg zip --universal --publish never",
     "release:mac": "electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
-    "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam",
-    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs",
+    "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam && pnpm run test:next",
+    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs next/test/store.test.js",
     "test:app": "electron test/app.electron.cjs",
-    "test:beam": "electron beam/test/beam.test.cjs"
+    "test:beam": "electron beam/test/beam.test.cjs",
+    "next": "esbuild next/ui.jsx --bundle --outfile=next/dist/ui.js --alias:react-native=react-native-web --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --define:__DEV__=false && electron next/main.js",
+    "test:next": "node --test next/test/store.test.js && electron next/test/upgrade.electron.js"
   },
   "build": {
     "appId": "com.screendisplay.app",
@@ -91,7 +93,11 @@
   },
   "devDependencies": {
     "electron": "^45.8.2",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.12",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-native-web": "^0.21.4"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

@@ -1,0 +1,98 @@
+// What the app saves, and the checks on everything that comes from a file.
+const fs = require('fs');
+const path = require('path');
+const { accents } = require('./tokens');
+
+const APP_NAME = 'Screen Display'; // working name until the product has a new one
+const MAX_LOGO = 1_400_000; // characters, about a 1 MB picture
+const PENS = 9; // same order as 1.x: MIDI notes refer to pens by position
+const WEB_TOOLS = ['custom', 'size', 'undo', 'clear', 'hide', 'penOnly', 'fullscreen', 'hideBar'];
+
+const str = max => v => typeof v === 'string' && v.trim() !== '' && v.length <= max ? v.trim() : undefined;
+const oneOf = (...list) => v => list.includes(v) ? v : undefined;
+const num = (min, max) => v => typeof v === 'number' && v >= min && v <= max ? v : undefined;
+const int = (min, max) => v => Number.isInteger(v) && v >= min && v <= max ? v : undefined;
+const bool = v => typeof v === 'boolean' ? v : undefined;
+const color = v => /^#[0-9a-f]{6}$/i.test(v) ? v : undefined;
+const list = item => v => Array.isArray(v) && v.length <= 32 && v.every(x => item(x) !== undefined) ? v : undefined;
+const logo = v => v === '' || (typeof v === 'string' && v.length <= MAX_LOGO && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(v)) ? v : undefined;
+const midiMap = v => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return;
+  return Object.fromEntries(Object.entries(v).filter(([k, n]) => /^[A-Za-z0-9]{1,20}$/.test(k) && (n === null || int(0, 127)(n) !== undefined)));
+};
+
+// [check, default]. A value that fails its check is replaced by the default.
+const PROFILE = {
+  name: [str(60), 'My organization'],
+  outputName: [str(40), APP_NAME],
+  accent: [oneOf(...Object.keys(accents)), 'green'],
+  theme: [oneOf('dark', 'light'), 'dark'],
+  logo: [logo, ''],
+};
+
+// Canvas settings, under the keys 1.x used (localStorage "sd.<key>").
+const CANVAS = {
+  pen: int(0, PENS - 1), size: num(0.5, 3), customColor: color, notify: bool, midiMap, midiIn: str(200),
+  areaWidth: num(0.1, 1), areaSide: oneOf('left', 'center', 'right'),
+  remoteOn: bool, remotePort: int(1024, 65535), remotePin: v => /^\d{4,8}$/.test(v) ? String(v) : undefined,
+  notesSide: oneOf('left', 'right', 'top', 'bottom'), webPens: list(int(0, PENS - 1)), webTools: list(oneOf(...WEB_TOOLS)),
+  cam: str(200), bgMode: oneOf('camera', 'blank'), bgColor: color,
+  fit: oneOf('contain', 'cover', 'crop', 'fill'), crop: oneOf('left', 'right', 'top', 'bottom', 'center'),
+};
+
+function cleanProfile(input) {
+  return Object.fromEntries(Object.entries(PROFILE).map(([k, [check, fallback]]) => [k, check(input?.[k]) ?? fallback]));
+}
+
+function cleanCanvas(input) {
+  return Object.fromEntries(Object.entries(CANVAS)
+    .map(([k, check]) => [k, check(input?.[k])]).filter(([, v]) => v !== undefined));
+}
+
+// storage: the raw 1.x localStorage strings. launcher: the parsed 1.x launcher.json, if any.
+function fromV1(storage, launcher) {
+  const parsed = {};
+  for (const [key, raw] of Object.entries(storage)) {
+    if (!key.startsWith('sd.')) continue;
+    try { parsed[key.slice(3)] = JSON.parse(raw); } catch { /* 1.x ignored unreadable values too */ }
+  }
+  return { canvas: cleanCanvas(parsed), ndiSize: oneOf('720', '1080', '4k')(launcher?.ndiSize) ?? '1080' };
+}
+
+const fresh = () => ({ version: 1, profile: cleanProfile(), canvas: {}, ndiSize: '1080', imported: false });
+
+// An unreadable file is set aside, never overwritten.
+function load(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return fresh();
+    throw e;
+  }
+  try {
+    const s = JSON.parse(text);
+    if (s?.version !== 1) throw new Error('unknown version');
+    return { version: 1, profile: cleanProfile(s.profile), canvas: cleanCanvas(s.canvas), ndiSize: s.ndiSize, imported: s.imported === true };
+  } catch {
+    fs.renameSync(file, `${file}.unreadable-${Date.now()}`);
+    return fresh();
+  }
+}
+
+function save(file, state) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + '.tmp', JSON.stringify(state, null, 2), { mode: 0o600 }); // holds the remote PIN
+  fs.renameSync(file + '.tmp', file);
+}
+
+// A profile file carries the organization only: no PIN, no device ids.
+const exportProfile = profile => JSON.stringify({ kind: 'screen-display-profile', version: 1, profile: cleanProfile(profile) }, null, 2);
+
+function importProfile(text) {
+  if (text.length > MAX_LOGO + 10_000) throw new Error('That file is too large to be a profile.');
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error('That file is not a profile.'); }
+  if (data?.kind !== 'screen-display-profile' || data.version !== 1) throw new Error('That file is not a profile.');
+  return cleanProfile(data.profile);
+}
+
+module.exports = { APP_NAME, MAX_LOGO, cleanProfile, fromV1, load, save, exportProfile, importProfile };
