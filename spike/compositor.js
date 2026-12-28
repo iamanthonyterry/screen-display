@@ -10,11 +10,11 @@ void main() {
 const FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D cam, ndi, ink;
-uniform float fade, inkOn, uyvy, bgr, stampH;
+uniform float fade, inkOn, uyvy, bgr, stampH, packed, outWidth;
 uniform vec2 ndiSize;
 in vec2 uv;
 out vec4 color;
-vec3 ndiColor() {
+vec3 ndiColor(vec2 uv) {
   if (uyvy < 0.5) { vec3 c = texture(ndi, uv).rgb; return bgr > 0.5 ? c.bgr : c; }
   ivec2 p = ivec2(uv * ndiSize);
   vec4 t = texelFetch(ndi, ivec2(p.x / 2, p.y), 0); // U Y0 V Y1
@@ -22,13 +22,30 @@ vec3 ndiColor() {
   float u = t.r - 0.5, v = t.b - 0.5;
   return vec3(y + 1.793 * v, y - 0.213 * u - 0.533 * v, y + 2.112 * u);
 }
-void main() {
-  vec3 n = ndiColor();
+vec3 compose(vec2 uv) {
+  vec3 n = ndiColor(uv);
   vec3 c = mix(texture(cam, uv).rgb, n, fade);
   if (uv.y < stampH) c = n; // measuring: keep the frame stamp readable during fades
   vec4 i = texture(ink, uv);
-  color = vec4(c * (1.0 - i.a * inkOn) + i.rgb * inkOn, 1);
+  return c * (1.0 - i.a * inkOn) + i.rgb * inkOn;
+}
+// Outputs are packed as UYVY (BT.709), one texel for two pixels: half the bytes to read back and send.
+void main() {
+  if (packed < 0.5) { color = vec4(compose(uv), 1); return; }
+  vec2 half_ = vec2(0.5 / outWidth, 0);
+  vec3 a = compose(uv - half_), b = compose(uv + half_), m = (a + b) * 0.5;
+  const vec3 Y = vec3(0.1826, 0.6142, 0.0620);
+  color = vec4(0.5 + dot(m, vec3(-0.1006, -0.3386, 0.4392)), 0.0627 + dot(a, Y),
+               0.5 + dot(m, vec3(0.4392, -0.3989, -0.0403)), 0.0627 + dot(b, Y));
 }`;
+
+// Milliseconds per stage, summarised at the end of a measuring run.
+const times = {};
+export const took = (stage, since) => (times[stage] ||= []).push(performance.now() - since);
+export const timings = () => Object.fromEntries(Object.entries(times).map(([stage, all]) => {
+  const s = [...all].sort((a, b) => a - b), at = q => +s[Math.floor(q * (s.length - 1))].toFixed(1);
+  return [stage, { n: s.length, p50: at(0.5), p99: at(0.99) }];
+}));
 
 export function createCompositor(width, height, stampH) {
   const canvas = document.createElement('canvas');
@@ -53,6 +70,7 @@ export function createCompositor(width, height, stampH) {
     return t;
   });
   gl.uniform1f(loc('stampH'), stampH);
+  gl.uniform1f(loc('outWidth'), width);
 
   const upload = (i, ...args) => {
     gl.activeTexture(gl.TEXTURE0 + i);
@@ -62,7 +80,8 @@ export function createCompositor(width, height, stampH) {
 
   function draw(fbo, flip, fade, inkOn) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.viewport(0, 0, width, height);
+    gl.viewport(0, 0, fbo ? width / 2 : width, height); // an fbo is an output, which is packed
+    gl.uniform1f(loc('packed'), fbo ? 1 : 0);
     gl.uniform1f(loc('flip'), flip);
     gl.uniform1f(loc('fade'), fade);
     gl.uniform1f(loc('inkOn'), inkOn);
@@ -73,14 +92,14 @@ export function createCompositor(width, height, stampH) {
   function readback(send, stats) {
     const fbo = gl.createFramebuffer(), rb = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, width, height);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, width / 2, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
     const slots = [0, 1, 2].map(() => {
       const pbo = gl.createBuffer();
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 4, gl.STREAM_READ);
-      return { pbo, sync: null, data: new Uint8Array(width * height * 4) };
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 2, gl.STREAM_READ);
+      return { pbo, sync: null, data: new Uint8Array(width * height * 2) };
     });
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     const queue = [];
@@ -92,10 +111,11 @@ export function createCompositor(width, height, stampH) {
         if (!slot) { stats.outputDropped++; return; }
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
-        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+        gl.readPixels(0, 0, width / 2, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
         gl.flush();
+        slot.at = performance.now();
         queue.push(slot);
       },
       poll() {
@@ -104,10 +124,14 @@ export function createCompositor(width, height, stampH) {
         queue.shift();
         gl.deleteSync(slot.sync); slot.sync = null;
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+        took('fence', slot.at);
+        let t = performance.now();
         gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, slot.data);
+        took('copyBack', t);
+        t = performance.now();
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         sending = slot.busy = true;
-        send(slot.data).catch(() => stats.outputDropped++).finally(() => { sending = slot.busy = false; });
+        send(slot.data).catch(() => stats.sendErrors++).finally(() => { took('send', t); sending = slot.busy = false; });
       },
     };
   }

@@ -26,9 +26,32 @@ so it includes two NDI hops on one machine. It does not include camera or displa
 | Latency p50 / p99 / max | 39-41 / 43-46 / 126-136 ms | 145-150 / 191 / 256-278 ms |
 | CPU (as Electron reports it) | 10% | 28% |
 
-Memory did not grow. At 4K, this untuned spike (two 4K outputs, the test source and both receivers on one Mac) did not
-keep up; the cause is not diagnosed. The fake camera delivers about 20 frames a second, so a real 30 fps camera is a
-heavier load than these runs.
+Memory did not grow. The fake camera delivers about 20 frames a second, so a real 30 fps camera is a heavier load.
+
+## Why 4K did not keep up, and the fix
+
+Both outputs were read back from the GPU and sent as RGBA, 33 MB each. The copy back runs on the window's main thread
+(12.8 ms each) and the two sends went one after the other (about 10 ms each), so each output needed about 39 ms of a
+33 ms frame. One output on its own dropped nothing. Turning off the receivers or the ink, or a bigger thread pool,
+changed nothing. The outputs are now packed as UYVY in the shader: half the bytes, and no alpha, which they did not need.
+
+| 4K30, 3 min | RGBA (table above) | UYVY |
+|---|---|---|
+| Output frames the app dropped | 1,619 | 0 |
+| Frames received per NDI output | about 4,030 | 4,767 (every frame in the probe's window) |
+| Copy back / send, p50 | 12.8 / 21 ms (1 min run) | 6.6 / 6.6 ms |
+| Latency p50 / p99 | 145-150 / 191 ms | 79-83 / 90-93 ms |
+| Late ticks / CPU | 14 / 28% | 0 / 20% |
+
+1080p30, 1 min with UYVY: nothing dropped, latency p50 34-35 ms, CPU 7%. The test source's orange (255,128,0) arrives
+as 249,126,2.
+
+Still open at 4K: about 1 output frame in 9 repeats the previous source frame. The NDI input is not synced to the
+compositor, so two frames sometimes land in one tick and the next tick has none. A frame buffer on the input
+(or NDI's frame sync) would address it; not tried.
+
+The switches used to find this: `--outputs=1`, `--no-probes`, `--static-ink`, `--label=name`. The report includes the
+milliseconds each stage took.
 
 Checked by eye on saved frames: camera and NDI blend mid-fade, NDI colors are correct, ink is in Program and the display
 window and absent from Clean, and the display window keeps updating.

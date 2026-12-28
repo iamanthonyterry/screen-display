@@ -31,7 +31,7 @@ window.spike = {
     const s = await g.send({ name, clockVideo: false });
     return data => s.video({
       xres: width, yres: height, frameRateN: 30, frameRateD: 1, pictureAspectRatio: width / height,
-      fourCC: g.FourCC.RGBA, frameFormatType: g.FrameType.Progressive, lineStrideBytes: width * 4,
+      fourCC: g.FourCC.UYVY, frameFormatType: g.FrameType.Progressive, lineStrideBytes: width * 2,
       data: Buffer.from(data.buffer),
     });
   },

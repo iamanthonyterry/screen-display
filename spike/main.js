@@ -11,6 +11,11 @@ const config = {
   minutes: Number(arg('minutes', 30)) || 30,
   size: arg('size', '1080') === '2160' ? 2160 : 1080,
   fakeCamera: process.argv.includes('--fake-camera'),
+  // Switches for finding a bottleneck: change one at a time.
+  outputs: Number(arg('outputs', 2)),
+  probes: !process.argv.includes('--no-probes'),
+  staticInk: process.argv.includes('--static-ink'),
+  label: arg('label', ''),
 };
 if (config.fakeCamera) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 // Its own settings folder: never the one the released app uses.
@@ -44,7 +49,7 @@ function measure() {
   const run = (file, ...args) => spawn(node, [path.join(__dirname, file), ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
   const source = run('source.js', String(config.size));
   const seconds = Math.max(20, config.minutes * 60 - 20); // start late, finish before the app does
-  const probes = ['SD Spike Program', 'SD Spike Clean'].map(name => {
+  const probes = ['SD Spike Program', 'SD Spike Clean'].slice(0, config.probes ? config.outputs : 0).map(name => {
     const p = run('probe.js', name, String(seconds));
     let out = '';
     p.stdout.on('data', d => { out += d; });
@@ -69,7 +74,7 @@ function measure() {
       memoryMB: { start: Math.round(settled[0].memoryMB), end: Math.round(settled.at(-1).memoryMB) },
       outputs,
     };
-    const file = path.join(__dirname, 'dist', `report-${config.size}-${config.minutes}min.json`);
+    const file = path.join(__dirname, 'dist', `report-${config.size}-${config.minutes}min${config.label && '-' + config.label}.json`);
     fs.writeFileSync(file, JSON.stringify(report, null, 2));
     console.log('REPORT', JSON.stringify(report, null, 2));
     app.quit();

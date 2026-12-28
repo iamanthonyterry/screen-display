@@ -41,11 +41,11 @@ function App() {
         e.openDisplay();
         let t = 0;
         timers.push(
-          setInterval(() => e.scribble((t += 0.05)), 33),
+          setInterval(() => config.staticInk || e.scribble((t += 0.05)), 33),
           setInterval(() => e.fadeTo(e.target ? 0 : 1, 1000), 5000),
           setInterval(() => window.spike.report({ ...e.stats }), 5000),
         );
-        setTimeout(() => window.spike.finished({ ...e.stats }), config.minutes * 60000);
+        setTimeout(() => window.spike.finished({ ...e.stats, ms: e.timings() }), config.minutes * 60000);
       }
     })().catch(e => setError(e.stack));
     return () => timers.forEach(clearInterval);

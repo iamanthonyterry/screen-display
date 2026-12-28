@@ -1,5 +1,5 @@
 // The show: sources in, one picture out, 30 times a second. React only reads stats from it.
-import { createCompositor } from './compositor';
+import { createCompositor, took, timings } from './compositor';
 
 const FPS = 30;
 
@@ -24,7 +24,7 @@ async function openCamera(fake) {
 
 export async function createEngine(config) {
   const height = config.size, width = height * 16 / 9;
-  const stats = { camera: 'starting', ndi: 'none', frames: 0, lateTicks: 0, outputDropped: 0, ndiIn: 0, ndiInDropped: 0, maxTickMs: 0, glError: 0 };
+  const stats = { camera: 'starting', ndi: 'none', frames: 0, lateTicks: 0, outputDropped: 0, sendErrors: 0, ndiIn: 0, ndiInDropped: 0, maxTickMs: 0, glError: 0 };
   const stampH = config.measure ? Math.floor(width / 64) / height : 0;
   const mixer = createCompositor(width, height, stampH);
   const ink = document.createElement('canvas');
@@ -47,7 +47,7 @@ export async function createEngine(config) {
     .catch(e => { stats.camera = 'unavailable: ' + e.message; });
 
   const outputs = [];
-  for (const [name, inkOn] of [['SD Spike Program', 1], ['SD Spike Clean', 0]]) {
+  for (const [name, inkOn] of [['SD Spike Program', 1], ['SD Spike Clean', 0]].slice(0, config.outputs)) {
     const send = await window.spike.sender(name, width, height);
     outputs.push({ ...mixer.readback(send, stats), inkOn });
   }
@@ -62,12 +62,13 @@ export async function createEngine(config) {
 
   function render() {
     fade = target > fade ? Math.min(target, fade + 1000 / FPS / fadeMs) : Math.max(target, fade - 1000 / FPS / fadeMs);
-    if (video) mixer.camera(video);
-    if (pending) { mixer.ndi(...pending); pending = null; }
-    if (inkDirty) { mixer.ink(ink); inkDirty = false; }
+    let t = performance.now();
+    if (video) { mixer.camera(video); took('uploadCamera', t); t = performance.now(); }
+    if (pending) { mixer.ndi(...pending); pending = null; took('uploadNdi', t); t = performance.now(); }
+    if (inkDirty) { mixer.ink(ink); inkDirty = false; took('uploadInk', t); }
     for (const o of outputs) { mixer.draw(o.fbo, 1, fade, o.inkOn); o.read(); }
     mixer.draw(null, 0, fade, 1);
-    if (display && !display.closed) display.document.querySelector('canvas').getContext('2d').drawImage(mixer.canvas, 0, 0);
+    if (display && !display.closed) { t = performance.now(); display.document.querySelector('canvas').getContext('2d').drawImage(mixer.canvas, 0, 0); took('display', t); }
     if (++stats.frames % 150 === 0) stats.glError ||= mixer.error(); // a stall, so only now and then
   }
 
@@ -86,7 +87,7 @@ export async function createEngine(config) {
   })();
 
   return {
-    canvas: mixer.canvas, stats, useSource,
+    canvas: mixer.canvas, stats, useSource, timings,
     fadeTo: (v, ms) => { target = v; fadeMs = ms; },
     get target() { return target; },
     clearInk: () => { pen.clearRect(0, 0, width, height); inkDirty = true; },
