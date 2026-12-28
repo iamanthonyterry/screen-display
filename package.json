@@ -13,11 +13,11 @@
     "release:mac": "electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
     "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam && pnpm run test:next",
-    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs next/test/store.test.js next/test/fit.test.js next/test/switcher.test.js",
+    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs next/test/store.test.js next/test/fit.test.js next/test/switcher.test.js next/test/beam-show.test.js",
     "test:app": "electron test/app.electron.cjs",
     "test:beam": "electron beam/test/beam.test.cjs",
     "next": "pnpm run next:build && electron next/main.js",
-    "test:next": "node --test next/test/store.test.js next/test/fit.test.js next/test/switcher.test.js && electron next/test/upgrade.electron.js && pnpm run next:build && electron next/test/canvas.electron.js",
+    "test:next": "node --test next/test/store.test.js next/test/fit.test.js next/test/switcher.test.js next/test/beam-show.test.js && electron next/test/upgrade.electron.js && pnpm run next:build && electron next/test/canvas.electron.js && electron next/test/beam.electron.js",
     "next:build": "esbuild next/ui.jsx --bundle --outfile=next/dist/ui.js --alias:react-native=react-native-web --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --define:__DEV__=false"
   },
   "build": {

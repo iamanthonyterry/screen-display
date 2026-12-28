@@ -1,5 +1,5 @@
 // Screen Display 2.0 shell: one window. Not part of the released 1.x app.
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, powerSaveBlocker, screen, session } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, powerSaveBlocker, screen, session, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
@@ -7,6 +7,8 @@ const qrcode = require('qrcode-generator');
 const remote = require('../remote-server');
 const { createOutputs, NDI_SIZES } = require('./outputs');
 const switcher = require('./switcher');
+const { createBeam } = require('./beam');
+const { checkLocalNetwork, SETTINGS_URL } = require('../beam/electron/local-network.cjs');
 
 const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
 
@@ -55,11 +57,111 @@ let outputs = null;
 const toWindow = (channel, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(channel, ...a); };
 const outputState = () => ({ ...outputs.status(), ndiSize: state.ndiSize });
 const mediaDir = () => path.join(app.getPath('userData'), 'media');
-let take = { n: 0, ms: 0 }, fadeEnds = 0;
+let take = { n: 0, ms: 0 }, fadeEnds = 0, fadeFrom = '';
 const mixerConfig = () => ({
   show: state.show, take, name: `${state.profile.outputName} Program`, ndiSize: state.ndiSize, mediaDir: mediaDir(),
   area: { frac: state.canvas.areaWidth ?? 1, side: state.canvas.areaSide ?? 'left' },
+  beam: beam.running && {
+    phonesView, qrImage: beam.qrImage,
+    qr: { mode: state.beam.mode, qrSize: state.beam.size, qrCorner: state.beam.corner, qrCaption: state.beam.caption, qrShowUrl: state.beam.showUrl, info: { setupUrl: beam.setupUrl } },
+    stage: { appMode: beam.mode, teams: beam.teams, quiz: beam.quiz },
+  },
 });
+
+// ---------- Beam: the phones ----------
+// What the server last said, for the window and the mixer.
+const beam = { running: false, error: '', info: null, devices: [], mode: 'show', teams: null, quiz: null, setupUrl: '', qrImage: '', video: false };
+let phonesView = false, sentTally = '';
+const beamView = () => ({ ...beam, qr: state.beam, port: server.httpPort });
+const beamChanged = () => toWindow('beam:changed', beamView());
+const qrOf = text => { const code = qrcode(0, 'M'); code.addData(String(text || '')); code.make(); return code.createDataURL(8, 16); };
+const sendPhones = () => outputs?.beam({ devices: beam.devices, video: beam.video });
+
+// Tells the phones which of them are on air or next, only when that changes.
+function sendTally(force) {
+  if (!beam.running) return;
+  const next = switcher.tally(state.show, Date.now() < fadeEnds ? fadeFrom : state.show.program);
+  const key = JSON.stringify(next);
+  if (key === sentTally && !force) return;
+  sentTally = key;
+  server.post('tally', next);
+}
+
+function joinAddress(url) { beam.setupUrl = url; beam.qrImage = qrOf(url); }
+
+function onBeamEvent(name, data) {
+  if (name === 'up') {
+    Object.assign(beam, { running: true, error: '', info: data, mode: data.mode || 'show', video: data.settings?.video === 'on' });
+    joinAddress(data.setupUrl);
+    sendTally(true);
+    outputs.push();
+  } else if (name === 'down') {
+    Object.assign(beam, { running: false, error: data.error || '', info: null, devices: [], teams: null, quiz: null });
+    sendPhones();
+    outputs?.push();
+  } else if (name === 'offer') return outputs.beam({ offer: data });
+  else if (name === 'state') { beam.devices = data; sendPhones(); }
+  else if (name === 'mode') { beam.mode = data.mode; outputs.push(); }
+  else if (name === 'teams') { beam.teams = data; outputs.push(); }
+  else if (name === 'quiz') { beam.quiz = data; outputs.push(); }
+  else if (name === 'network') { Object.assign(beam.info || {}, data); joinAddress(data.setupUrl); outputs.push(); }
+  else return;
+  beamChanged();
+}
+const server = createBeam({ userData: app.getPath('userData'), brand: () => state.profile.name, onEvent: onBeamEvent });
+
+function onMixerBeam(m) {
+  if (m?.answer) server.post('signal', { kind: 'answer', ...m.answer });
+  else if (m?.reoffer) server.post('command', { id: m.reoffer, action: 'reoffer' });
+}
+
+async function beamOn(on) {
+  commit({ beam: store.cleanBeam({ ...state.beam, on }) });
+  if (!on) await server.stop();
+  else await server.start().catch(e => { beam.error = e.message; });
+  beamChanged();
+  return beamView();
+}
+
+// Settings that change what phones do are remembered here too, so the window and the mixer agree.
+async function beamRequest(route, body) {
+  const reply = await server.request(route, body);
+  if (reply.ok && beam.info) {
+    if (route === 'video') { beam.video = reply.video === 'on' || body.video === 'on'; beam.info.settings.video = body.video; sendPhones(); }
+    else if (route === 'quality') beam.info.settings.quality = body.quality;
+    else if (route === 'pattern') beam.info.settings.pattern = body.pattern;
+    else if (route === 'color') beam.info.settings.color = body.color;
+    else if (route === 'lightmode') beam.info.settings.lightMode = body.mode;
+    else if (route === 'lock') beam.info.locked = true;
+    if (reply.teams) beam.teams = reply.teams;
+    if (reply.quiz) beam.quiz = reply.quiz;
+    if (route === 'mode') beam.mode = reply.mode;
+    outputs.push();
+    beamChanged();
+  }
+  return reply;
+}
+
+// A certificate for the organization's own domain: two files, then the server starts again.
+async function beamDomain(domain) {
+  if (!domain) {
+    const reply = await server.request('domain', { mode: 'local' });
+    if (reply.ok) { await server.restart(); }
+    return reply;
+  }
+  const pick = async title => {
+    const r = await dialog.showOpenDialog(win, { title, message: title, filters: [{ name: 'PEM', extensions: ['pem', 'crt', 'cer', 'key', 'txt'] }] });
+    if (r.canceled) return null;
+    if (fs.statSync(r.filePaths[0]).size > 200_000) throw new Error('That file is too large to be a certificate.');
+    return fs.readFileSync(r.filePaths[0], 'utf8');
+  };
+  const cert = await pick('Choose the certificate chain file');
+  const key = cert === null ? null : await pick('Choose the private key file');
+  if (key === null) return { ok: false, error: '' };
+  const reply = await server.request('domain', { mode: 'public', domain: String(domain), cert, key });
+  if (reply.ok) await server.restart();
+  return reply;
+}
 
 // One operator action. Scene numbers (keys and MIDI) are turned into references here.
 function act(a) {
@@ -71,17 +173,28 @@ function act(a) {
     const fading = Date.now() < fadeEnds;
     if (fading && a.t === 'fade') return state.show;
     const ms = a.t === 'fade' ? state.show.fadeMs : 0;
+    fadeFrom = state.show.program;
     take = { n: take.n + 1, ms };
     fadeEnds = ms ? Date.now() + ms : 0;
     // Cut during a fade finishes it. Preview and Program already swapped when it began.
-    if (fading) { outputs.push(); return state.show; }
+    if (fading) { outputs.push(); sendTally(); return state.show; }
   }
   // saved a moment later, so dragging a color does not write to disk at every step
   later({ show: switcher.cleanShow(switcher.act(state.show, a)) });
   outputs.push();
   toWindow('switcher:changed', state.show);
+  sendTally();
+  if (fadeEnds) setTimeout(sendTally, fadeEnds - Date.now() + 50);
   return state.show;
 }
+handle('beam:state', () => beamView());
+handle('beam:on', on => beamOn(!!on));
+handle('beam:request', (route, body) => beamRequest(String(route), body));
+handle('beam:set', changes => { commit({ beam: store.cleanBeam({ ...state.beam, ...changes, on: state.beam.on }) }); outputs.push(); beamChanged(); return beamView(); });
+handle('beam:view', on => { phonesView = !!on; outputs.push(); });
+handle('beam:domain', domain => beamDomain(domain));
+handle('beam:local-network', () => checkLocalNetwork({ platform: process.platform, packaged: app.isPackaged }));
+handle('beam:network-settings', () => shell.openExternal(SETTINGS_URL));
 
 handle('canvas:settings', () => state.canvas);
 handle('canvas:set', (key, value) => {
@@ -116,7 +229,7 @@ handle('outputs:set', (kind, value) => {
 const fromWindow = event => event.senderFrame === win?.webContents.mainFrame;
 ipcMain.on('canvas:msg', (e, m) => { if (fromWindow(e) && m && typeof m === 'object') outputs.ink(m); });
 ipcMain.on('monitor:signal', (e, m) => { if (fromWindow(e) && m && typeof m === 'object') outputs.signal(m); });
-for (const channel of ['mixer:ready', 'mixer:signal', 'mixer:ndi-sources', 'mixer:status']) ipcMain.on(channel, (e, p) => outputs.fromMixer(e.sender, channel, p));
+for (const channel of ['mixer:ready', 'mixer:signal', 'mixer:ndi-sources', 'mixer:status', 'mixer:beam']) ipcMain.on(channel, (e, p) => outputs.fromMixer(e.sender, channel, p));
 
 let remoteOpts = null; // set while the remote is on
 const phonePage = () => store.remotePage(fs.readFileSync(path.join(__dirname, '..', 'remote.html'), 'utf8'), state.profile.name);
@@ -133,6 +246,7 @@ function renamed(changes) {
   const next = commit(changes);
   if (state.profile.name !== organization && remoteOpts) remote.start(remoteOpts, phonePage()); // same port: only the page changes
   if (state.profile.outputName !== before) outputs.push();
+  if (state.profile.name !== organization && beam.running) server.restart().catch(e => { beam.error = e.message; beamChanged(); }); // the phone pages carry the name
   return next;
 }
 handle('profile:save', profile => renamed({ profile: store.cleanProfile(profile) }));
@@ -170,6 +284,7 @@ app.whenReady().then(async () => {
     onReady: () => toWindow('outputs:ready'), // the drawing page sends the mixer its strokes
     onStatus: () => toWindow('outputs:changed', outputState()),
     onSignal: m => toWindow('monitor:signal', m),
+    onBeam: onMixerBeam,
   });
   screen.on('display-added', () => outputs.displaysChanged());
   screen.on('display-removed', () => outputs.displaysChanged());
@@ -184,8 +299,9 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'index.html'));
+  if (state.beam.on) beamOn(true); // left on last time
 });
 app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
-app.on('before-quit', () => { flush(); outputs?.closeAll(); remote.stop(); });
+app.on('before-quit', () => { flush(); outputs?.closeAll(); remote.stop(); server.stop(); });
 // The import window closes before the main one exists; that must not end the app.
 app.on('window-all-closed', () => { if (win) app.quit(); });

@@ -3,7 +3,8 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { act, cleanShow, layers, createFade } = require('../switcher');
+const sw = require('../switcher');
+const { act, cleanShow, layers, createFade } = sw;
 const store = require('../store');
 
 test('the first start shows what Canvas showed', () => {
@@ -52,4 +53,14 @@ test('layouts and fades', () => {
   assert.deepStrictEqual(fade.at(250), { from: 'one', to: 'two', mix: 0.25 });
   fade.go('two', 0, 300); // Cut finishes it
   assert.deepStrictEqual(fade.at(300), { from: 'two', to: 'two', mix: 1 });
+});
+
+test('phone cameras and the Beam screen need no saved source, and tally follows them', () => {
+  const show = sw.cleanShow({ sources: [{ id: 'c1', type: 'color' }], scenes: [{ id: 's1', layout: 'pip', a: 'phone:ab-1', b: 'c1' }, { id: 's2', a: 'phone:cd2' }], program: 's1', preview: 'phone:ef3', routes: { ndi: 'beam' } });
+  assert.equal(show.scenes[0].a, 'phone:ab-1');
+  assert.equal(show.preview, 'phone:ef3');
+  assert.equal(show.routes.ndi, 'beam');
+  assert.equal(sw.sceneFor('beam', show.scenes).a, 'beam');
+  assert.deepEqual(sw.tally(show), { program: ['ab-1'], preview: ['ef3'] });
+  assert.deepEqual(sw.tally(show, 's2'), { program: ['ab-1', 'cd2'], preview: ['ef3'] }); // fading from s2
 });

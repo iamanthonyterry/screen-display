@@ -4,14 +4,16 @@
 const { ipcRenderer } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { layers, sceneFor, createFade } = require('../switcher');
+const { layers, sceneFor, sourcesIn, sheet, createFade } = require('../switcher');
+const { createPhones } = require('./phones');
+const { fitRect } = require('../fit');
 const { createInk } = require('./ink');
 const { createEncoder } = require('./encoder');
 const { createSources } = require('./sources');
 
 const FPS = 30;
 const NDI_SIZES = { '720': [1280, 720], '1080': [1920, 1080], '4k': [3840, 2160] };
-const MONITOR = { program: [1280, 720], preview: [640, 360], multiview: [1280, 360] };
+const MONITOR = { program: [1280, 720], preview: [640, 360], multiview: [1280, 360], phones: [1280, 720] };
 
 async function run() {
   let grandi = null, ndiError = '';
@@ -21,6 +23,11 @@ async function run() {
     grandi.initialize();
   } catch (e) { ndiError = String(e.message || e); grandi = null; }
   const syphon = require('../../syphon');
+  // Beam's join code, team board and quiz screen are drawn by the same code its own dashboard uses.
+  const stage = await import(pathToFileURL(path.join(__dirname, '../../beam/public/stage-draw.js')).href);
+  const phones = createPhones({ send: m => ipcRenderer.send('mixer:beam', m) });
+  let beamScreen = null; // this tick's team or quiz picture
+  let qr = null, qrSource = '';
 
   let config = null, mediaDir = '';
   const ink = createInk();
@@ -44,7 +51,69 @@ async function run() {
   function scene(ctx, ref, x, w, h) {
     ctx.fillStyle = '#000';
     ctx.fillRect(x, 0, w, h);
-    for (const l of layers(sceneFor(ref, config.show.scenes), w, h)) if (l.source) sources.draw(ctx, l.source, { ...l, x: x + l.x });
+    for (const l of layers(sceneFor(ref, config.show.scenes), w, h)) if (l.source) draw(ctx, l.source, { ...l, x: x + l.x });
+  }
+
+  // One picture into a box: a saved source, a phone's camera, or the Beam screen.
+  function draw(ctx, id, box) {
+    if (id !== 'beam' && !id.startsWith('phone:')) return sources.draw(ctx, id, box);
+    const p = id === 'beam' ? drawBeamScreen() : phones.picture(id.slice(6));
+    if (p) fitted(ctx, p, box, id === 'beam' ? 'contain' : box.fit || 'cover');
+  }
+  function fitted(ctx, p, box, fit) {
+    const r = fitRect(p.w, p.h, box.w, box.h, fit, 'center');
+    ctx.save();
+    ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
+    ctx.drawImage(p.image, box.x + r.x, box.y + r.y, r.w, r.h);
+    ctx.restore();
+  }
+  function drawBeamScreen() {
+    const b = config.beam;
+    if (!b?.stage || b.stage.appMode === 'show') return null;
+    if (!beamScreen) {
+      const c = canvas('beam-screen', stage.NDI_W, stage.NDI_H), g = c.getContext('2d');
+      stage.useStage(g, b.stage, null);
+      stage.drawNdiStage();
+      beamScreen = { image: c, w: c.width, h: c.height };
+    }
+    return beamScreen;
+  }
+  // The join code goes over the finished picture, under the ink.
+  function joinCode(ctx, w, h) {
+    const b = config.beam;
+    if (!b || b.qr.mode === 'off' || !qr) return;
+    ctx.save();
+    ctx.scale(w / stage.NDI_W, h / stage.NDI_H);
+    stage.useStage(ctx, b.qr, qr);
+    if (b.qr.mode === 'full') { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, stage.NDI_W, stage.NDI_H); stage.drawNdiQrFull(); }
+    else stage.drawNdiQrCorner();
+    ctx.restore();
+  }
+
+  // Every phone camera in a grid, to choose from.
+  function phoneSheet(ctx, w, h) {
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(0, 0, w, h);
+    const list = phones.live(), { cols, rows } = sheet(list.length), cw = w / cols, ch = h / rows;
+    const onAir = used(config.show.program), next = used(config.show.preview);
+    list.forEach((m, i) => {
+      const box = { x: (i % cols) * cw + 2, y: Math.floor(i / cols) * ch + 2, w: cw - 4, h: ch - 4 };
+      ctx.fillStyle = '#000';
+      ctx.fillRect(box.x, box.y, box.w, box.h);
+      fitted(ctx, phones.picture(m.id), box, 'contain');
+      label(ctx, m.name || `Phone ${m.index}`, box, ch);
+      tallyBox(ctx, box, ch, onAir.has('phone:' + m.id) ? '#ef4444' : next.has('phone:' + m.id) ? '#22c55e' : '');
+    });
+  }
+  function label(ctx, text, box, ch) {
+    ctx.fillStyle = 'rgba(0,0,0,.65)';
+    ctx.fillRect(box.x, box.y + box.h - ch / 7, box.w, ch / 7);
+    ctx.fillStyle = '#fff';
+    ctx.font = `${Math.round(ch / 11)}px system-ui`;
+    ctx.fillText(text, box.x + 6, box.y + box.h - ch / 25, box.w - 12);
+  }
+  function tallyBox(ctx, box, ch, color) {
+    if (color) { ctx.strokeStyle = color; ctx.lineWidth = Math.max(3, ch / 45); ctx.strokeRect(box.x, box.y, box.w, box.h); }
   }
 
   // Draws one bus for this tick. Each is drawn at most once however many outputs use it.
@@ -69,15 +138,18 @@ async function run() {
         ctx.drawImage(over, 0, 0);
         ctx.globalAlpha = 1;
       }
+      joinCode(ctx, w, h);
       if (name === 'program') ink.paint(ctx, area.x, 0, area.w, h, step);
     } else scene(ctx, name === 'preview' ? config.show.preview : name, area.x, area.w, h);
     return c;
   }
 
   // Up to eight sources in a 4×2 grid, red around what is on Program and green around Preview.
-  const used = ref => { const s = sceneFor(ref, config.show.scenes); return new Set([s.a, s.layout === 'full' ? '' : s.b].filter(Boolean)); };
+  const used = ref => new Set(sourcesIn(ref, config.show.scenes));
+  // During a fade both sides are on air.
+  const onAirNow = () => new Set([...used(config.show.program), ...used(fade.from)]);
   function multiview(ctx, w, h) {
-    const onAir = used(config.show.program), next = used(config.show.preview);
+    const onAir = onAirNow(), next = used(config.show.preview);
     ctx.fillStyle = '#171717';
     ctx.fillRect(0, 0, w, h);
     const cw = w / 4, ch = Math.min(h / 2, cw * 9 / 16), top = (h - 2 * ch) / 2; // cells stay 16:9
@@ -86,13 +158,8 @@ async function run() {
       ctx.fillStyle = '#000';
       ctx.fillRect(box.x, box.y, box.w, box.h);
       sources.draw(ctx, s.id, box);
-      ctx.fillStyle = 'rgba(0,0,0,.65)';
-      ctx.fillRect(box.x, box.y + box.h - ch / 7, box.w, ch / 7);
-      ctx.fillStyle = '#fff';
-      ctx.font = `${Math.round(ch / 11)}px system-ui`;
-      ctx.fillText(s.name, box.x + 6, box.y + box.h - ch / 25, box.w - 12);
-      const tally = onAir.has(s.id) ? '#ef4444' : next.has(s.id) ? '#22c55e' : '';
-      if (tally) { ctx.strokeStyle = tally; ctx.lineWidth = Math.max(3, ch / 45); ctx.strokeRect(box.x, box.y, box.w, box.h); }
+      label(ctx, s.name, box, ch);
+      tallyBox(ctx, box, ch, onAir.has(s.id) ? '#ef4444' : next.has(s.id) ? '#22c55e' : '');
     });
   }
 
@@ -190,6 +257,7 @@ async function run() {
     now = performance.now(); step = now - last; last = now;
     if (!config) return;
     drawn = new Set();
+    beamScreen = null;
     fade = fades.program.at(now);
     sources.tick();
     const [w, h] = NDI_SIZES[config.ndiSize] || NDI_SIZES['1080'];
@@ -219,16 +287,17 @@ async function run() {
     // the interface draws the ink itself, so it and the phones get Program without it
     for (const [name, [mw, mh]] of Object.entries(MONITOR)) {
       const c = monitors[name];
-      if (!c) continue;
+      if (!c || (name === 'phones' && !config.beam?.phonesView)) continue;
+      if (name === 'phones') { if (ticks % 3 === 0) phoneSheet(c.getContext('2d'), mw, mh); continue; } // 10 a second is plenty
       const g = c.getContext('2d');
       g.clearRect(0, 0, mw, mh);
       g.drawImage(bus(name === 'program' ? 'clean' : name, mw, mh), 0, 0);
     }
 
     if (++ticks % 15 === 0) {
-      sources.tally(used(config.show.program), used(config.show.preview));
+      sources.tally(onAirNow(), used(config.show.preview));
       ipcRenderer.send('mixer:status', {
-        sources: sources.states(), errors: { ...errors },
+        sources: sources.states(), errors: { ...errors }, phones: phones.states(), sheet: phones.live().map(m => m.id),
         ndi: ndi?.sender ? { name: ndi.sender.sourceName(), clients: ndi.sender.connections(), dropped: ndi.encoder.dropped } : null,
         syphon: !!syph, display: display?.target || '',
       });
@@ -250,17 +319,26 @@ async function run() {
     else if (c.take.n !== before.take.n) fades.program.go(c.show.program, c.take.ms, performance.now());
     else if (c.show.program !== before.show.program) fades.program.go(c.show.program, 0, performance.now());
     sources.set(c.show.sources);
+    const code = c.beam?.qrImage || '';
+    if (code !== qrSource) {
+      qrSource = code; qr = null;
+      if (code) { const image = new Image(); image.onload = () => { if (qrSource === code) qr = image; }; image.src = code; }
+    }
     setNdi(c.outputs.ndi);
     setSyphon(c.outputs.syphon);
     setDisplay(c.outputs.display);
   });
   ipcRenderer.on('mixer:ink', (_e, m) => ink.message(m));
+  ipcRenderer.on('mixer:beam', (_e, m) => {
+    if (m.offer) phones.offer(m.offer);
+    else if (m.devices) phones.set(m.devices, m.video);
+  });
   const look = async () => {
     if (grandi) { try { ipcRenderer.send('mixer:ndi-sources', await sources.findNdi()); } catch { /* the network can come and go */ } }
     setTimeout(look, 2000);
   };
   look();
-  addEventListener('beforeunload', () => { sources.closeAll(); ndi?.close(); setSyphon(null); display?.win.close(); });
+  addEventListener('beforeunload', () => { phones.closeAll(); sources.closeAll(); ndi?.close(); setSyphon(null); display?.win.close(); });
   ipcRenderer.send('mixer:ready');
 }
 

@@ -59,6 +59,7 @@ export function createCanvas(els, bridge, saved, onChange) {
   const active = new Map(); // pointerId, or a remote stroke id -> stroke
   const rmt = { ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(), run: 0 };
   let stream = null, midiAccess = null, disposed = false;
+  let beamMidi = null; // Beam also hears the input, for clock and note flashes
 
   const changed = () => onChange({ ...state });
   const persist = (k, v) => bridge.setCanvas(k, v);
@@ -424,8 +425,9 @@ export function createCanvas(els, bridge, saved, onChange) {
   }
 
   // ---------- MIDI ----------
-  function midi(data) {
+  function midi(data, stamp) {
     const [status, note, velocity] = data;
+    beamMidi?.(data, stamp, Object.values(state.midiMap).includes(note) && (status & 0xf0) === 0x90);
     if ((status & 0xf0) !== 0x90 || !velocity) return; // note-on only
     state.lastNote = note;
     if (state.learning) {
@@ -445,7 +447,7 @@ export function createCanvas(els, bridge, saved, onChange) {
     const inputs = [...midiAccess.inputs.values()];
     state.midiInputs = inputs.map(i => ({ id: i.id, name: i.name }));
     const want = inputs.some(i => i.id === state.midiIn) ? state.midiIn : 'all';
-    for (const i of inputs) i.onmidimessage = want === 'all' || want === i.id ? e => midi(e.data) : null;
+    for (const i of inputs) i.onmidimessage = want === 'all' || want === i.id ? e => midi(e.data, e.timeStamp) : null;
     state.midiStatus = inputs.length ? `${inputs.length} device${inputs.length > 1 ? 's' : ''}` : 'no devices';
     changed();
   }
@@ -501,7 +503,7 @@ export function createCanvas(els, bridge, saved, onChange) {
   changed();
 
   return {
-    set, run, midi, video: setVideo, newPin: () => set('remotePin', newPin()),
+    set, run, midi, video: setVideo, onMidi: fn => { beamMidi = fn; }, newPin: () => set('remotePin', newPin()),
     dispose() {
       disposed = true;
       resized.disconnect();

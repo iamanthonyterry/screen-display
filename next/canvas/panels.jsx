@@ -1,7 +1,9 @@
 // The controls around the Program picture. They only read the engine's state and call it.
 import { Image, ScrollView, Text, View } from 'react-native';
 import { PENS, WEB_TOOLS, ACTIONS, noteName } from './engine';
+import { phoneName } from '../beam-show';
 import { Button, s } from '../kit';
+import { Beam } from './beam';
 
 const field = t => ({ font: '13px system-ui, sans-serif', color: t.textPrimary, background: t.surface, border: `1px solid ${t.border}`, borderRadius: 8, padding: 6, minWidth: 0 });
 
@@ -53,8 +55,11 @@ function Pens({ c, engine, t }) {
   );
 }
 
-function Outputs({ out, show, setOutput, outputName, t }) {
-  const routes = [['program', 'Program'], ['clean', 'Program without drawing'], ['preview', 'Preview'], ['multiview', 'Multiview'], ...show.sources.map(x => ['source:' + x.id, x.name])];
+// Beam's pictures, offered wherever a source can be chosen.
+export const beamInputs = beam => beam?.running ? [['beam', 'Beam screen'], ...beam.devices.map(m => ['phone:' + m.id, phoneName(m)])] : [];
+
+function Outputs({ out, show, beam, setOutput, outputName, t }) {
+  const routes = [['program', 'Program'], ['clean', 'Program without drawing'], ['preview', 'Preview'], ['multiview', 'Multiview'], ...show.sources.map(x => ['source:' + x.id, x.name]), ...beamInputs(beam)];
   const route = (output, label) => <Pick t={t} label={label} value={show.routes[output]} onChange={ref => window.show.act({ t: 'route', output, ref })} options={routes} />;
   return (
     <>
@@ -118,4 +123,4 @@ function Controls({ c, engine, t }) {
   );
 }
 
-export const TABS = { Pens, Outputs, Remote, Controls };
+export const TABS = { Pens, Outputs, Beam, Remote, Controls };

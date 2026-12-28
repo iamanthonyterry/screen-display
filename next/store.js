@@ -15,6 +15,7 @@ const num = (min, max) => v => typeof v === 'number' && v >= min && v <= max ? v
 const int = (min, max) => v => Number.isInteger(v) && v >= min && v <= max ? v : undefined;
 const bool = v => typeof v === 'boolean' ? v : undefined;
 const color = v => /^#[0-9a-f]{6}$/i.test(v) ? v : undefined;
+const text = max => v => typeof v === 'string' && v.length <= max ? v : undefined;
 const list = item => v => Array.isArray(v) && v.length <= 32 && v.every(x => item(x) !== undefined) ? v : undefined;
 const logo = v => v === '' || (typeof v === 'string' && v.length <= MAX_LOGO && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(v)) ? v : undefined;
 const midiMap = v => {
@@ -41,6 +42,13 @@ const CANVAS = {
   fit: oneOf('contain', 'cover', 'crop', 'fill'), crop: oneOf('left', 'right', 'top', 'bottom', 'center'),
 };
 
+// Beam's join code on the pictures, and whether Beam was left on.
+const BEAM = {
+  on: [bool, false], mode: [oneOf('off', 'corner', 'full'), 'off'], corner: [oneOf('br', 'bl', 'tr', 'tl'), 'br'],
+  size: [oneOf('small', 'medium', 'large'), 'medium'], caption: [text(28), 'Scan to join'], showUrl: [bool, false],
+};
+const cleanBeam = input => Object.fromEntries(Object.entries(BEAM).map(([k, [check, fallback]]) => [k, check(input?.[k]) ?? fallback]));
+
 function cleanProfile(input) {
   return Object.fromEntries(Object.entries(PROFILE).map(([k, [check, fallback]]) => [k, check(input?.[k]) ?? fallback]));
 }
@@ -61,7 +69,7 @@ function fromV1(storage, launcher) {
 }
 
 // show (sources, scenes, routing) is null until main has seeded it from the Canvas settings.
-const fresh = () => ({ version: 1, profile: cleanProfile(), canvas: {}, ndiSize: '1080', imported: false, show: null });
+const fresh = () => ({ version: 1, profile: cleanProfile(), canvas: {}, ndiSize: '1080', imported: false, show: null, beam: cleanBeam() });
 
 // An unreadable file is set aside, never overwritten.
 function load(file) {
@@ -73,7 +81,7 @@ function load(file) {
   try {
     const s = JSON.parse(text);
     if (s?.version !== 1) throw new Error('unknown version');
-    return { version: 1, profile: cleanProfile(s.profile), canvas: cleanCanvas(s.canvas), ndiSize: s.ndiSize, imported: s.imported === true, show: s.show ? cleanShow(s.show) : null };
+    return { version: 1, profile: cleanProfile(s.profile), canvas: cleanCanvas(s.canvas), ndiSize: s.ndiSize, imported: s.imported === true, show: s.show ? cleanShow(s.show) : null, beam: cleanBeam(s.beam) };
   } catch {
     fs.renameSync(file, `${file}.unreadable-${Date.now()}`);
     return fresh();
@@ -103,4 +111,4 @@ function remotePage(html, name) {
   return html.replace(/<svg class="brand-mark"[\s\S]*?<\/svg>/g, '').replace(/Lifepoint Canvas/g, () => safe);
 }
 
-module.exports = { APP_NAME, MAX_LOGO, remotePage, cleanCanvas, cleanProfile, fromV1, load, save, exportProfile, importProfile };
+module.exports = { cleanBeam, APP_NAME, MAX_LOGO, remotePage, cleanCanvas, cleanProfile, fromV1, load, save, exportProfile, importProfile };

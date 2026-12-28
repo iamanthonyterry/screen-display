@@ -23,9 +23,12 @@ function cleanSource(s) {
   return out;
 }
 
+// Beam's pictures need no saved source: a phone's camera ("phone:<id>") and the team and quiz screen ("beam").
+// A phone that is away draws black and comes back by itself.
+const isBeam = v => v === 'beam' || (typeof v === 'string' && /^phone:[a-z0-9.-]{1,64}$/i.test(v));
 // What Preview, Program and each output can point at: a scene, or one source on its own.
-const isTarget = (ref, sources, scenes) => typeof ref === 'string' &&
-  (ref.startsWith('source:') ? sources.some(s => 'source:' + s.id === ref) : scenes.some(s => s.id === ref));
+const isTarget = (ref, sources, scenes) => typeof ref === 'string' && (isBeam(ref) ||
+  (ref.startsWith('source:') ? sources.some(s => 'source:' + s.id === ref) : scenes.some(s => s.id === ref)));
 
 const ROUTES = ['program', 'clean', 'preview', 'multiview'];
 
@@ -35,7 +38,7 @@ function cleanShow(input, canvas = {}) {
   const scenes = (Array.isArray(input?.scenes) ? input.scenes : []).slice(0, 32)
     .filter(s => s && id(s.id)).map(s => ({
       id: s.id, name: str(s.name, 60) || 'Scene', layout: LAYOUTS.includes(s.layout) ? s.layout : 'full',
-      a: known.has(s.a) ? s.a : '', b: known.has(s.b) ? s.b : '',
+      a: known.has(s.a) || isBeam(s.a) ? s.a : '', b: known.has(s.b) || isBeam(s.b) ? s.b : '',
     }));
   // The first start of the switcher shows what Canvas showed.
   if (!scenes.length) {
@@ -48,7 +51,7 @@ function cleanShow(input, canvas = {}) {
   }
   const target = (ref, fallback) => isTarget(ref, sources, scenes) ? ref : fallback;
   const program = target(input?.program, scenes[0].id);
-  const route = r => ROUTES.includes(r) || (typeof r === 'string' && r.startsWith('source:') && isTarget(r, sources, scenes)) ? r : 'program';
+  const route = r => ROUTES.includes(r) || (typeof r === 'string' && (r.startsWith('source:') || isBeam(r)) && isTarget(r, sources, scenes)) ? r : 'program';
   return {
     sources, scenes, program, preview: target(input?.preview, program),
     fadeMs: Number.isInteger(input?.fadeMs) && input.fadeMs >= 100 && input.fadeMs <= 5000 ? input.fadeMs : 500,
@@ -67,9 +70,18 @@ function layers(scene, w, h) {
   return [{ source: a, ...full }];
 }
 
-const sceneFor = (ref, scenes) => ref.startsWith('source:')
-  ? { id: ref, layout: 'full', a: ref.slice(7), b: '' }
+const sceneFor = (ref, scenes) => ref.startsWith('source:') || isBeam(ref)
+  ? { id: ref, layout: 'full', a: isBeam(ref) ? ref : ref.slice(7), b: '' }
   : scenes.find(s => s.id === ref) || { id: '', layout: 'full', a: '', b: '' };
+
+// The source ids a target puts in the picture.
+const sourcesIn = (ref, scenes) => { const s = sceneFor(ref, scenes); return [s.a, s.layout === 'full' ? '' : s.b].filter(Boolean); };
+// Which phones to tell they are on air or next. During a fade both sides are on air.
+function tally(show, from = show.program) {
+  const phones = refs => [...new Set(refs.flatMap(r => sourcesIn(r, show.scenes)).filter(id => id.startsWith('phone:')).map(id => id.slice(6)))];
+  const program = phones([show.program, from]);
+  return { program, preview: phones([show.preview]).filter(id => !program.includes(id)) };
+}
 
 // A transition from one target to another, timed by the clock so a slow frame cannot stretch it.
 function createFade(start) {
@@ -114,4 +126,7 @@ function act(show, a = {}) {
   }
 }
 
-module.exports = { act, LAYOUTS, FITS, CROPS, ROUTES, newId, cleanShow, layers, sceneFor, createFade };
+// The contact sheet of phone pictures: as near square as it can be.
+const sheet = n => { const cols = Math.max(1, Math.ceil(Math.sqrt(n))); return { cols, rows: Math.max(1, Math.ceil(n / cols)) }; };
+
+module.exports = { sheet, act, isBeam, sourcesIn, tally, LAYOUTS, FITS, CROPS, ROUTES, newId, cleanShow, layers, sceneFor, createFade };

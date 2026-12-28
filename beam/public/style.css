@@ -731,3 +731,7 @@ body.out video { display: block; width: 100vw; height: 100vh; object-fit: contai
   .stage { overflow: visible; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 }
+
+.tally { position: fixed; z-index: 30; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); padding: 6px 18px; border-radius: 999px; background: #15803d; color: #fff; font-weight: 800; letter-spacing: 0.08em; pointer-events: none; }
+.tally.live { background: #dc2626; }
+.tally[hidden] { display: none; }

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { LAYOUTS } from '../switcher';
-import { Pick, Input, Head, Note } from './panels';
+import { Pick, Input, Head, Note, beamInputs } from './panels';
 import { Button, s } from '../kit';
 
 const TALLY = { program: '#ef4444', preview: '#22c55e' };
@@ -24,11 +24,12 @@ export function SceneBar({ show, t }) {
   );
 }
 
-function SceneEditor({ show, t }) {
+function SceneEditor({ show, beam, t }) {
   const scene = show.scenes.find(x => x.id === show.preview);
   if (!scene) return <Note t={t}>Preview is showing one source.</Note>;
   const change = patch => window.show.act({ t: 'scene', scene: { id: scene.id, ...patch } });
-  const sources = [['', 'Nothing'], ...show.sources.map(x => [x.id, x.name])];
+  const sources = [['', 'Nothing'], ...show.sources.map(x => [x.id, x.name]), ...beamInputs(beam)];
+  for (const id of [scene.a, scene.b]) if (id && !sources.some(o => o[0] === id)) sources.push([id, id === 'beam' ? 'Beam screen' : 'Phone (not connected)']);
   return (
     <>
       <Input t={t} label="Name" key={scene.id + scene.name} defaultValue={scene.name} onBlur={e => change({ name: e.target.value })} />
@@ -91,7 +92,7 @@ function SourceRow({ source, state, choices, t }) {
   );
 }
 
-export function Library({ show, out, t }) {
+export function Library({ show, out, beam, t }) {
   const cameras = useCameras();
   const [screens, setScreens] = useState([]);
   const ndi = (out?.ndiSources || []).map(n => [n, n]);
@@ -102,7 +103,7 @@ export function Library({ show, out, t }) {
   return (
     <>
       <Head t={t}>Scene in Preview</Head>
-      <SceneEditor show={show} t={t} />
+      <SceneEditor show={show} beam={beam} t={t} />
       <Head t={t}>Sources</Head>
       {show.sources.map(x => <SourceRow key={x.id} source={x} state={out?.sources?.[x.id]} choices={choices[x.type] || []} t={t} />)}
       <Pick t={t} label="Add a source" value="" onChange={v => {

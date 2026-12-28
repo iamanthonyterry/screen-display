@@ -72,6 +72,13 @@ const LOCAL_HOSTNAMES = new Set(['localhost', os.hostname().toLowerCase(), `${os
 
 const CLIENTS = new Map(); // id -> { id, ua, platform, caps, res|null, seen, index, name, group }
 const CONSOLES = new Set(); // open console event streams
+// Screen Display 2.0 takes the phone video itself. While it listens, no dashboard gets offers,
+// so a second one cannot take the pictures away.
+const VIDEO_TAKERS = new Set();
+const tally = { program: new Set(), preview: new Set() };
+const tallyFor = (id) => (tally.program.has(id) ? 'tallyProgram' : tally.preview.has(id) ? 'tallyPreview' : 'tallyOff');
+// The organization's name on the phone pages. The certificate names are left as installed.
+const BRAND = String(process.env.BEAM_BRAND || '').slice(0, 60);
 
 // ---------- host PIN ----------
 // Other devices need the host PIN to control the show. The PIN is kept as a salted
@@ -1015,8 +1022,12 @@ const MIME = {
 
 async function serveFile(res, filePath) {
   try {
-    const buf = await readFile(filePath);
+    let buf = await readFile(filePath);
     const ext = path.extname(filePath).toLowerCase();
+    if (BRAND && ext === '.html') {
+      const safe = BRAND.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+      buf = buf.toString('utf8').replace(/<svg class="brand-mark"[\s\S]*?<\/svg>/g, '').replace(/Lifepoint Beam(?! Test CA| Local Test)/g, () => safe);
+    }
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(buf);
   } catch {
@@ -1220,7 +1231,8 @@ async function handle(req, res, scheme) {
       sseSend(res, 'mode', { mode: beam.mode });
       sseSend(res, 'teams', teamsState());
       sseSend(res, 'quiz', quizConsoleState());
-      req.on('close', () => CONSOLES.delete(res));
+      if (url.searchParams.get('video') === '1') VIDEO_TAKERS.add(res);
+      req.on('close', () => { CONSOLES.delete(res); VIDEO_TAKERS.delete(res); });
       return;
     }
     const id = (url.searchParams.get('id') || '').slice(0, 64);
@@ -1244,6 +1256,7 @@ async function handle(req, res, scheme) {
     sseSend(res, 'command', { action: 'color', color: settings.color });
     sseSend(res, 'command', { action: 'quality', quality: settings.quality });
     sendModeToPhone(entry);
+    sendToPhone(entry, { action: tallyFor(id) });
     if (dealt) pushTeams();
     queueState();
     req.on('close', () => {
@@ -1281,7 +1294,9 @@ async function handle(req, res, scheme) {
     // offerId lets the phone drop an answer for an offer it already replaced.
     const offerId = String(body.offerId || '').slice(0, 32);
     if (body.kind === 'offer') {
-      toConsoles('offer', { id, sdp: body.sdp, offerId });
+      const offer = { id, sdp: body.sdp, offerId };
+      if (VIDEO_TAKERS.size) for (const res of VIDEO_TAKERS) sseSend(res, 'offer', offer);
+      else toConsoles('offer', offer);
     } else if (body.kind === 'answer') {
       const entry = CLIENTS.get(id);
       if (entry?.res) sseSend(entry.res, 'answer', { sdp: body.sdp, offerId });
@@ -1653,6 +1668,15 @@ async function handle(req, res, scheme) {
     for (const entry of CLIENTS.values()) {
       if (entry.res) sseSend(entry.res, 'command', { action: 'stopBeats' });
     }
+    return json(res, 200, { ok: true });
+  }
+
+  // Which phones are on air or next. Kept, so a phone that reconnects is told again.
+  if (route === '/api/tally' && req.method === 'POST') {
+    const body = await readBody(req);
+    const before = new Map([...CLIENTS.keys()].map((id) => [id, tallyFor(id)]));
+    for (const key of ['program', 'preview']) tally[key] = new Set((Array.isArray(body[key]) ? body[key] : []).map(String).slice(0, 32));
+    for (const [id, entry] of CLIENTS) if (tallyFor(id) !== before.get(id)) sendToPhone(entry, { action: tallyFor(id) });
     return json(res, 200, { ok: true });
   }
 

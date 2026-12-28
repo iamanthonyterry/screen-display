@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AppRegistry, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { createCanvas, PENS } from './canvas/engine';
 import { DrawingArea, Pick, TABS } from './canvas/panels';
 import { Library, SceneBar } from './canvas/switcher';
 import { watchMonitors } from './monitors';
+import { createBeat } from './beam-show';
+import { sheet } from './switcher';
 import { Button, s as kit, sans, title } from './kit';
 import tokens from './tokens';
 
@@ -19,17 +21,32 @@ function Monitor({ stream, label }) {
   return <video ref={el} aria-label={label} autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />;
 }
 
-// Preview or multiview, with the two ways to put Preview on Program.
-function Below({ streams, show, dark }) {
-  const [multi, setMulti] = useState(false);
+// A press on the phone sheet puts that camera in Preview. The picture is 16:9 inside its box.
+function pickPhone(e, ids) {
+  const box = e.currentTarget.getBoundingClientRect();
+  const w = Math.min(box.width, box.height * 16 / 9), h = w * 9 / 16;
+  const x = (e.clientX - box.x - (box.width - w) / 2) / w, y = (e.clientY - box.y - (box.height - h) / 2) / h;
+  if (x < 0 || x >= 1 || y < 0 || y >= 1) return;
+  const { cols, rows } = sheet(ids.length), id = ids[Math.floor(y * rows) * cols + Math.floor(x * cols)];
+  if (id) window.show.act({ t: 'preview', ref: 'phone:' + id });
+}
+
+// Preview, multiview or the phones, with the two ways to put Preview on Program.
+function Below({ streams, show, phones, dark }) {
+  const [view, setView] = useState('preview');
+  const shown = view === 'phones' && !phones ? 'preview' : view;
+  // the phone sheet is drawn only while someone looks at it
+  useEffect(() => { window.show.beamView(shown === 'phones'); }, [shown]);
+  const names = { preview: 'Preview', multiview: 'Multiview', phones: 'Phones' };
   return (
     <View style={st.below}>
       <View style={st.preview}>
         <View style={kit.line}>
-          <Button label="Preview" on={!multi} onPress={() => setMulti(false)} t={dark} />
-          <Button label="Multiview" on={multi} onPress={() => setMulti(true)} t={dark} />
+          {Object.entries(names).filter(([v]) => v !== 'phones' || phones).map(([v, label]) => <Button key={v} label={label} on={shown === v} onPress={() => setView(v)} t={dark} />)}
         </View>
-        <div style={{ flex: 1, minHeight: 0 }}><Monitor label={multi ? 'Multiview' : 'Preview'} stream={multi ? streams.multiview : streams.preview} /></div>
+        <div style={{ flex: 1, minHeight: 0, cursor: shown === 'phones' ? 'pointer' : undefined }} onClick={shown === 'phones' ? e => pickPhone(e, phones) : undefined}>
+          <Monitor label={names[shown]} stream={streams[shown]} />
+        </div>
       </View>
       <View style={st.take}>
         <Button label="Cut" onPress={() => window.show.act({ t: 'cut' })} t={dark} />
@@ -138,6 +155,10 @@ function App() {
   const [show, setShow] = useState(null);
   const [streams, setStreams] = useState({});
   const els = useRef({}), engine = useRef(null);
+  const [beam, setBeam] = useState(null);
+  const [, redraw] = useReducer(n => n + 1, 0);
+  const beat = useMemo(() => createBeat({ request: (route, body) => window.show.beamRequest(route, body), onChange: redraw }), []);
+  useEffect(() => { window.show.beam().then(setBeam); window.show.onBeam(setBeam); }, []);
   const fail = e => setError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
   const run = action => action().then(next => { setData(next); setError(''); }).catch(fail);
   useEffect(() => { run(window.show.state); }, []);
@@ -149,6 +170,7 @@ function App() {
       if (gone) return;
       engine.current = createCanvas(els.current, window.show, saved, setCanvas);
       window.engine = engine.current; // for the app's own test
+      engine.current.onMidi(beat.midi);
       window.show.switcher().then(setShow);
       window.show.onSwitcher(setShow);
       stopWatching = watchMonitors(window.show, (name, stream) => {
@@ -183,18 +205,18 @@ function App() {
       <View style={st.body}>
         <View style={panel}>
           <ScrollView contentContainerStyle={kit.stack}>
-            {show ? <Library show={show} out={out} t={t} /> : null}
+            {show ? <Library show={show} out={out} beam={beam} t={t} /> : null}
             {c ? <DrawingArea c={c} engine={engine.current} t={t} /> : null}
           </ScrollView>
         </View>
         <Stage els={els} c={c} engine={engine.current} dark={dark}>
-          {show ? <><SceneBar show={show} t={dark} /><Below streams={streams} show={show} dark={dark} /></> : null}
+          {show ? <><SceneBar show={show} t={dark} /><Below streams={streams} show={show} phones={beam?.running ? out?.sheet || [] : null} dark={dark} /></> : null}
         </Stage>
         <View style={panel}>
           <View style={kit.row}>{Object.keys(TABS).map(name => <Button key={name} label={name} on={tab === name} onPress={() => setTab(name)} t={t} />)}</View>
           {tab === 'Settings' ? <Settings data={data} run={run} t={t} /> : (
             <ScrollView contentContainerStyle={kit.stack}>
-              {c && out && show ? <Tab show={show} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} t={t} /> : null}
+              {c && out && show ? <Tab show={show} beam={beam} beat={beat} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} t={t} /> : null}
             </ScrollView>
           )}
         </View>

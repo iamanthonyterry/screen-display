@@ -5,7 +5,7 @@ const path = require('path');
 const NDI_SIZES = { '720': [1280, 720], '1080': [1920, 1080], '4k': [3840, 2160] };
 
 // config(): the saved side of what the mixer needs. The rest (which outputs are on) lives here.
-function createOutputs({ config, onReady, onStatus, onSignal }) {
+function createOutputs({ config, onReady, onStatus, onSignal, onBeam }) {
   const want = { display: '', ndi: false, syphon: false };
   let mixer = null, output = null, status = { sources: {}, errors: {}, ndi: null }, ndiSources = [], error = '', closing = false, crashes = 0, seen = '';
 
@@ -82,10 +82,12 @@ function createOutputs({ config, onReady, onStatus, onSignal }) {
     },
     ink: m => send('mixer:ink', m),
     signal: m => send('mixer:signal', m),
+    beam: m => send('mixer:beam', m),
     fromMixer(sender, channel, payload) {
       if (!mixer || mixer.isDestroyed() || sender !== mixer.webContents) return;
       if (channel === 'mixer:ready') { push(); onReady(); }
       else if (channel === 'mixer:signal') onSignal(payload);
+      else if (channel === 'mixer:beam') onBeam(payload);
       else if (channel === 'mixer:ndi-sources') { ndiSources = payload; report(); }
       else if (channel === 'mixer:status') {
         if (payload.fatal) error = payload.fatal; else status = payload;
@@ -99,7 +101,7 @@ function createOutputs({ config, onReady, onStatus, onSignal }) {
     status() {
       const primary = screen.getPrimaryDisplay().id;
       return {
-        ...want, ndiStatus: want.ndi ? status.ndi : null, sources: status.sources, ndiSources,
+        ...want, ndiStatus: want.ndi ? status.ndi : null, sources: status.sources, ndiSources, phones: status.phones || {}, sheet: status.sheet || [],
         errors: [error, ...Object.values(status.errors || {})].filter(Boolean),
         displays: screen.getAllDisplays().map((d, i) => ({ id: String(d.id), label: `Display ${i + 1}${d.id === primary ? ' (main)' : ''}: ${d.bounds.width}×${d.bounds.height}` })),
       };

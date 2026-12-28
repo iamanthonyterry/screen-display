@@ -584,6 +584,12 @@ function listen() {
       applyClock(msg);
     }
     if (msg.action === 'flashNow') flashNow(msg);
+    if (msg.action.startsWith('tally')) {
+      const el = document.getElementById('tally');
+      el.hidden = msg.action === 'tallyOff';
+      el.textContent = msg.action === 'tallyProgram' ? 'ON AIR' : 'NEXT';
+      el.classList.toggle('live', msg.action === 'tallyProgram');
+    }
     if (msg.action === 'lightMode') {
       conf.lightMode = msg.mode === 'screen' ? 'screen' : 'auto';
       await applySettings();
