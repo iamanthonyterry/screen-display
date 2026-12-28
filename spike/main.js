@@ -8,7 +8,7 @@ const path = require('path');
 const arg = (name, fallback) => (process.argv.find(a => a.startsWith(`--${name}=`)) || '').split('=')[1] || fallback;
 const config = {
   measure: process.argv.includes('--measure'),
-  minutes: Number(arg('minutes', 30)),
+  minutes: Number(arg('minutes', 30)) || 30,
   size: arg('size', '1080') === '2160' ? 2160 : 1080,
   fakeCamera: process.argv.includes('--fake-camera'),
 };
