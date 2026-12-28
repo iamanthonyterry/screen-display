@@ -1,0 +1,25 @@
+{
+  "name": "sd-spike",
+  "private": true,
+  "description": "Phase 0: React Native (web) in Electron, camera + NDI + ink to a display and two NDI outputs",
+  "main": "main.js",
+  "scripts": {
+    "build": "esbuild app.jsx --bundle --outfile=dist/app.js --alias:react-native=react-native-web --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --define:__DEV__=false",
+    "start": "pnpm run build && electron main.js",
+    "measure": "pnpm run build && electron main.js --measure",
+    "test": "node --test stamp.test.js"
+  },
+  "dependencies": {
+    "react": "^19",
+    "react-dom": "^19",
+    "react-native-web": "^0.21"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
