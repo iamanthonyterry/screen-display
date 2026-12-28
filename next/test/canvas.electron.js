@@ -20,11 +20,12 @@ const until = async (what, fn, ms = 15000) => {
 };
 const probe = (name, seconds) => new Promise((resolve, reject) => {
   // plain Node: a separate program, like a receiver on the network
-  const child = spawn(process.env.npm_node_execpath || 'node', [path.join(__dirname, 'ndi-probe.js'), name, String(seconds)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn('node', [path.join(__dirname, 'ndi-probe.js'), name, String(seconds)], { stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   child.stdout.on('data', d => { out += d; });
   const kill = setTimeout(() => child.kill(), (seconds + 30) * 1000);
-  child.on('close', () => { clearTimeout(kill); try { resolve(JSON.parse(out)); } catch { reject(new Error('the NDI probe said nothing')); } });
+  child.on('error', e => reject(new Error(`could not start the NDI probe: ${e.message}`)));
+  child.on('close', (code, signal) => { clearTimeout(kill); try { resolve(JSON.parse(out.trim().split('\n').pop())); } catch { reject(new Error(`the NDI probe said nothing (exit ${code || signal}) ${out.slice(-200)}`)); } });
 });
 
 const phone = (port, pin) => new Promise(resolve => {

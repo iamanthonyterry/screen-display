@@ -5,7 +5,7 @@ function fitRect(vw, vh, w, h, fit, crop) {
   if (fit === 'fill') return { x: 0, y: 0, w, h };
   const k = fit === 'contain' ? Math.min(w / vw, h / vh) : Math.max(w / vw, h / vh);
   const [ax, ay] = fit === 'crop' ? ALIGN[crop] || ALIGN.center : ALIGN.center;
-  return { x: (w - vw * k) * ax, y: (h - vh * k) * ay, w: vw * k, h: vh * k };
+  return { x: (w - vw * k) * ax + 0, y: (h - vh * k) * ay + 0, w: vw * k, h: vh * k };
 }
 
 module.exports = { fitRect };
