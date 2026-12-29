@@ -40,3 +40,6 @@ section > .hint { margin-top: 10px; }
 .checks { display: flex; gap: 18px; margin: 4px 0 8px; }
 .checks label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 .status { min-height: 1.4em; color: var(--text); font-size: 13px; margin: 4px 0 0; }
+
+.keyRow { display: inline-flex; align-items: center; gap: 8px; }
+.keyRow code { font: 600 15px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; user-select: all; -webkit-user-select: all; }

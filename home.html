@@ -74,6 +74,25 @@
         <p class="hint">Beam sends its program feed to NDI and Syphon while the Beam window is open. Screen windows and the join QR code are in the Beam window.</p>
       </div>
     </section>
+
+    <section>
+      <h2>Canopy</h2>
+      <div class="outBlock">
+        <div class="checks">
+          <label><input type="checkbox" id="controlOn"> Let Canopy control this app</label>
+        </div>
+        <div id="controlInfo" hidden>
+          <label class="field">Pairing key
+            <span class="keyRow"><code id="controlKey">—</code> <button id="controlNewKey">New key</button></span>
+          </label>
+          <label class="field">Port
+            <input id="controlPort" type="number" min="1024" max="65535">
+          </label>
+          <p class="status" id="controlStatus"></p>
+        </div>
+        <p class="hint">Canopy on this Mac or another computer on the same network can change pens and the drawing, send notes to the remote, switch outputs, run Beam and show a preview. In Canopy, open Settings, Integrations, Screen Display and enter this key. A new key disconnects Canopy until it has the new one.</p>
+      </div>
+    </section>
   </main>
 
   <script src="home.js"></script>

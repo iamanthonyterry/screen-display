@@ -13,7 +13,7 @@
     "release:mac": "electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
     "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam",
-    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs",
+    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs test/control-protocol.test.cjs test/control-server.test.cjs",
     "test:app": "electron test/app.electron.cjs",
     "test:beam": "electron beam/test/beam.test.cjs"
   },
@@ -34,6 +34,8 @@
       "output.html",
       "remote.html",
       "remote-server.js",
+      "control-server.js",
+      "control-protocol.js",
       "syphon.js",
       "ndi.js",
       "build/icon.png",

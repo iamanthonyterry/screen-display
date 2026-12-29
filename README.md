@@ -44,6 +44,7 @@ GitHub Actions runs the tests, builds both apps, and publishes the release only 
 | `home.*` | Home page |
 | `canvas.*`, `output.html` | Canvas and the picture it sends out |
 | `remote-server.js`, `remote.html` | Canvas web remote (port 8787) |
+| `control-server.js`, `control-protocol.js` | Canopy control (port 8791), described in `docs/canopy-control.md` |
 | `ndi.js`, `syphon.js` | Video outputs |
 | `beam/server.mjs`, `beam/public/` | Beam server (ports 8080 and 8443) and its pages |
 | `scripts/` | Setup, local start and packaging |

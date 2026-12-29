@@ -5,7 +5,10 @@ const crypto = require('crypto');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const remote = require('./remote-server');
+const control = require('./control-server');
+const controlProtocol = require('./control-protocol');
 const qrcode = require('qrcode-generator');
 const syphon = require('./syphon');
 const ndi = require('./ndi');
@@ -58,6 +61,7 @@ let ndiSizeKey = '1080'; // shared NDI size for Canvas and Beam
 let canvasTarget = ''; // '', 'window', a display id, 'ndi' or 'syphon'
 let canvasNote = '';
 let canvasError = '';
+let canvasWanted = ''; // the output last asked for, from the home page or Canopy; '' is off
 let publishTimer = null;
 
 const send = (w, ch, ...a) => { if (w && !w.isDestroyed()) w.webContents.send(ch, ...a); };
@@ -68,16 +72,25 @@ const isLocalBeam = url => url === `http://127.0.0.1:${BEAM_HTTP_PORT}` ||
 
 // ---------- saved launcher settings ----------
 function settingsFile() { return path.join(app.getPath('userData'), 'launcher.json'); }
+// Canopy control: off until someone turns it on, with a pairing key made on first run.
+const controlSettings = { on: false, port: controlProtocol.DEFAULT_PORT, key: '' };
 function loadSettings() {
   try {
     const saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
     if (saved && NDI_SIZES[saved.ndiSize]) ndiSizeKey = saved.ndiSize;
+    if (saved && saved.control && typeof saved.control === 'object') {
+      const c = saved.control;
+      controlSettings.on = c.on === true;
+      if (Number.isInteger(c.port) && c.port >= 1024 && c.port <= 65535) controlSettings.port = c.port;
+      if (controlProtocol.isKey(c.key)) controlSettings.key = controlProtocol.normalizeKey(c.key);
+    }
   } catch { /* first run */ }
+  if (!controlSettings.key) { controlSettings.key = controlProtocol.newKey(); saveSettings(); }
 }
 function saveSettings() {
   try {
     fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-    fs.writeFileSync(settingsFile(), JSON.stringify({ ndiSize: ndiSizeKey }, null, 2));
+    fs.writeFileSync(settingsFile(), JSON.stringify({ ndiSize: ndiSizeKey, control: { ...controlSettings } }, null, 2));
   } catch { /* settings still work for this run */ }
 }
 
@@ -154,11 +167,16 @@ function createCanvasWindow() {
   });
   canvasWin.on('closed', () => {
     stopCanvasOutput();
-    closeOutput(); closeSyphon(); closeNdi();
+    closeOutput(); closeSyphon(); closeNdi(); closePreview();
     canvasWin = null;
+    canvasWanted = '';
+    canvasControl.reset();
     sendState();
+    pushControlStatus();
   });
+  canvasControl.reset();
   sendState();
+  pushControlStatus();
   return canvasWin;
 }
 
@@ -215,6 +233,7 @@ function openOutput(target) {
     if (canvasTarget === target) {
       canvasTarget = ''; canvasNote = ''; canvasError = '';
       sendState();
+      pushControlStatus();
     }
   });
   return { ok: true };
@@ -326,7 +345,13 @@ function stopCanvasOutput() {
 // One change at a time: NDI takes a moment to start, and Canvas can close meanwhile.
 let canvasOutputJob = Promise.resolve();
 function setCanvasOutput(target) {
-  const job = canvasOutputJob.then(() => changeCanvasOutput(target));
+  const job = canvasOutputJob.then(async () => {
+    const r = await changeCanvasOutput(target);
+    // What was asked for and worked is what should stay on. Canopy reports it as lost if it stops.
+    canvasWanted = r.ok ? canvasTarget : '';
+    pushControlStatus();
+    return r;
+  });
   canvasOutputJob = job.catch(() => {});
   return job;
 }
@@ -384,11 +409,13 @@ ipcMain.on('output:msg', (e, m) => {
   send(outWin, 'output:msg', m);
   send(synWin, 'output:msg', m);
   send(ndiWin, 'output:msg', m);
+  send(prevWin, 'output:msg', m);
 });
 // An output window finished loading: Canvas replies with a full state snapshot.
 ipcMain.on('output:ready', e => {
   if (ndiWin && e.sender === ndiWin.webContents) send(ndiWin, 'output:msg', { t: 'ndiFrame' });
-  if ((outWin && e.sender === outWin.webContents) || (synWin && e.sender === synWin.webContents) || (ndiWin && e.sender === ndiWin.webContents)) {
+  if ((outWin && e.sender === outWin.webContents) || (synWin && e.sender === synWin.webContents) ||
+      (ndiWin && e.sender === ndiWin.webContents) || (prevWin && e.sender === prevWin.webContents)) {
     send(canvasWin, 'output:ready');
   }
 });
@@ -560,7 +587,9 @@ function createBeamWindow() {
   beamWin.loadURL(BEAM_CONSOLE_URL);
   beamWin.on('closed', () => {
     beamWin = null;
+    beamInfo = null;
     sendState();
+    pushControlStatus();
   });
   return beamWin;
 }
@@ -593,7 +622,8 @@ function restartBeamServer() {
   });
 }
 
-async function openBeamWindow() {
+// quiet: asked from the network, where nobody may be at this computer to close an error box.
+async function openBeamWindow({ quiet = false } = {}) {
   if (beamWin) { createBeamWindow(); return { ok: true }; }
   const support = beamSupport();
   if (!support.ok) return { ok: false, error: support.reason };
@@ -601,12 +631,13 @@ async function openBeamWindow() {
     beamOpening = (async () => {
       const r = await ensureBeamServer();
       if (!r.ok) {
-        if (process.platform !== 'win32') dialog.showErrorBox('Lifepoint Screen Display — Beam', r.error);
+        if (process.platform !== 'win32' && !quiet) dialog.showErrorBox('Lifepoint Screen Display — Beam', r.error);
         return r;
       }
       await session.defaultSession.cookies.set({ url: BEAM_CONSOLE_URL, name: 'beam_host', value: beamAppToken, httpOnly: true, sameSite: 'lax' });
       createBeamWindow();
       sendState();
+      pushControlStatus();
       return { ok: true };
     })().finally(() => { beamOpening = null; });
   }
@@ -615,11 +646,11 @@ async function openBeamWindow() {
 
 // Main process -> Beam server API (outputs and status). This uses
 // the Beam window's host cookie, so a host PIN does not block it.
-async function beamApi(method, pathname) {
+async function beamApi(method, pathname, payload) {
   const [host] = await session.defaultSession.cookies.get({ url: BEAM_CONSOLE_URL, name: 'beam_host' });
   const headers = host ? { Cookie: `beam_host=${host.value}` } : {};
   return new Promise(resolve => {
-    const body = method === 'POST' ? '{}' : '';
+    const body = method === 'POST' ? JSON.stringify(payload || {}) : '';
     const req = http.request({
       host: '127.0.0.1', port: BEAM_HTTP_PORT, path: pathname, method,
       headers: method === 'POST' ? { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : headers,
@@ -679,8 +710,9 @@ ipcMain.handle('launcher:close-beam', () => new Promise(resolve => {
 ipcMain.handle('launcher:displays', () => listDisplays());
 ipcMain.handle('launcher:status', () => getStatus());
 ipcMain.handle('launcher:set-canvas-output', (_e, target) => setCanvasOutput(target));
-ipcMain.handle('launcher:set-ndi-size', async (_e, key) => {
+async function setNdiSize(key) {
   if (!NDI_SIZES[key]) return { ok: false, error: 'Bad NDI size' };
+  if (key === ndiSizeKey) return { ok: true, ndiSize: ndiSizeKey, already: true };
   ndiSizeKey = key;
   saveSettings();
   send(beamWin, 'beam:ndi-size', ndiSizeKey);
@@ -688,14 +720,372 @@ ipcMain.handle('launcher:set-ndi-size', async (_e, key) => {
     stopCanvasOutput();
     await setCanvasOutput('ndi');
   }
+  pushControlStatus();
   return { ok: true, ndiSize: ndiSizeKey };
-});
-ipcMain.handle('launcher:set-beam-output', async (_e, kind, on) => {
+}
+ipcMain.handle('launcher:set-ndi-size', (_e, key) => setNdiSize(key));
+async function setBeamOutput(kind, on) {
   if (kind !== 'ndi' && kind !== 'syphon') return { ok: false, error: 'Unknown output' };
   if (!beamWin) return { ok: false, error: 'Open Beam first' };
   const r = await beamApi('POST', `/api/${kind}/${on ? 'start' : 'stop'}`);
   if (r && r.error === 'locked') return { ok: false, error: 'Unlock the Beam window first' };
+  pushControlStatus();
   return r;
+}
+ipcMain.handle('launcher:set-beam-output', (_e, kind, on) => setBeamOutput(kind, on));
+
+// ---------- Canopy control (control-server.js, docs/canopy-control.md) ----------
+// Canopy, or another show controller with the pairing key, reads the status below, gets events and a
+// preview picture, and sends commands. Canvas commands go to the Canvas window, which answers each one.
+let controlError = '';
+let controlStatus = null; // the last status sent, for working out events
+let controlPushing = false;
+let controlPushAgain = false;
+let controlTimer = null;
+let controlTick = null;
+let beamInfo = null; // Beam's own status, read while Canopy is connected and Beam is open
+let beamInfoAt = 0;
+let bonjour = null;
+let computerNameCache = '';
+
+function computerName() {
+  if (computerNameCache) return computerNameCache;
+  let name = '';
+  if (process.platform === 'darwin') {
+    try { name = spawnSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 1000 }).stdout.trim(); } catch { /* use the host name */ }
+  }
+  computerNameCache = (name || os.hostname().replace(/\.local$/, '') || 'Screen Display').slice(0, 60);
+  return computerNameCache;
+}
+
+// The Canvas window's side: it reports its state and answers commands by id.
+const canvasControl = {
+  state: null,
+  ready: false,
+  waiters: [],
+  pending: new Map(),
+  seq: 0,
+  reset() {
+    this.state = null;
+    this.ready = false;
+    for (const p of this.pending.values()) p.resolve({ ok: false, error: 'Canvas was closed' });
+    this.pending.clear();
+  },
+  whenReady(ms) {
+    if (this.ready) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const done = v => { clearTimeout(t); this.waiters = this.waiters.filter(w => w !== done); resolve(v); };
+      const t = setTimeout(() => done(false), ms);
+      this.waiters.push(done);
+    });
+  },
+  async call(cmd) {
+    const win = canvasWin;
+    if (!win) return { ok: false, error: 'Open Canvas first' };
+    if (!(await this.whenReady(8000)) || canvasWin !== win) return { ok: false, error: 'Canvas is not ready' };
+    const id = ++this.seq;
+    return new Promise(resolve => {
+      const t = setTimeout(() => { this.pending.delete(id); resolve({ ok: false, error: 'Canvas did not answer' }); }, 4000);
+      this.pending.set(id, { resolve: r => { clearTimeout(t); resolve(r); } });
+      send(win, 'control:cmd', id, cmd);
+    });
+  },
+};
+
+ipcMain.on('control:canvas-ready', e => {
+  if (!canvasWin || e.sender !== canvasWin.webContents) return;
+  canvasControl.ready = true;
+  for (const w of [...canvasControl.waiters]) w(true);
+});
+ipcMain.on('control:canvas-state', (e, st) => {
+  if (!canvasWin || e.sender !== canvasWin.webContents || !st || typeof st !== 'object') return;
+  canvasControl.state = st;
+  pushControlStatus();
+});
+ipcMain.on('control:canvas-event', (e, name, detail) => {
+  if (!canvasWin || e.sender !== canvasWin.webContents || typeof name !== 'string') return;
+  control.sendEvent(name.slice(0, 40), detail && typeof detail === 'object' ? detail : undefined);
+});
+ipcMain.on('control:canvas-result', (e, id, r) => {
+  if (!canvasWin || e.sender !== canvasWin.webContents) return;
+  const p = canvasControl.pending.get(id);
+  if (!p) return;
+  canvasControl.pending.delete(id);
+  p.resolve(r && typeof r === 'object' ? r : { ok: false, error: 'No answer' });
+});
+
+async function refreshBeamInfo(force) {
+  if (!beamWin) { beamInfo = null; return; }
+  if (!force && Date.now() - beamInfoAt < 2000) return;
+  beamInfoAt = Date.now();
+  const [info, n, s] = await Promise.all([beamApi('GET', '/api/info'), beamApi('GET', '/api/ndi'), beamApi('GET', '/api/syphon')]);
+  if (!beamWin) { beamInfo = null; return; }
+  beamInfo = {
+    mode: info && info.mode, color: info && info.settings && info.settings.color,
+    phones: info && Number.isInteger(info.phones) ? info.phones : null,
+    joinUrl: (info && info.joinUrl) || '', locked: Boolean(info && info.locked),
+    ndi: n && (n.on !== undefined || n.available !== undefined) ? { on: Boolean(n.on), available: n.available !== false, name: n.name || '' } : null,
+    syphon: s && (s.on !== undefined || s.available !== undefined) ? { on: Boolean(s.on), available: s.available !== false, name: s.name || '' } : null,
+  };
+}
+
+let availCache = null;
+let availAt = 0;
+async function outputAvailability() {
+  if (availCache && Date.now() - availAt < 30000) return availCache;
+  const sy = syphon.available();
+  const nd = await ndi.available();
+  availCache = { ndi: nd.ok, syphon: sy.ok && process.platform === 'darwin' };
+  availAt = Date.now();
+  return availCache;
+}
+
+async function buildControlStatus() {
+  if (canvasTarget === 'syphon' || canvasTarget === 'ndi') updateCanvasNote();
+  await refreshBeamInfo(false);
+  const support = beamSupport();
+  const b = beamInfo || {};
+  const displays = listDisplays();
+  const targetLabel = t => !t ? 'Off' : t === 'window' ? 'Window' : t === 'ndi' ? 'NDI' : t === 'syphon' ? 'Syphon'
+    : (displays.find(d => d.id === t) || { label: 'Display' }).label;
+  return {
+    protocol: controlProtocol.PROTOCOL,
+    app: { name: APP_NAME, version: app.getVersion(), platform: process.platform, computer: computerName() },
+    canvas: canvasWin ? { open: true, ready: Boolean(canvasControl.state), ...(canvasControl.state || {}) } : { open: false },
+    output: {
+      target: canvasTarget, label: targetLabel(canvasTarget), wanted: canvasWanted, note: canvasNote, error: canvasError,
+      ndiSize: ndiSizeKey, displays, available: await outputAvailability(),
+    },
+    beam: {
+      available: support.ok, reason: support.reason, open: Boolean(beamWin),
+      ...(beamWin ? {
+        mode: b.mode || '', color: b.color || '', phones: b.phones, joinUrl: b.joinUrl || '', locked: Boolean(b.locked),
+        ndi: b.ndi, syphon: b.syphon,
+      } : {}),
+    },
+    clients: control.clients().map(c => ({ name: c.name, app: c.app })),
+  };
+}
+
+// Sends the status when it changed, and the events the change makes. One at a time; a change while one
+// is being built is picked up straight after.
+async function pushControlStatus() {
+  if (!control.running()) return;
+  clearTimeout(controlTimer);
+  controlTimer = setTimeout(async () => {
+    if (controlPushing) { controlPushAgain = true; return; }
+    controlPushing = true;
+    try {
+      do {
+        controlPushAgain = false;
+        if (!control.clients().length) { controlStatus = null; break; }
+        const next = await buildControlStatus();
+        const sig = JSON.stringify(next);
+        if (controlStatus && JSON.stringify(controlStatus) === sig) continue;
+        for (const ev of controlProtocol.statusEvents(controlStatus, next)) control.sendEvent(ev.name, ev.detail);
+        controlStatus = next;
+        control.sendStatus(next);
+      } while (controlPushAgain);
+    } finally {
+      controlPushing = false;
+    }
+  }, 80);
+}
+
+// ----- preview: the Canvas output, rendered small offscreen, as JPEG while a client asks for it -----
+let prevWin = null;
+let prevSize = null;
+
+function closePreview() {
+  const w = prevWin;
+  prevWin = null; prevSize = null;
+  if (w && !w.isDestroyed()) w.destroy();
+}
+
+function syncPreview() {
+  const want = control.running() && canvasWin ? control.previewWanted() : null;
+  if (!want) { closePreview(); return; }
+  const aspect = viewSize.w > 0 && viewSize.h > 0 ? viewSize.h / viewSize.w : 9 / 16;
+  const w = want.width, h = Math.max(90, Math.min(960, Math.round(want.width * aspect / 2) * 2));
+  if (prevWin && !prevWin.isDestroyed()) {
+    if (!prevSize || prevSize.w !== w || prevSize.h !== h) { prevWin.setContentSize(w, h); prevSize = { w, h }; }
+    prevWin.webContents.setFrameRate(want.fps);
+    prevWin.webContents.invalidate(); // a still picture paints once; this sends it again for new clients
+    return;
+  }
+  const win = prevWin = new BrowserWindow({
+    show: false, width: w, height: h, useContentSize: true, backgroundColor: '#000000',
+    webPreferences: { contextIsolation: true, sandbox: true, offscreen: true, preload: path.join(__dirname, 'preload.js') },
+  });
+  prevSize = { w, h };
+  win.webContents.setFrameRate(want.fps);
+  win.webContents.on('paint', (_e, _dirty, image) => {
+    const { width, height } = image.getSize();
+    control.sendPreview(image.toJPEG(70), width, height);
+  });
+  win.on('closed', () => { if (prevWin === win) { prevWin = null; prevSize = null; } });
+  win.loadFile(path.join(__dirname, 'output.html'));
+}
+
+// ----- commands from the network -----
+const already = r => ({ ...r, ok: true, already: true });
+
+async function runControlCommand(cmd) {
+  const c = cmd.c;
+  if (c.startsWith('pen.') || c.startsWith('ink.') || c.startsWith('area.') || c.startsWith('background.') ||
+      c.startsWith('notes.') || c.startsWith('remote.')) {
+    const r = await canvasControl.call(cmd);
+    pushControlStatus();
+    return r;
+  }
+  switch (c) {
+    case 'canvas.open':
+      if (canvasWin) return already({});
+      createCanvasWindow();
+      await canvasControl.whenReady(8000);
+      return { ok: true };
+    case 'canvas.close':
+      if (!canvasWin) return already({});
+      return new Promise(resolve => {
+        canvasWin.once('closed', () => resolve({ ok: true }));
+        canvasWin.close();
+      });
+    case 'canvas.output': {
+      if (!canvasWin) return { ok: false, error: 'Open Canvas first' };
+      if (cmd.target === canvasTarget && cmd.target === canvasWanted) return already({});
+      if (/^\d+$/.test(cmd.target) && !listDisplays().some(d => d.id === cmd.target)) return { ok: false, error: 'Display not found' };
+      return setCanvasOutput(cmd.target);
+    }
+    case 'ndi.size': return setNdiSize(cmd.size);
+    case 'beam.open': {
+      if (beamWin) return already({});
+      const r = await openBeamWindow({ quiet: true });
+      return r && r.ok ? { ok: true } : { ok: false, error: (r && r.error) || 'Beam did not open' };
+    }
+    case 'beam.close':
+      if (!beamWin) return already({});
+      return new Promise(resolve => {
+        beamWin.once('closed', () => resolve({ ok: true }));
+        beamWin.close();
+      });
+    case 'beam.output': {
+      if (!beamWin) return { ok: false, error: 'Open Beam first' };
+      await refreshBeamInfo(true);
+      const cur = beamInfo && beamInfo[cmd.kind];
+      if (cur && cur.on === cmd.on) return already({});
+      return beamResult(await setBeamOutput(cmd.kind, cmd.on));
+    }
+  }
+  if (!beamWin) return { ok: false, error: 'Open Beam first' };
+  let r;
+  switch (c) {
+    case 'beam.mode':
+      await refreshBeamInfo(true);
+      if (beamInfo && beamInfo.mode === cmd.mode) return already({});
+      r = await beamApi('POST', '/api/mode', { mode: cmd.mode });
+      break;
+    case 'beam.color':
+      await refreshBeamInfo(true);
+      if (beamInfo && beamInfo.color === cmd.color) return already({});
+      r = await beamApi('POST', '/api/color', { color: cmd.color });
+      break;
+    case 'beam.start': r = await beamApi('POST', '/api/start', controlProtocol.beamShow(cmd)); break;
+    case 'beam.stop': r = await beamApi('POST', '/api/stop'); break;
+    case 'beam.flash': r = await beamApi('POST', '/api/flash', { onMs: cmd.ms }); break;
+    default: return { ok: false, error: 'Unknown command' };
+  }
+  await refreshBeamInfo(true);
+  pushControlStatus();
+  return beamResult(r);
+}
+
+function beamResult(r) {
+  if (!r) return { ok: false, error: 'Beam did not answer' };
+  if (r.error === 'locked') return { ok: false, error: 'Unlock the Beam window first' };
+  return r.ok === false || r.error ? { ok: false, error: String(r.error || 'Beam said no') } : { ok: true };
+}
+
+// ----- Bonjour, so Canopy finds this computer. The Mac's own responder does the work. -----
+function advertise(port) {
+  unadvertise();
+  if (process.platform !== 'darwin') return; // on Windows, Canopy takes the address typed in
+  try {
+    const name = `Screen Display on ${computerName()}`.slice(0, 63);
+    const child = spawn('/usr/bin/dns-sd', ['-R', name, controlProtocol.SERVICE_TYPE, 'local', String(port),
+      `protocol=${controlProtocol.PROTOCOL}`, `version=${app.getVersion()}`], { stdio: 'ignore' });
+    child.on('error', () => { if (bonjour === child) bonjour = null; });
+    child.on('exit', () => { if (bonjour === child) bonjour = null; });
+    bonjour = child;
+  } catch { bonjour = null; }
+}
+function unadvertise() {
+  const child = bonjour;
+  bonjour = null;
+  if (child) { try { child.kill(); } catch { /* already gone */ } }
+}
+
+// ----- turning it on and off, from the home page -----
+function controlState() {
+  const r = control.running();
+  return {
+    on: controlSettings.on, port: controlSettings.port, key: controlProtocol.formatKey(controlSettings.key),
+    running: Boolean(r), error: controlError, computer: computerName(),
+    clients: control.clients().map(c => ({ name: c.name, app: c.app, preview: false })),
+  };
+}
+
+function sendControlState() { send(homeWin, 'control:state', controlState()); }
+
+async function applyControl() {
+  await stopControl();
+  controlError = '';
+  if (!controlSettings.on) { sendControlState(); return controlState(); }
+  const r = await control.start({
+    port: controlSettings.port,
+    key: controlSettings.key,
+    info: { app: APP_NAME, name: computerName(), version: app.getVersion() },
+    onCommand: cmd => runControlCommand(cmd),
+    getStatus: async () => { controlStatus = await buildControlStatus(); return controlStatus; },
+    onClients: () => { syncPreview(); sendControlState(); pushControlStatus(); },
+  });
+  if (!r.ok) {
+    controlError = r.error;
+  } else {
+    advertise(controlSettings.port);
+    // Things the app is not told about (Beam's phones and mode, NDI connections) are read once a second.
+    controlTick = setInterval(() => { if (control.clients().length) { syncPreview(); pushControlStatus(); } }, 1000);
+    controlTick.unref?.();
+  }
+  sendControlState();
+  return controlState();
+}
+
+async function stopControl() {
+  clearInterval(controlTick);
+  controlTick = null;
+  unadvertise();
+  closePreview();
+  controlStatus = null;
+  await control.stop();
+}
+
+ipcMain.handle('control:get', () => controlState());
+ipcMain.handle('control:set', async (_e, patch) => {
+  const p = patch && typeof patch === 'object' ? patch : {};
+  if (typeof p.on === 'boolean') controlSettings.on = p.on;
+  if (p.port !== undefined) {
+    const port = Number(p.port);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return { ...controlState(), error: 'Port is 1024 to 65535' };
+    controlSettings.port = port;
+  }
+  saveSettings();
+  return applyControl();
+});
+// A new key drops every connected controller: each needs the new key.
+ipcMain.handle('control:new-key', async () => {
+  controlSettings.key = controlProtocol.newKey();
+  saveSettings();
+  return applyControl();
 });
 
 // ---------- updater ----------
@@ -717,6 +1107,7 @@ app.whenReady().then(() => {
   ipcMain.handle('beam:restart-server', event =>
     (beamOriginAllowed(event) ? restartBeamServer() : { ok: false, error: 'Not allowed' }));
   createHomeWindow();
+  applyControl();
   const displaysChanged = () => {
     const list = listDisplays();
     send(homeWin, 'launcher:displays', list);
@@ -724,6 +1115,7 @@ app.whenReady().then(() => {
         !list.some(d => d.id === canvasTarget)) {
       stopCanvasOutput();
     }
+    pushControlStatus();
   };
   screen.on('display-added', displaysChanged);
   screen.on('display-removed', displaysChanged);
@@ -733,8 +1125,9 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   beamQuitting = true;
   clearInterval(publishTimer);
-  closeOutput(); closeSyphon(); closeNdi();
+  closeOutput(); closeSyphon(); closeNdi(); closePreview();
   remote.stop();
+  stopControl();
   stopBeamServer();
 });
 app.on('window-all-closed', () => app.quit());

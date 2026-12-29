@@ -36,6 +36,23 @@ contextBridge.exposeInMainWorld('output', {
   onClosed: cb => ipcRenderer.on('output:closed', () => cb()),
 });
 
+// Canvas window: answer Canopy's commands and report what Canopy shows (control-server.js)
+contextBridge.exposeInMainWorld('canvasControl', {
+  ready: () => ipcRenderer.send('control:canvas-ready'),
+  onCommand: cb => ipcRenderer.on('control:cmd', (_e, id, cmd) => cb(id, cmd)),
+  result: (id, r) => ipcRenderer.send('control:canvas-result', id, r),
+  report: state => ipcRenderer.send('control:canvas-state', state),
+  event: (name, detail) => ipcRenderer.send('control:canvas-event', name, detail),
+});
+
+// home page: let Canopy control this app
+contextBridge.exposeInMainWorld('controlSettings', {
+  get: () => ipcRenderer.invoke('control:get'),
+  set: patch => ipcRenderer.invoke('control:set', patch),
+  newKey: () => ipcRenderer.invoke('control:new-key'),
+  onState: cb => ipcRenderer.on('control:state', (_e, s) => cb(s)),
+});
+
 // output window: receive the mirrored messages
 contextBridge.exposeInMainWorld('outputView', {
   onMessage: cb => ipcRenderer.on('output:msg', (_e, m) => cb(m)),
