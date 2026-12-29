@@ -32,6 +32,9 @@ jobs:
       # Install scripts are skipped on purpose; scripts/setup.js runs Electron's installer.
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run setup
+      # scripts/ndi.cjs unpacks NDI's installer on Windows with this.
+      - if: ${{ matrix.platform == 'win' }}
+        run: choco install innoextract -y
       # electron-builder 25.1.8 passes the .p12 password to set-key-partition-list -k,
       # which needs the keychain password on macOS 26. Build the keychain here and pass
       # it as CSC_KEYCHAIN instead of CSC_LINK. Keep CSC_LINK out of the build steps.

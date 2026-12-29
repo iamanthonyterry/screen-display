@@ -1676,7 +1676,7 @@ function checkReleaseConfig() {
     pkg.build?.afterPack === 'scripts/after-pack.cjs' &&
     Boolean(pkg.build?.mac?.extendInfo?.NSLocalNetworkUsageDescription) &&
     Boolean(pkg.dependencies?.['electron-updater']) && Boolean(pkg.dependencies?.sharp) && Boolean(pkg.dependencies?.qrcode) &&
-    pkg.main === 'next/main.js' && pkg.scripts?.['release:mac']?.startsWith('pnpm run next:build') && pkg.scripts?.['release:mac']?.includes('--publish always') &&
+    pkg.main === 'next/main.js' && pkg.scripts?.['release:mac']?.startsWith('pnpm run ndi && pnpm run next:build') && pkg.scripts?.['release:mac']?.includes('--publish always') &&
     pkg.scripts?.['build:mac']?.includes('dmg zip --universal') &&
     pkg.scripts?.['release:win']?.includes('--publish always') &&
     /tags:\s*\[['"]v\*['"]\]/.test(workflow) && /workflow_dispatch/.test(workflow) &&

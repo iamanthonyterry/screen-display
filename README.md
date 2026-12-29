@@ -21,7 +21,7 @@ pnpm run setup
 pnpm start
 ```
 
-`setup` downloads Electron.
+`setup` downloads Electron. Before a build, `pnpm run ndi` downloads NDI's SDK and puts its current library in place (running it accepts NDI's license); the build scripts do this themselves.
 
 ## Test
 

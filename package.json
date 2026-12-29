@@ -7,10 +7,10 @@
   "packageManager": "pnpm@10.34.10",
   "scripts": {
     "start": "pnpm run next:build && node scripts/start-dev.cjs",
-    "build:win": "pnpm run next:build && electron-builder --win nsis --x64 --publish never",
-    "release:win": "pnpm run next:build && electron-builder --win nsis --x64 --publish always",
-    "build:mac": "pnpm run next:build && electron-builder --mac dmg zip --universal --publish never",
-    "release:mac": "pnpm run next:build && electron-builder --mac dmg zip --universal --publish always",
+    "build:win": "pnpm run ndi && pnpm run next:build && electron-builder --win nsis --x64 --publish never",
+    "release:win": "pnpm run ndi && pnpm run next:build && electron-builder --win nsis --x64 --publish always",
+    "build:mac": "pnpm run ndi && pnpm run next:build && electron-builder --mac dmg zip --universal --publish never",
+    "release:mac": "pnpm run ndi && pnpm run next:build && electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
     "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam && pnpm run test:next",
     "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs next/test/store.test.js next/test/fit.test.js next/test/switcher.test.js next/test/beam-show.test.js next/test/cert.test.js",
@@ -18,7 +18,8 @@
     "test:beam": "electron beam/test/beam.test.cjs",
     "next": "pnpm run next:build && electron next/main.js",
     "test:next": "node --test next/test/store.test.js next/test/fit.test.js next/test/switcher.test.js next/test/beam-show.test.js next/test/cert.test.js && pnpm run next:build && electron next/test/upgrade.electron.js && electron next/test/canvas.electron.js && electron next/test/beam.electron.js && node next/test/show.js",
-    "next:build": "esbuild next/ui.jsx --bundle --outfile=next/dist/ui.js --alias:react-native=react-native-web --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --define:__DEV__=false"
+    "next:build": "esbuild next/ui.jsx --bundle --outfile=next/dist/ui.js --alias:react-native=react-native-web --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --define:__DEV__=false",
+    "ndi": "node scripts/ndi.cjs"
   },
   "build": {
     "appId": "com.screendisplay.app",
