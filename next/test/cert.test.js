@@ -53,3 +53,48 @@ test('with a certificate the drawing remote is encrypted only, and a new PIN sig
     await remote.stop();
   }
 });
+
+test('a certificate that stopped working keeps its domain, so a new one can be uploaded', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-old-'));
+  fs.writeFileSync(path.join(dir, 'public-domain.txt'), 'show.example.com\n');
+  fs.writeFileSync(path.join(dir, 'server.crt'), 'broken');
+  const s = cert.status(dir);
+  assert.deepStrictEqual([s.domain, !!s.error, cert.load(dir).cert], ['show.example.com', true, undefined]);
+});
+
+// An own authority stands in for a public one, through NODE_EXTRA_CA_CERTS.
+test('with a certificate the dashboard opens encrypted and its cookie is Secure', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-pub-'));
+  const openssl = args => assert.strictEqual(require('child_process').spawnSync('openssl', args, { cwd: dir, stdio: 'ignore' }).status, 0, 'openssl ' + args[0]);
+  fs.writeFileSync(path.join(dir, 'ext'), 'subjectAltName=DNS:show.example.com\n');
+  openssl(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=Test CA', '-keyout', 'ca.key', '-out', 'ca.pem']);
+  openssl(['req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=show.example.com', '-keyout', 'server.key', '-out', 'csr']);
+  openssl(['x509', '-req', '-in', 'csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '1', '-extfile', 'ext', '-out', 'server.crt']);
+  fs.writeFileSync(path.join(dir, 'public-domain.txt'), 'show.example.com\n');
+  const server = require('child_process').spawn('node', [path.join(__dirname, '../../beam/server.mjs')], {
+    stdio: 'ignore', env: { ...process.env, BEAM_CERT_DIR: dir, BEAM_STATE_FILE: '', BEAM_QUIZ_RESULTS_FILE: '', PORT_HTTP: '19788', PORT_HTTPS: '19789', HOST_IP: '127.0.0.1', NODE_EXTRA_CA_CERTS: path.join(dir, 'ca.pem') },
+  });
+  const ask = (route, body) => new Promise((resolve, reject) => {
+    const req = require('https').request({ host: '127.0.0.1', port: 19789, path: route, method: body ? 'POST' : 'GET', rejectUnauthorized: false, agent: false, headers: { Host: 'show.example.com', 'Content-Type': 'application/json' } }, res => {
+      let text = '';
+      res.setEncoding('utf8').on('data', c => { text += c; }).on('end', () => resolve({ text, cookie: String(res.headers['set-cookie'] || '') }));
+    });
+    req.on('error', reject);
+    req.end(body && JSON.stringify(body));
+  });
+  try {
+    let page;
+    for (let i = 0; i < 100 && !page; i++) page = await ask('/console').catch(() => new Promise(r => setTimeout(r, 100)));
+    assert.ok(page?.text.includes('console.js'), 'no dashboard over HTTPS');
+    assert.ok(!(await ask('/')).text.includes('console.js'), 'phones get the join page');
+    await new Promise((resolve, reject) => { // the laptop sets the first PIN
+      const req = require('http').request({ host: '127.0.0.1', port: 19788, path: '/api/lock', method: 'POST' }, res => res.resume().on('end', resolve));
+      req.on('error', reject);
+      req.end(JSON.stringify({ pin: '1357' }));
+    });
+    const unlocked = await ask('/api/unlock', { pin: '1357' });
+    assert.ok(unlocked.cookie.includes('beam_host=') && unlocked.cookie.includes('Secure'), unlocked.cookie);
+  } finally {
+    server.kill();
+  }
+});

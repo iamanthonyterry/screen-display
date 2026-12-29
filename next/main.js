@@ -17,6 +17,7 @@ const { checkLocalNetwork, SETTINGS_URL } = require('../beam/electron/local-netw
 const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
 
 app.setName(store.APP_NAME);
+if (process.platform === 'win32') app.setAppUserModelId('com.screendisplay.app'); // as 1.x, so shortcuts keep their icon
 // Video files play with their sound without a click, and reach the canvas without tainting it.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 protocol.registerSchemesAsPrivileged([{ scheme: 'sdmedia', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
@@ -168,18 +169,19 @@ async function beamRequest(route, body) {
 }
 
 // A certificate for the organization's own domain: two files, then the server starts again.
-async function beamDomain(domain) {
+async function beamDomain(domain, remove) {
   // Beam and the drawing remote both use the certificate, so both start again.
   const apply = async () => {
     if (state.beam.on) { await server.stop(); await server.start().then(() => { beam.error = ''; }, e => { beam.error = e.message; }); }
     beamChanged();
     toWindow('cert:changed');
   };
-  if (!domain) {
+  if (remove) {
     const reply = cert.remove(server.certDir);
     await apply();
     return reply;
   }
+  if (!domain) return { ok: false, error: 'Enter the domain name first, for example show.example.com.' };
   const pick = async title => {
     const r = await dialog.showOpenDialog(win, { title, message: title, filters: [{ name: 'PEM', extensions: ['pem', 'crt', 'cer', 'key', 'txt'] }] });
     if (r.canceled) return null;
@@ -293,7 +295,8 @@ handle('beam:on', on => beamOn(!!on));
 handle('beam:request', (route, body) => beamRequest(String(route), body));
 handle('beam:set', changes => { commit({ beam: store.cleanBeam({ ...state.beam, ...changes, on: state.beam.on }) }); outputs.push(); beamChanged(); return beamView(); });
 handle('beam:view', on => { phonesView = !!on; outputs.push(); });
-handle('beam:domain', domain => beamDomain(domain));
+handle('beam:domain', domain => beamDomain(String(domain || ''), false));
+handle('beam:domain-remove', () => beamDomain('', true));
 handle('beam:local-network', () => checkLocalNetwork({ platform: process.platform, packaged: app.isPackaged }));
 handle('beam:network-settings', () => shell.openExternal(SETTINGS_URL));
 
@@ -395,8 +398,8 @@ let remoteOpts = null; // set while the remote is on
 const phonePage = () => store.remotePage(fs.readFileSync(path.join(__dirname, '..', 'remote.html'), 'utf8'), state.profile.name);
 const startRemote = () => {
   const secure = cert.load(server.certDir);
-  return remote.start({ port: remoteOpts.port, pin: state.canvas.remotePin }, phonePage(), secure.domain ? secure : null)
-    .then(r => ({ ...r, secure: !!secure.domain }));
+  return remote.start({ port: remoteOpts.port, pin: state.canvas.remotePin }, phonePage(), secure.cert ? secure : null)
+    .then(r => ({ ...r, secure: !!secure.cert }));
 };
 handle('remote:start', opts => { remoteOpts = { port: opts?.port }; return startRemote(); });
 handle('remote:stop', () => { remoteOpts = null; return remote.stop(); });

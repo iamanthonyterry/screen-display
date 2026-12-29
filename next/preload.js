@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('show', {
   setBeam: call('beam:set'),
   beamView: call('beam:view'),
   beamDomain: call('beam:domain'),
+  removeCertificate: call('beam:domain-remove'),
   localNetwork: call('beam:local-network'),
   networkSettings: call('beam:network-settings'),
   onCert: cb => ipcRenderer.on('cert:changed', () => cb()),

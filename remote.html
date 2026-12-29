@@ -639,9 +639,13 @@ function connect() {
   const mine = ws;
   ws.onopen = () => send({ t: 'login', pin });
   ws.onmessage = e => { if (ws === mine) { try { onMessage(JSON.parse(e.data)); } catch {} } };
-  ws.onclose = () => {
+  ws.onclose = e => {
     if (ws !== mine) return;
     closePc();
+    if (e.code === 4004) { // do not try the old PIN again: five wrong tries block this device
+      authedOnce = false; store.set('pin', ''); $('login').hidden = false; $('workspace').hidden = true; stage.hidden = true; $('viewSwitch').hidden = true;
+      $('loginErr').textContent = 'The PIN was changed. Enter the new one.';
+    }
     if (authedOnce) { banner('Connection lost — reconnecting…'); retry = setTimeout(connect, 1500); }
     else if (!$('loginErr').textContent) $('loginErr').textContent = 'Could not connect';
     $('go').disabled = false;

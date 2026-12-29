@@ -13,9 +13,9 @@ node-syphon, GPL-3.0 or later. https://github.com/benoitlahoz/node-syphon
 Syphon framework, copyright bangnoise (Tom Butterworth) and vade (Anton Marini), BSD license. https://syphon.info
 
 Fonts
-Shantell Sans, copyright The Shantell Sans Project Authors, SIL Open Font License 1.1. https://openfontlicense.org
+Shantell Sans, copyright The Shantell Sans Project Authors, SIL Open Font License 1.1. The license text is in next/fonts/ShantellSans-OFL.txt inside the app.
 
 Other libraries
 Electron (MIT), React and react-dom (MIT), react-native-web (MIT), grandi (Apache-2.0), sharp (Apache-2.0) with
 libvips (LGPL-3.0), ws (MIT), qrcode (MIT), qrcode-generator (MIT), electron-updater (MIT).
-Full license texts are in each project's source and in the app's files.
+Each project's license text is published with its source.

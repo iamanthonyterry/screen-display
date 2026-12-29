@@ -1043,6 +1043,8 @@ async function handle(req, res, scheme) {
   const route = url.pathname;
 
   // --- pages ---
+  // with a certificate, the dashboard is also reachable encrypted, for control from another device
+  if (PUBLIC_HTTPS && route === '/console' && scheme === 'https') return serveFile(res, path.join(PUBLIC_DIR, 'console.html'));
   if (route === '/' || route === '/console') {
     // The dashboard is for the laptop. A phone that opens it gets only the app
     // name. Over https this address is the show page, so it is not gated.
@@ -1125,7 +1127,7 @@ async function handle(req, res, scheme) {
     const body = await readBody(req);
     if (!hostAuth.hash) return json(res, 200, { ok: true, locked: false });
     // with a certificate, a PIN from another device is only taken encrypted
-    if (PUBLIC_DOMAIN && !req.socket.encrypted && !isLocalRequest(req)) return json(res, 403, { ok: false, error: `Open https://${PUBLIC_DOMAIN} to enter the PIN.` });
+    if (PUBLIC_DOMAIN && !req.socket.encrypted && !isLocalRequest(req)) return json(res, 403, { ok: false, error: `Open https://${PUBLIC_DOMAIN}${HTTPS_PORT_SUFFIX}/console to enter the PIN.` });
     if (!(await tryUnlock(String(body.pin ?? '').trim()))) {
       return json(res, 401, { ok: false, error: 'Wrong PIN' });
     }

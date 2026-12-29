@@ -221,18 +221,19 @@ function Certificate({ beam, t }) {
   const [domain, setDomain] = useState(''), [note, setNote] = useState('');
   const { domain: current, expires, error } = beam.cert;
   const days = Math.floor((expires - Date.now()) / 86_400_000);
-  const choose = name => window.show.beamDomain(name).then(r => setNote(r.ok ? 'Saved' : r.error), e => setNote(e.message));
+  const good = current && !error;
+  const say = action => action.then(r => setNote(r.ok ? 'Saved' : r.error), e => setNote(e.message));
   return (
     <>
       <Head t={t}>Certificate</Head>
-      <Note t={t}>{current ? `Phones join at ${current}. Good until ${new Date(expires).toLocaleDateString()}.`
+      <Note t={t}>{good ? `Phones join at ${current}. Good until ${new Date(expires).toLocaleDateString()}.`
         : 'Phones need a certificate from a public authority for a domain your organization owns. Point that domain at this computer’s network address.'}</Note>
-      {current && days < 30 ? <Text accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>The certificate expires in {days} day{days === 1 ? '' : 's'}. Upload a new one.</Text> : null}
+      {good && days < 30 ? <Text accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>The certificate expires in {days} day{days === 1 ? '' : 's'}. Upload a new one.</Text> : null}
       {error ? <Text accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>{error}</Text> : null}
-      <Input t={t} label="Domain" placeholder="show.example.com" value={domain} onChange={e => setDomain(e.target.value)} />
+      <Input t={t} label="Domain" placeholder={current || 'show.example.com'} value={domain} onChange={e => setDomain(e.target.value)} />
       <View style={s.row}>
-        <Button label="Upload certificate" onPress={() => choose(domain.trim() || current)} t={t} />
-        {current ? <Button label="Remove certificate" onPress={() => window.confirm('Remove the certificate? Phones cannot join until you upload one again.') && choose('')} t={t} /> : null}
+        <Button label="Upload certificate" onPress={() => say(window.show.beamDomain(domain.trim() || current))} t={t} />
+        {current ? <Button label="Remove certificate" onPress={() => window.confirm('Remove the certificate? Phones cannot join until you upload one again.') && say(window.show.removeCertificate())} t={t} /> : null}
       </View>
       {note ? <Note t={t}>{note}</Note> : null}
     </>

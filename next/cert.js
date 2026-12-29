@@ -7,14 +7,15 @@ const pd = require('../beam/electron/public-domain.cjs');
 
 const read = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 
-// { domain, expires (ms), error, cert, key }. domain is '' until a usable certificate is there.
+// { domain, expires (ms), error, cert, key }. cert and key are there only when phones would accept them;
+// the domain stays through an expired or broken certificate, so a new one can be uploaded for it.
 function load(dir) {
-  const none = error => ({ domain: '', expires: 0, error });
+  const none = (error, domain = '') => ({ domain, expires: 0, error });
   const set = pd.readPublicDomain(dir, {});
   if (!set.domain) return none(set.error);
   const cert = read(pd.certFile(dir)), key = read(pd.keyFile(dir));
   const checked = pd.verifyPublicCert({ cert, key, domain: set.domain });
-  if (!checked.ok) return none(checked.error);
+  if (!checked.ok) return none(checked.error, set.domain);
   return { domain: set.domain, expires: Date.parse(new X509Certificate(cert).validTo), error: '', cert, key };
 }
 
