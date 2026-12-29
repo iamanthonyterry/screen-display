@@ -921,6 +921,7 @@ function syncPreview() {
   win.webContents.setFrameRate(want.fps);
   win.webContents.on('paint', (_e, _dirty, image) => {
     const { width, height } = image.getSize();
+    if (image.isEmpty() || !width || !height) return; // the first paint, before the page has drawn, is empty
     control.sendPreview(image.toJPEG(70), width, height);
   });
   win.on('closed', () => { if (prevWin === win) { prevWin = null; prevSize = null; } });

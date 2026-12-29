@@ -177,7 +177,7 @@ async function controlChecks(home) {
     const out = await cmd({ c: 'canvas.output', target: 'window' });
     const on = await until(() => status.output.target === 'window' && status.output.wanted === 'window');
     const pv = await cmd({ c: 'preview.start', fps: 2, width: 320 });
-    const frame = await until(() => got.find(m => m.t === 'preview'));
+    const frame = await until(() => got.find(m => m.t === 'preview' && m.w > 0));
     await cmd({ c: 'preview.stop' });
     await cmd({ c: 'canvas.output', target: '' });
     return (out.ok && on && pv.ok && frame && frame.w > 0 && Buffer.from(frame.jpeg, 'base64')[0] === 0xff) ||
