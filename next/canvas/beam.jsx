@@ -5,7 +5,10 @@ import { health, showCheck, phoneName } from '../beam-show';
 import { Pick, Input, Head, Note } from './panels';
 import { Button, s } from '../kit';
 
-const ask = (route, body = {}) => window.show.beamRequest(route, body);
+let failed = () => {}; // the panel shows what the server refused
+const ask = (route, body = {}) => window.show.beamRequest(route, body).then(r => { failed(r.ok ? '' : r.error || 'That did not work.'); return r; });
+// a field left as it was changes nothing
+const changed = save => e => { if (e.target.value !== e.target.defaultValue) save(e.target.value); };
 const LETTERS = ['A', 'B', 'C', 'D'];
 const settings = beam => beam.info?.settings || {};
 
@@ -24,7 +27,7 @@ function Show({ beam, beat, t }) {
       <Head t={t}>Tempo</Head>
       <View style={s.line}>
         <Button label="−" name="Slower" onPress={() => beat.setBpm(b.bpm - 1)} t={t} />
-        <Input t={t} label="BPM" type="number" min="40" max="220" key={'bpm' + b.bpm} defaultValue={b.follow && b.clockBpm ? Math.round(b.clockBpm) : b.bpm} disabled={b.follow} onBlur={e => beat.setBpm(e.target.value)} />
+        <Input t={t} label="BPM" type="number" min="40" max="220" key={'bpm' + b.bpm} defaultValue={b.follow && b.clockBpm ? Math.round(b.clockBpm) : b.bpm} disabled={b.follow} onBlur={changed(beat.setBpm)} />
         <Button label="+" name="Faster" onPress={() => beat.setBpm(b.bpm + 1)} t={t} />
       </View>
       {b.follow ? null : (
@@ -111,10 +114,10 @@ function Teams({ beam, t }) {
   return (
     <>
       <Head t={t}>Team picker</Head>
-      <Input t={t} label="Teams" type="number" min="2" max="12" key={'n' + teams.count} defaultValue={teams.count} onBlur={e => config(Math.min(12, Math.max(2, Math.round(+e.target.value) || 4)), teams.names)} />
+      <Input t={t} label="Teams" type="number" min="2" max="12" key={'n' + teams.count} defaultValue={teams.count} onBlur={changed(v => config(Math.min(12, Math.max(2, Math.round(+v) || 4)), teams.names))} />
       {Array.from({ length: teams.count }, (_, i) => (
         <Input key={i + (teams.names[i] || '')} t={t} label={`Name ${i + 1}`} maxLength="24" defaultValue={teams.names[i] || `Team ${i + 1}`}
-          onBlur={e => config(teams.count, teams.names.map((n, j) => j === i ? e.target.value : n))} />
+          onBlur={changed(v => config(teams.count, teams.names.map((n, j) => j === i ? v : n)))} />
       ))}
       <View style={s.row}><Button label="Shuffle teams" onPress={() => ask('teams/shuffle')} t={t} /></View>
       {teams.dealt ? teams.teams.map(x => (
@@ -190,7 +193,7 @@ function Setup({ beam, out, show, t }) {
         <>
           <Pick t={t} label="Corner" value={beam.qr.corner} onChange={corner => set({ corner })} options={[['br', 'Bottom right'], ['bl', 'Bottom left'], ['tr', 'Top right'], ['tl', 'Top left']]} />
           <Pick t={t} label="Size" value={beam.qr.size} onChange={size => set({ size })} options={[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]} />
-          <Input t={t} label="Caption" maxLength="28" key={beam.qr.caption} defaultValue={beam.qr.caption} onBlur={e => set({ caption: e.target.value })} />
+          <Input t={t} label="Caption" maxLength="28" key={beam.qr.caption} defaultValue={beam.qr.caption} onBlur={changed(caption => set({ caption }))} />
           <Input t={t} label="Show address" type="checkbox" checked={beam.qr.showUrl} onChange={e => set({ showUrl: e.target.checked })} />
         </>
       ) : null}
@@ -221,13 +224,15 @@ function Setup({ beam, out, show, t }) {
 
 export function Beam({ beam, beat, out, show, t }) {
   const [part, setPart] = useState('Show');
+  const [refused, setRefused] = useState('');
+  failed = setRefused;
   useEffect(() => { if (beam?.mode !== 'show') beat.halt(); }, [beam?.mode]);
   if (!beam) return null;
   const online = beam.devices.filter(m => m.online).length;
   return (
     <>
       <Input t={t} label="Beam (phones)" type="checkbox" checked={beam.qr.on} onChange={e => window.show.setBeamOn(e.target.checked)} />
-      {beam.error ? <Text accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>{beam.error}</Text> : null}
+      {[beam.error, refused].filter(Boolean).map(e => <Text key={e} accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>{e}</Text>)}
       {!beam.running ? <Note t={t}>{beam.qr.on && !beam.error ? 'Starting…' : 'Phones on the same Wi‑Fi join by scanning a code.'}</Note> : (
         <>
           <Note t={t}>{online} phone{online === 1 ? '' : 's'}{beam.devices.length > online ? ` · ${beam.devices.length - online} offline` : ''}</Note>

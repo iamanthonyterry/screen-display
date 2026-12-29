@@ -60,7 +60,11 @@ export const beamInputs = beam => beam?.running ? [['beam', 'Beam screen'], ...b
 
 function Outputs({ out, show, beam, setOutput, outputName, t }) {
   const routes = [['program', 'Program'], ['clean', 'Program without drawing'], ['preview', 'Preview'], ['multiview', 'Multiview'], ...show.sources.map(x => ['source:' + x.id, x.name]), ...beamInputs(beam)];
-  const route = (output, label) => <Pick t={t} label={label} value={show.routes[output]} onChange={ref => window.show.act({ t: 'route', output, ref })} options={routes} />;
+  const route = (output, label) => {
+    const ref = show.routes[output]; // a phone that left, or Beam turned off, still has to be named
+    const options = routes.some(o => o[0] === ref) ? routes : [...routes, [ref, ref === 'beam' ? 'Beam screen (Beam is off)' : 'Phone (not connected)']];
+    return <Pick t={t} label={label} value={ref} onChange={next => window.show.act({ t: 'route', output, ref: next })} options={options} />;
+  };
   return (
     <>
       <Pick t={t} label="Screen" value={out.display} onChange={v => setOutput('display', v)}

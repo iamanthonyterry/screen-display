@@ -35,4 +35,9 @@ test('health names the phones that need attention, and the show check fails with
   assert.deepEqual(show.health(devices, { mode: 'show' }), ['1 offline: Ann', '1 with a clock error over 40 ms: Phone B2']);
   const rows = show.showCheck({ beam: { running: true, devices, info: { lanIp: '10.0.0.2', settings: {} }, qr: { mode: 'off' }, video: false }, out: {}, show: { program: 's' } });
   assert.deepEqual(rows.map(r => r[1]), [true, true, false, false, false, false]);
+  const output = over => show.showCheck({ beam: { running: true, devices, info: {}, qr: { mode: 'off' } }, show: { program: 'phone:b2', scenes: [] }, out: { display: 'window', errors: [], phones: { b2: { live: true } }, ...over } }).find(r => r[0] === 'Output');
+  assert.equal(output({})[1], true);
+  assert.equal(output({ ndi: true, ndiStatus: null })[1], false);
+  assert.equal(output({ errors: ['Display not found'] })[2], 'Display not found');
+  assert.equal(output({ phones: {} })[1], false);
 });

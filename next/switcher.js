@@ -77,9 +77,10 @@ const sceneFor = (ref, scenes) => ref.startsWith('source:') || isBeam(ref)
 // The source ids a target puts in the picture.
 const sourcesIn = (ref, scenes) => { const s = sceneFor(ref, scenes); return [s.a, s.layout === 'full' ? '' : s.b].filter(Boolean); };
 // Which phones to tell they are on air or next. During a fade both sides are on air.
-function tally(show, from = show.program) {
+// routed: what an output that is on shows besides Program.
+function tally(show, from = show.program, routed = []) {
   const phones = refs => [...new Set(refs.flatMap(r => sourcesIn(r, show.scenes)).filter(id => id.startsWith('phone:')).map(id => id.slice(6)))];
-  const program = phones([show.program, from]);
+  const program = phones([show.program, from, ...routed.filter(r => !ROUTES.includes(r))]);
   return { program, preview: phones([show.preview]).filter(id => !program.includes(id)) };
 }
 

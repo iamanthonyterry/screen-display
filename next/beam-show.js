@@ -1,5 +1,7 @@
 // The Beam show from the operator's side: tempo, MIDI clock, phone health and the show check.
 // The arithmetic and messages are those of the 1.x dashboard (beam/public/console.js).
+const { sourcesIn } = require('./switcher');
+
 const clamp = (v, low, high, fallback) => { const n = Number(v); return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : fallback; };
 
 const beatList = (bpm, seconds) => {
@@ -195,7 +197,11 @@ function showCheck({ beam, out, show, network }) {
     : live ? `${live} of ${online.length} send video.` : 'No video has arrived. Keep phones awake and check Local Network.');
 
   const outputs = [out?.display && 'screen', out?.ndi && 'NDI', out?.syphon && 'Syphon'].filter(Boolean);
-  add('Output', outputs.length, outputs.length ? `${outputs.join(', ')} on. Program is ${show.program.startsWith('phone:') ? 'a phone' : 'set'}.` : 'No output is on. Turn one on under Outputs.');
+  // what was asked for is not what runs: an error, or NDI that never started, fails
+  const broken = out?.errors?.[0] || (out?.ndi && !out.ndiStatus && 'NDI has not started.');
+  const dark = sourcesIn(show.program, show.scenes || []).filter(id => id.startsWith('phone:') && !out?.phones?.[id.slice(6)]?.live);
+  add('Output', outputs.length && !broken && !dark.length, broken || (!outputs.length ? 'No output is on. Turn one on under Outputs.'
+    : dark.length ? 'A phone on Program is sending no picture.' : `${outputs.join(', ')} on.`));
   add('Join code', beam.qr?.mode !== 'off', beam.qr?.mode === 'off' ? 'The join code is not on the picture.' : `Shown ${beam.qr.mode === 'full' ? 'full screen' : 'in a corner'}.`);
   return rows;
 }

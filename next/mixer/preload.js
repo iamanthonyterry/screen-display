@@ -26,7 +26,7 @@ async function run() {
   // Beam's join code, team board and quiz screen are drawn by the same code its own dashboard uses.
   const stage = await import(pathToFileURL(path.join(__dirname, '../../beam/public/stage-draw.js')).href);
   const phones = createPhones({ send: m => ipcRenderer.send('mixer:beam', m) });
-  let beamScreen = null; // this tick's team or quiz picture
+  let beamScreen = new Map(); // this tick's team or quiz pictures, by width
   let qr = null, qrSource = '';
 
   let config = null, mediaDir = '';
@@ -57,7 +57,7 @@ async function run() {
   // One picture into a box: a saved source, a phone's camera, or the Beam screen.
   function draw(ctx, id, box) {
     if (id !== 'beam' && !id.startsWith('phone:')) return sources.draw(ctx, id, box);
-    const p = id === 'beam' ? drawBeamScreen() : phones.picture(id.slice(6));
+    const p = id === 'beam' ? drawBeamScreen(ctx.canvas.width) : phones.picture(id.slice(6));
     if (p) fitted(ctx, p, box, id === 'beam' ? 'contain' : box.fit || 'cover');
   }
   function fitted(ctx, p, box, fit) {
@@ -67,25 +67,34 @@ async function run() {
     ctx.drawImage(p.image, box.x + r.x, box.y + r.y, r.w, r.h);
     ctx.restore();
   }
-  function drawBeamScreen() {
+  // Drawn at the size of the picture it goes into, so quiz text stays sharp.
+  function drawBeamScreen(w) {
     const b = config.beam;
     if (!b?.stage || b.stage.appMode === 'show') return null;
-    if (!beamScreen) {
-      const c = canvas('beam-screen', stage.NDI_W, stage.NDI_H), g = c.getContext('2d');
+    if (!beamScreen.has(w)) {
+      const c = canvas(`beam-screen@${w}`, w, Math.round(w * 9 / 16)), g = c.getContext('2d');
+      g.setTransform(w / stage.NDI_W, 0, 0, w / stage.NDI_W, 0, 0);
       stage.useStage(g, b.stage, null);
       stage.drawNdiStage();
-      beamScreen = { image: c, w: c.width, h: c.height };
+      beamScreen.set(w, { image: c, w: c.width, h: c.height });
     }
-    return beamScreen;
+    return beamScreen.get(w);
   }
   // The join code goes over the finished picture, under the ink.
-  function joinCode(ctx, w, h) {
+  // It stays inside the drawing area, so a half or third strip sent on its own still carries it.
+  function joinCode(ctx, area, h) {
     const b = config.beam;
     if (!b || b.qr.mode === 'off' || !qr) return;
+    const k = h / stage.NDI_H, full = b.qr.mode === 'full';
+    const spare = area.w - stage.NDI_W * k; // negative in a strip
+    const x = area.x + (full ? spare / 2 : /r$/.test(b.qr.qrCorner) ? spare : 0);
     ctx.save();
-    ctx.scale(w / stage.NDI_W, h / stage.NDI_H);
+    ctx.beginPath(); ctx.rect(area.x, 0, area.w, h); ctx.clip();
+    if (full) { ctx.fillStyle = '#000'; ctx.fillRect(area.x, 0, area.w, h); }
+    ctx.translate(x, 0);
+    ctx.scale(k, k);
     stage.useStage(ctx, b.qr, qr);
-    if (b.qr.mode === 'full') { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, stage.NDI_W, stage.NDI_H); stage.drawNdiQrFull(); }
+    if (full) stage.drawNdiQrFull();
     else stage.drawNdiQrCorner();
     ctx.restore();
   }
@@ -138,7 +147,7 @@ async function run() {
         ctx.drawImage(over, 0, 0);
         ctx.globalAlpha = 1;
       }
-      joinCode(ctx, w, h);
+      joinCode(ctx, area, h);
       if (name === 'program') ink.paint(ctx, area.x, 0, area.w, h, step);
     } else scene(ctx, name === 'preview' ? config.show.preview : name, area.x, area.w, h);
     return c;
@@ -257,7 +266,7 @@ async function run() {
     now = performance.now(); step = now - last; last = now;
     if (!config) return;
     drawn = new Set();
-    beamScreen = null;
+    beamScreen.clear();
     fade = fades.program.at(now);
     sources.tick();
     const [w, h] = NDI_SIZES[config.ndiSize] || NDI_SIZES['1080'];

@@ -62,5 +62,6 @@ test('phone cameras and the Beam screen need no saved source, and tally follows 
   assert.equal(show.routes.ndi, 'beam');
   assert.equal(sw.sceneFor('beam', show.scenes).a, 'beam');
   assert.deepEqual(sw.tally(show), { program: ['ab-1'], preview: ['ef3'] });
+  assert.deepEqual(sw.tally(show, 's1', ['multiview', 'phone:gh4']).program, ['ab-1', 'gh4']); // routed to an output
   assert.deepEqual(sw.tally(show, 's2'), { program: ['ab-1', 'cd2'], preview: ['ef3'] }); // fading from s2
 });

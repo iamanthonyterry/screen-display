@@ -1683,6 +1683,8 @@ async function handle(req, res, scheme) {
   if (route === '/api/command' && req.method === 'POST') {
     const body = await readBody(req);
     const action = String(body.action || '');
+    // While Screen Display takes the video, a dashboard must not ask phones to send it again: that drops the picture on air.
+    if (action === 'reoffer' && VIDEO_TAKERS.size && !isApp(req)) return json(res, 200, { ok: true });
     if (body.id) {
       const entry = CLIENTS.get(body.id);
       if (entry?.res) sseSend(entry.res, 'command', { action });

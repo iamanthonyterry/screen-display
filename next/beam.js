@@ -15,7 +15,7 @@ const ROUTES = new Set(['info', 'start', 'stop', 'clock', 'flash', 'calibrate', 
 
 const portBusy = port => new Promise(resolve => {
   const s = net.createServer().once('error', () => resolve(true));
-  s.listen(port, () => s.close(() => resolve(false)));
+  s.listen(port, '0.0.0.0', () => s.close(() => resolve(false))); // the address the server uses: "::" would miss it on a Mac
 });
 
 function createBeam({ userData, brand, onEvent }) {

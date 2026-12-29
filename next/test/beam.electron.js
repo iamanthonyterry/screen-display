@@ -50,9 +50,6 @@ async function main(win) {
   assert.ok(fs.existsSync(path.join(dir, 'beam-certs', 'server.crt')), 'no certificate in the settings folder');
   step('Beam starts from the window and makes its certificate');
 
-  // a second dashboard must not take the video away
-  const other = [];
-  http.get('http://127.0.0.1:19180/api/events?console=1', res => res.setEncoding('utf8').on('data', d => other.push(d)).on('error', () => {})).on('error', () => {});
 
   const part = session.fromPartition('phone');
   part.setPermissionRequestHandler((_w, _p, cb) => cb(true));
@@ -66,13 +63,23 @@ async function main(win) {
 
   await js(`window.show.beamRequest('video', { video: 'on' })`);
   await until('video from the phone', async () => (await phones())[id]?.live);
-  assert.ok(!other.join('').includes('event: offer'), 'a second dashboard was offered the video');
   await js(`window.show.act({ t: 'preview', ref: 'phone:${id}' })`);
   await until('NEXT on the phone', async () => await tag() === 'NEXT');
   await js(`window.show.act({ t: 'cut' })`);
   await until('ON AIR on the phone', async () => await tag() === 'ON AIR');
   await until('the camera on Program', async () => lit(await js(PIXEL)));
   step('a phone camera plays on Program, and the phone says NEXT then ON AIR');
+
+  // the 1.x dashboard, opened on this computer, asks phones without a picture to send it again
+  const count = () => phone.webContents.executeJavaScript('window.offers');
+  await phone.webContents.executeJavaScript(`window.offers = 0; const real = window.fetch; window.fetch = (u, o) => { if (u === '/api/signal') window.offers++; return real(u, o); }; 1`);
+  const dashboard = new BrowserWindow({ show: false, webPreferences: { partition: 'dashboard', backgroundThrottling: false } });
+  await dashboard.loadURL('http://127.0.0.1:19180/console');
+  await wait(20000);
+  assert.strictEqual(await count(), 0, 'the phone sent its video again for the dashboard');
+  assert.ok((await phones())[id]?.live && lit(await js(PIXEL)), 'the picture on Program was lost');
+  dashboard.destroy();
+  step('a second dashboard leaves the live camera alone');
 
   const scene = (await js(`window.show.switcher()`)).scenes[0].id;
   await js(`window.show.act({ t: 'preview', ref: '${scene}' }).then(() => window.show.act({ t: 'fadeMs', ms: 2000 })).then(() => window.show.act({ t: 'fade' }))`);
@@ -134,14 +141,25 @@ async function main(win) {
   await press('Mode: Light show'); await press('Start beats'); await shows('running');
   step('the phone sheet, phone list, show check, teams, quiz and tempo work from the panel');
 
+  // the server dies: it starts again, and video and tally return
+  await js(`window.show.beamRequest('video', { video: 'on' }).then(() => window.show.act({ t: 'preview', ref: 'phone:${id}' }))`);
+  const serverPid = () => require('child_process').spawnSync('lsof', ['-ti', 'tcp:19180', '-sTCP:LISTEN'], { encoding: 'utf8' }).stdout.trim();
+  const before = serverPid();
+  process.kill(Number(before), 'SIGKILL');
+  await until('a new server', async () => serverPid() && serverPid() !== before && (await state()).running, 30000);
+  await until('NEXT again', async () => await tag() === 'NEXT', 40000);
+  await until('video again', async () => (await phones())[id]?.live, 40000);
+  step('video and tally return after the Beam server restarts');
+
   await js(`window.show.setBeamOn(false)`);
   await until('the server gone', () => new Promise(r => http.get('http://127.0.0.1:19180/api/info', x => { x.resume(); r(false); }).on('error', () => r(true))));
-  // another server on the port is left alone
-  const squatter = http.createServer((_q, r) => r.end('{}'));
-  await new Promise(r => squatter.listen(19180, r));
+  // another Beam server on the port is left alone
+  const squatter = require('child_process').spawn('node', [path.join(__dirname, '../../beam/server.mjs')], { stdio: 'ignore', env: { ...process.env, BEAM_CERT_DIR: path.join(dir, 'beam-certs') } });
+  try {
+  await until('the other server', () => new Promise(r => http.get('http://127.0.0.1:19180/api/info', x => { x.resume(); r(true); }).on('error', () => r(false))));
   await js(`window.show.setBeamOn(true)`);
   assert.match((await state()).error, /uses port 19180/);
-  squatter.close();
+  } finally { squatter.kill(); }
   await js(`window.show.setBeamOn(false)`);
   step('Beam stops, and never joins a server it did not start');
 }
@@ -155,5 +173,5 @@ app.on('browser-window-created', (_e, w) => w.webContents.once('did-finish-load'
     app.exit(failed ? 1 : 0);
   });
 }));
-setTimeout(() => { console.log('FAIL the test took too long'); app.exit(1); }, 180000);
+setTimeout(() => { console.log('FAIL the test took too long'); app.exit(1); }, 300000);
 require('../main.js');

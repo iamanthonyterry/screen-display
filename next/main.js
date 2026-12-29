@@ -80,7 +80,9 @@ const sendPhones = () => outputs?.beam({ devices: beam.devices, video: beam.vide
 // Tells the phones which of them are on air or next, only when that changes.
 function sendTally(force) {
   if (!beam.running) return;
-  const next = switcher.tally(state.show, Date.now() < fadeEnds ? fadeFrom : state.show.program);
+  const on = outputs.status();
+  const routed = ['display', 'ndi', 'syphon'].filter(k => on[k]).map(k => state.show.routes[k]);
+  const next = switcher.tally(state.show, Date.now() < fadeEnds ? fadeFrom : state.show.program, routed);
   const key = JSON.stringify(next);
   if (key === sentTally && !force) return;
   sentTally = key;
@@ -224,6 +226,7 @@ handle('outputs:state', () => outputState());
 handle('outputs:set', (kind, value) => {
   if (kind === 'ndiSize' && NDI_SIZES[value]) { commit({ ndiSize: value }); outputs.push(); }
   else if (['display', 'ndi', 'syphon'].includes(kind)) outputs.set(kind, value);
+  sendTally();
   return outputState();
 });
 const fromWindow = event => event.senderFrame === win?.webContents.mainFrame;
