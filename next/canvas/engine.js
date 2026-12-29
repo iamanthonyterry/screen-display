@@ -524,7 +524,7 @@ export function createCanvas(els, bridge, saved, onChange) {
       if (e.repeat && ['Enter', ' ', 'PageDown', 'PageUp', 'b', 'B'].includes(e.key)) return e.preventDefault(); // a held key must not cut again and again
       if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen().catch(() => {});
+      if (k === 'f') screen.dispatchEvent(new CustomEvent('draw-full')); // F only enters: leaving takes the button
       else if (k === 'c') clearInk();
       // presentation clickers send Page Down, Page Up and B
       else if (k === 'pagedown' || k === 'pageup') { e.preventDefault(); run(k === 'pagedown' ? 'go' : 'back'); }

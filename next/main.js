@@ -351,6 +351,17 @@ function media(request) {
   return new Response(Readable.toWeb(fs.createReadStream(full, { start, end })), { status: m ? 206 : 200, headers });
 }
 
+// Full screen for drawing. Simple full screen on macOS: no green button or swipe leads out of it.
+let drawFull = false;
+function setDrawFull(on) {
+  if (on === drawFull) return;
+  if (process.platform === 'darwin') {
+    if (on && win.isFullScreen()) return; // already covers the screen
+    win.setSimpleFullScreen(on);
+  } else win.setFullScreen(on);
+  drawFull = on;
+}
+handle('draw:full', on => setDrawFull(!!on));
 handle('panic', what => { const override = store.cleanRun({ override: what }).override; commit({ override: state.override === override ? '' : override }); outputs.push(); toWindow('view:changed', view()); return view(); });
 handle('run:set', changes => {
   const next = store.cleanRun({ ...state, ...changes });
@@ -473,7 +484,12 @@ app.whenReady().then(async () => {
     title: store.APP_NAME,
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false, preload: path.join(__dirname, 'preload.js') },
   });
-  win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen()); });
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown') return;
+    if (drawFull && (input.key === 'F11' || (input.meta && input.control && input.key.toLowerCase() === 'f'))) e.preventDefault(); // the shortcuts that would leave
+    else if (input.key === 'F11') win.setFullScreen(!win.isFullScreen());
+  });
+  win.webContents.on('did-start-loading', () => setDrawFull(false)); // a reload starts windowed
   win.on('closed', () => { outputs.closeAll(); app.quit(); });
   // the window dies: it is loaded again, and the show and outputs carry on
   win.webContents.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && !win.isDestroyed()) win.reload(); });

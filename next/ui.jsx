@@ -59,24 +59,53 @@ function Below({ streams, show, phones, live, dark }) {
   );
 }
 
+// A pen as a dot of its color; the eraser has no color, so it is a struck-through circle.
+function PenDot({ pen, color, on, onPress }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={pen.name} accessibilityState={{ selected: on }} aria-pressed={on} onPress={onPress}
+      style={[st.pen, { borderColor: on ? '#FFFFFF' : 'transparent' }]}>
+      <View style={[st.penDot, { backgroundColor: pen.eraser ? '#FFFFFF' : color }]}>
+        {pen.eraser ? <View style={st.strike} /> : null}
+      </View>
+    </Pressable>
+  );
+}
+
 // The Program picture and the surface you draw on. Plain elements: the engine draws into them.
 function Stage({ els, c, engine, dark, covered, children }) {
   const ref = name => node => { els.current[name] = node; };
   // In full screen the panels are gone, so touch users get pens and a way out on the picture.
+  // Not the browser's full screen, which Escape ends: the box is lifted over the page (a popover) and
+  // the window is made full screen, so only the button here leaves it.
   const [full, setFull] = useState(false);
+  const [tools, setTools] = useState(false);
+  const [leaving, setLeaving] = useState(false); // the first tap on Exit; a second one leaves
   useEffect(() => {
-    const sync = () => setFull(!!document.fullscreenElement);
-    document.addEventListener('fullscreenchange', sync);
-    return () => document.removeEventListener('fullscreenchange', sync);
+    const el = els.current.screen, enter = () => setFull(true);
+    el.addEventListener('draw-full', enter); // the F key
+    return () => el.removeEventListener('draw-full', enter);
   }, []);
+  useEffect(() => {
+    if (!full) return;
+    const el = els.current.screen;
+    el.setAttribute('popover', 'manual'); // manual: Escape and outside clicks do not close it
+    el.showPopover();
+    window.show.drawFull(true);
+    return () => { el.removeAttribute('popover'); window.show.drawFull(false); setTools(false); setLeaving(false); };
+  }, [full]);
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => setLeaving(false), 3000);
+    return () => clearTimeout(timer);
+  }, [leaving]);
   return (
     <View style={[st.center, { backgroundColor: SURROUND }]}>
       <View style={kit.line}>
         <Text style={[kit.text, kit.grow, { color: '#C4C4C4' }]}>Program</Text>
-        <Button label="Full screen" onPress={() => els.current.screen.requestFullscreen()} t={dark} />
+        <Button label="Full screen" onPress={() => setFull(true)} t={dark} />
       </View>
-      {/* Full screen uses this box, not the frame: the browser stretches the full-screen element, and the frame must stay 16:9. */}
-      <div ref={ref('screen')} style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size', background: full ? '#000' : undefined }}>
+      {/* Full screen uses this box, not the frame: the box is stretched over the window, and the frame must stay 16:9. */}
+      <div ref={ref('screen')} style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size', ...(full ? { width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', margin: 0, padding: 0, border: 'none', background: '#000' } : null) }}>
         <div ref={ref('frame')} style={{ position: 'relative', width: 'min(100cqw, 100cqh * 16 / 9)', aspectRatio: '16 / 9', background: '#000' }}>
           <video ref={ref('video')} autoPlay muted playsInline style={fill} />
           <div ref={ref('strip')} style={{ position: 'absolute', top: 0, bottom: 0, overflow: 'hidden', touchAction: 'none', cursor: 'crosshair' }}>
@@ -87,9 +116,14 @@ function Stage({ els, c, engine, dark, covered, children }) {
           </div>
           {full && c ? (
             <View style={[kit.row, st.floating]}>
-              {PENS.map((p, i) => <Button key={p.name} label={p.name} on={c.pen === i} onPress={() => engine.run('pen' + i)} t={dark} />)}
-              <Button label="Clear" onPress={() => engine.run('clear')} t={dark} />
-              <Button label="Exit full screen" onPress={() => document.exitFullscreen()} t={dark} />
+              {tools ? (
+                <>
+                  {PENS.map((p, i) => <PenDot key={p.name} pen={p} color={p.custom ? c.customColor : p.color} on={c.pen === i} onPress={() => engine.run('pen' + i)} />)}
+                  <Button label="Clear" onPress={() => engine.run('clear')} t={dark} />
+                  <Button label={leaving ? 'Tap again to exit' : 'Exit full screen'} onPress={() => leaving ? setFull(false) : setLeaving(true)} t={dark} />
+                </>
+              ) : null}
+              <Button label={tools ? 'Hide tools' : 'Show tools'} onPress={() => { setTools(!tools); setLeaving(false); }} t={dark} />
             </View>
           ) : null}
           {c?.toast ? <div role="status" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', pointerEvents: 'none', background: 'rgba(0,0,0,.7)', color: '#fff', padding: '4px 12px', borderRadius: 999, font: '13px system-ui' }}>{c.toast}</div> : null}
@@ -312,7 +346,10 @@ const st = StyleSheet.create({
   below: { flexDirection: 'row', gap: spacing.sm, height: '32%', minHeight: 150 },
   preview: { flex: 1, gap: spacing.xs, minWidth: 0 },
   take: { gap: spacing.xs, justifyContent: 'flex-end', width: 100 },
-  floating: { position: 'absolute', left: spacing.sm, right: spacing.sm, bottom: spacing.sm, justifyContent: 'center' },
+  floating: { position: 'absolute', left: spacing.sm, right: spacing.sm, bottom: spacing.sm, justifyContent: 'center', alignItems: 'center' },
+  pen: { width: 44, height: 44, borderRadius: 22, borderWidth: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,.55)' },
+  penDot: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: '#8A8A8A', alignItems: 'center', justifyContent: 'center' },
+  strike: { width: 30, height: 3, backgroundColor: '#C62828', transform: [{ rotate: '-45deg' }] },
   area: { borderWidth: 1, borderRadius: radius.card, padding: spacing.sm, gap: spacing.sm },
   settings: { gap: spacing.sm },
   field: { gap: spacing.xs },

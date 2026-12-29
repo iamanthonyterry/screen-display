@@ -223,15 +223,29 @@ async function main(win) {
   if (!process.env.CI) await ndiInput(js);
   await onProgram(js, camera);
 
-  await js(`[...document.querySelectorAll('[role=button]')].find(b => b.textContent === 'Full screen').click()`, true); // needs a user gesture
-  await until('full screen pens', () => js(`!!document.fullscreenElement && document.fullscreenElement.textContent.includes('Exit full screen')`));
+  await click('Full screen');
+  const isFull = () => js(`!!document.querySelector('[popover]:popover-open')`);
+  await until('full screen drawing', isFull);
   await wait(2500); // macOS animates into full screen
   // Ink and video must line up, so the drawing area keeps 16:9 on a screen of any shape.
   const shape = await js(`(() => { const r = document.querySelector('video').getBoundingClientRect(); return r.width / r.height; })()`);
   assert.ok(Math.abs(shape - 16 / 9) < 0.02, 'full screen is not 16:9: ' + shape);
+  const names = () => js(`[...document.querySelectorAll('[popover] [role=button]')].map(b => b.getAttribute('aria-label') || b.textContent)`);
+  assert.deepStrictEqual(await names(), ['Show tools'], 'the tools start hidden');
+  for (const keyCode of ['Escape', 'f', 'F11']) for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode });
+  await wait(500);
+  assert.ok(await isFull(), 'a key left full screen');
+  await click('Show tools');
+  await until('the tools', async () => (await names()).includes('Red marker'));
+  await js(`document.querySelector('[popover] [aria-label="White chalk"]').click()`);
+  await until('the white pen', () => js(`document.querySelector('[popover] [aria-label="White chalk"]').getAttribute('aria-pressed') === 'true'`));
   await click('Exit full screen');
-  await until('full screen to end', () => js('!document.fullscreenElement'));
-  step('full screen drawing offers pens and a way out');
+  await until('the second tap to be asked for', async () => (await names()).includes('Tap again to exit'));
+  assert.ok(await isFull(), 'one tap left full screen');
+  await click('Tap again to exit');
+  await until('full screen to end', async () => !(await isFull()));
+  await wait(1000);
+  step('full screen drawing hides its tools and only its button leaves it');
 
   // remote
   const port = 8793;

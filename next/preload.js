@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('show', {
   showOpen: call('shows:open'),
   showSave: call('shows:save'),
   screens: call('screens'),
+  drawFull: call('draw:full'),
   onSwitcher: cb => ipcRenderer.on('switcher:changed', (_e, s) => cb(s)),
   signal: m => ipcRenderer.send('monitor:signal', m),
   onSignal: cb => ipcRenderer.on('monitor:signal', (_e, m) => cb(m)),
