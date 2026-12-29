@@ -1878,12 +1878,12 @@ async function checkJoinQr() {
     if (open.length) {
       return checkFail(
         'Join QR is on, but the open output window does not show it yet.',
-        'Open or focus the output window, wait a second, then press Check again. For NDI or Syphon, add that output first.',
+        'Open or focus the output window, wait a second, then press Check again. For NDI, add that output first.',
       );
     }
     return checkFail(
       'Join QR is on, but no output window or NDI feed can show it.',
-      'Add an output with Screen window, NDI or Syphon under New output, then press Check again.',
+      'Add an output with Screen window or NDI under New output, then press Check again.',
     );
   }
   const places = [];

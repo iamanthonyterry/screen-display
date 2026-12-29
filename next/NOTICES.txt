@@ -1,19 +1,11 @@
 Screen Display uses the following software.
 
 NDI
-NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video
-This product includes NDI software, copyright Vizrt NDI AB. It is not a product of NDI and NDI does not sponsor it.
-For the NDI parts you may not modify, reverse engineer, decompile or disassemble them or the NDI protocols, work
-around their technical limits, or remove their notices, and you must follow United States export laws. They come
-with no warranty of any kind, and NDI and its licensors are not liable for any damages from their use, to the
-extent the law allows.
-
-Syphon output (Mac only)
-node-syphon, GPL-3.0 or later. https://github.com/benoitlahoz/node-syphon
-Syphon framework, copyright bangnoise (Tom Butterworth) and vade (Anton Marini), BSD license. https://syphon.info
+NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video The NDI terms are in the license above. The
+licenses of the code inside the NDI library are in libndi_licenses.txt, inside the app.
 
 Fonts
-Shantell Sans, copyright The Shantell Sans Project Authors, SIL Open Font License 1.1. The license text is in next/fonts/ShantellSans-OFL.txt inside the app.
+Fraunces, copyright The Fraunces Project Authors, SIL Open Font License 1.1. The license text is in next/fonts/Fraunces-OFL.txt inside the app.
 
 Other libraries
 Electron (MIT), React and react-dom (MIT), react-native-web (MIT), grandi (Apache-2.0), sharp (Apache-2.0) with

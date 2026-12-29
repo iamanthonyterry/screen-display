@@ -74,7 +74,7 @@ function useSpeakers() {
   return list;
 }
 
-function Outputs({ out, show, beam, setOutput, outputName, sound, mac, t }) {
+function Outputs({ out, show, beam, setOutput, outputName, sound, t }) {
   const speakers = useSpeakers();
   const routes = [['program', 'Program'], ['clean', 'Program without drawing'], ['preview', 'Preview'], ['multiview', 'Multiview'], ...show.sources.map(x => ['source:' + x.id, x.name]), ...beamInputs(beam)];
   const route = (output, label) => {
@@ -92,11 +92,9 @@ function Outputs({ out, show, beam, setOutput, outputName, sound, mac, t }) {
       {route('ndi', 'NDI shows')}
       <Pick t={t} label="Output size" value={out.ndiSize} onChange={v => setOutput('ndiSize', v)} options={[['720', '1280×720'], ['1080', '1920×1080'], ['4k', '3840×2160']]} />
       {out.ndi ? <Note t={t}>{out.ndiStatus ? `Sending, ${out.ndiStatus.clients} connection${out.ndiStatus.clients === 1 ? '' : 's'}` : 'Starting…'}</Note> : null}
-      {mac ? <Input t={t} label="Syphon" type="checkbox" checked={out.syphon} onChange={e => setOutput('syphon', e.target.checked)} /> : null}
-      {mac ? route('syphon', 'Syphon shows') : null}
       <Pick t={t} label="Video sound plays on" value={sound} onChange={v => window.show.run({ sound: v })}
         options={[['', 'This computer’s default'], ...speakers, ...(sound && !speakers.some(x => x[0] === sound) ? [[sound, 'Not connected']] : [])]} />
-      <Note t={t}>{mac ? 'NDI and Syphon carry pictures only, no sound.' : 'NDI carries pictures only, no sound. Syphon works on a Mac only.'}</Note>
+      <Note t={t}>NDI carries pictures only, no sound.</Note>
       <View style={s.row}><Button label="Test pattern" onPress={() => window.show.panic('test')} t={t} /></View>
       {out.errors.map(e => <Note key={e} t={t}>{e}</Note>)}
     </>

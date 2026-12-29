@@ -71,7 +71,7 @@ function cleanShow(input, canvas = {}) {
     name: str(input?.name, 60) || 'Untitled show', cues, cue: cues.some(c => c.id === input?.cue) ? input.cue : '',
     sources, scenes, program, preview: target(input?.preview, program),
     fadeMs: Number.isInteger(input?.fadeMs) && input.fadeMs >= 100 && input.fadeMs <= 5000 ? input.fadeMs : 500,
-    routes: { display: route(input?.routes?.display), ndi: route(input?.routes?.ndi), syphon: route(input?.routes?.syphon) },
+    routes: { display: route(input?.routes?.display), ndi: route(input?.routes?.ndi) },
   };
 }
 

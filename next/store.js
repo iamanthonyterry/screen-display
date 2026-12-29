@@ -77,7 +77,7 @@ const OVERRIDES = ['', 'black', 'logo', 'test'];
 function cleanRun(s) {
   const o = s?.outputs;
   return {
-    outputs: { display: typeof o?.display === 'string' && /^(window|\d{1,20})$/.test(o.display) ? o.display : '', ndi: o?.ndi === true, syphon: o?.syphon === true },
+    outputs: { display: typeof o?.display === 'string' && /^(window|\d{1,20})$/.test(o.display) ? o.display : '', ndi: o?.ndi === true },
     override: OVERRIDES.includes(s?.override) ? s.override : '',
     countdowns: Object.fromEntries(Object.entries(s?.countdowns || {}).filter(([k, v]) => /^[a-z0-9]{1,16}$/i.test(k) && Number.isFinite(v)).slice(0, 32)),
     sound: typeof s?.sound === 'string' && s.sound.length <= 200 ? s.sound : '',

@@ -34,7 +34,7 @@ test('unsafe values from a file are dropped', () => {
   const show = cleanShow({ sources: [{ id: 'a', type: 'image', file: '../../secret.png' }, { id: 'b', type: 'web' }, { id: '../x', type: 'color' }], scenes: [{ id: 's', a: 'gone', layout: 'spiral' }], routes: { ndi: 'source:gone', display: 'multiview' }, fadeMs: 1e9 });
   assert.deepStrictEqual(show.sources.map(s => [s.id, s.file]), [['a', '']]);
   assert.deepStrictEqual(show.scenes, [{ id: 's', name: 'Scene', layout: 'full', a: '', b: '' }]);
-  assert.deepStrictEqual(show.routes, { display: 'multiview', ndi: 'program', syphon: 'program' });
+  assert.deepStrictEqual(show.routes, { display: 'multiview', ndi: 'program' });
   assert.strictEqual(show.fadeMs, 500);
 });
 

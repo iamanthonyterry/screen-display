@@ -35,7 +35,7 @@ const flush = () => { clearTimeout(saveTimer); if (saveTimer) store.save(stateFi
 const later = changes => { state = { ...state, ...changes }; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); };
 const commit = changes => { later(changes); flush(); return view(); };
 // The window gets the profile and a summary; the PIN and the rest stay here.
-const view = () => ({ appName: store.APP_NAME, profile: state.profile, imported: Object.keys(state.canvas).length, override: state.override, live: state.live, setup: state.setup, sound: state.sound, mac: process.platform === 'darwin' });
+const view = () => ({ appName: store.APP_NAME, profile: state.profile, imported: Object.keys(state.canvas).length, override: state.override, live: state.live, setup: state.setup, sound: state.sound });
 
 // 1.x kept Canvas settings in localStorage. Every file:// page shares it, so a blank one can read it.
 // The keys are copied, not moved: going back to 1.x keeps working.
@@ -96,7 +96,7 @@ function sendTally(force) {
 }
 
 // The outputs that are on, as what each shows.
-const routed = () => { const on = outputs.status(); return ['display', 'ndi', 'syphon'].filter(k => on[k]).map(k => state.show.routes[k]); };
+const routed = () => { const on = outputs.status(); return ['display', 'ndi'].filter(k => on[k]).map(k => state.show.routes[k]); };
 const airNow = () => switcher.onAir(state.show, Date.now() < fadeEnds ? fadeFrom : state.show.program, routed());
 
 // A countdown starts when it goes on air. Its end is kept, so a crash does not start it again.
@@ -301,7 +301,7 @@ handle('beam:local-network', () => checkLocalNetwork({ platform: process.platfor
 handle('beam:network-settings', () => shell.openExternal(SETTINGS_URL));
 
 // the window learns whether a PIN is set, never the PIN
-handle('notices', () => fs.readFileSync(path.join(__dirname, 'NOTICES.txt'), 'utf8'));
+handle('notices', () => ['EULA.txt', 'NOTICES.txt'].map(f => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n'));
 handle('canvas:settings', () => { const { remotePin, ...rest } = state.canvas; return { ...rest, pinSet: !!remotePin }; });
 handle('canvas:set', (key, value) => {
   later({ canvas: store.cleanCanvas({ ...state.canvas, [key]: value }) });
@@ -382,7 +382,7 @@ handle('screens', async () => (await desktopCapturer.getSources({ types: ['scree
 handle('outputs:state', () => outputState());
 handle('outputs:set', (kind, value) => {
   if (kind === 'ndiSize' && NDI_SIZES[value]) { commit({ ndiSize: value }); outputs.push(); }
-  else if (['display', 'ndi', 'syphon'].includes(kind)) outputs.set(kind, value);
+  else if (['display', 'ndi'].includes(kind)) outputs.set(kind, value);
   countdowns();
   outputs.push();
   sendTally();

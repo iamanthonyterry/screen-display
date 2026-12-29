@@ -196,7 +196,7 @@ function showCheck({ beam, out, show, network }) {
   add('Video', beam.video && live, !beam.video ? 'Phones are in Light only mode. Skip this for a light-only show.'
     : live ? `${live} of ${online.length} send video.` : 'No video has arrived. Keep phones awake and check Local Network.');
 
-  const outputs = [out?.display && 'screen', out?.ndi && 'NDI', out?.syphon && 'Syphon'].filter(Boolean);
+  const outputs = [out?.display && 'screen', out?.ndi && 'NDI'].filter(Boolean);
   // what was asked for is not what runs: an error, or NDI that never started, fails
   const broken = out?.errors?.[0] || (out?.ndi && !out.ndiStatus && 'NDI has not started.');
   const dark = sourcesIn(show.program, show.scenes || []).filter(id => id.startsWith('phone:') && !out?.phones?.[id.slice(6)]?.live);

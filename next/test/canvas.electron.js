@@ -302,14 +302,6 @@ async function main(win) {
   output.close();
   await until('the output turned off', async () => (await js(`window.show.outputs()`)).display === '' && !find());
 
-  if (process.platform === 'darwin' && !process.env.CI) {
-    await js(`window.show.setOutput('syphon', true)`);
-    await wait(1500);
-    const s = await js(`window.show.outputs()`);
-    console.log('SYPHON', s.syphon, s.errors.join('; ') || 'started');
-    await js(`window.show.setOutput('syphon', false)`);
-  }
-
   // the mixer dies: it starts again, and the picture, ink and outputs come back
   await onProgram(js, camera);
   await drag(0.2, 0.8, 0.8, 0.8);
@@ -338,7 +330,7 @@ app.on('browser-window-created', (_e, w) => w.webContents.on('preload-error', (_
 app.on('browser-window-created', (_e, w) => w.webContents.once('did-finish-load', () => {
   if (!w.webContents.getURL().endsWith('next/index.html')) return;
   main(w).catch(e => { failed = true; console.log('FAIL', e.message); }).finally(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} // Windows still holds files open
     app.exit(failed ? 1 : 0);
   });
 }));

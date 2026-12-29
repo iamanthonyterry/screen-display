@@ -59,6 +59,6 @@ if (mode) {
     console.error('FAIL', e.message);
     app.exit(1);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} // Windows still holds files open
   }
 }

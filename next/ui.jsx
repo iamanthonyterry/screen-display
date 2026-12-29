@@ -147,7 +147,7 @@ function Settings({ data, run, t }) {
       <Text accessibilityRole="header" style={[kit.heading, { color: t.textPrimary }]}>Organization</Text>
       <Field label="Organization name" value={profile.name} onSave={name => save({ name })} t={t} />
       <Field label="Output source name" value={profile.outputName} onSave={outputName => save({ outputName })} t={t} />
-      <Text style={[kit.text, { color: t.textSecondary }]}>Receivers will see “{profile.outputName} Program” when NDI or Syphon is on.</Text>
+      <Text style={[kit.text, { color: t.textSecondary }]}>Receivers will see “{profile.outputName} Program” when NDI is on.</Text>
       <Text style={[kit.text, { color: t.textSecondary }]}>Accent color</Text>
       <View style={kit.row}>
         {Object.entries(tokens.accents).map(([key, hex]) => (
@@ -291,7 +291,7 @@ function App() {
           <View style={kit.row}>{Object.keys(TABS).map(name => <Button key={name} label={name} on={tab === name} onPress={() => setTab(name)} t={t} />)}</View>
           {tab === 'Settings' ? <Settings data={data} run={run} t={t} /> : (
             <ScrollView contentContainerStyle={kit.stack}>
-              {c && out && show ? <Tab show={show} beam={beam} beat={beat} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} sound={data.sound} mac={data.mac} t={t} /> : null}
+              {c && out && show ? <Tab show={show} beam={beam} beat={beat} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} sound={data.sound} t={t} /> : null}
             </ScrollView>
           )}
         </View>}

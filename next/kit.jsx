@@ -4,7 +4,7 @@ import tokens from './tokens';
 
 const { radius, spacing } = tokens;
 export const sans = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-export const title = '"Shantell Sans", ui-rounded, system-ui, sans-serif';
+export const title = 'Fraunces, ui-serif, Georgia, serif';
 
 export function Button({ label, name, on, swatch, big, onPress, t }) {
   return (

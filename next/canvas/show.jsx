@@ -59,7 +59,7 @@ export function Show({ show, out, t }) {
   useEffect(() => setName(show.name), [show.name]);
   const run = (action, replaces) => {
     // opening another show changes what is on the outputs at once
-    if (replaces && (out.display || out.ndi || out.syphon) && !window.confirm('An output is on. Change the show on it now?')) return;
+    if (replaces && (out.display || out.ndi) && !window.confirm('An output is on. Change the show on it now?')) return;
     action().then(next => { setList(next); setError(''); }, e => setError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')));
   };
   return (

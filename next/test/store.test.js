@@ -38,3 +38,9 @@ test('a profile travels without secrets, and other files are refused', () => {
   const odd = store.cleanProfile({ name: '  ', accent: '#123', logo: 'data:image/svg+xml;base64,AAAA' });
   assert.deepStrictEqual([odd.name, odd.accent, odd.logo], ['My organization', 'green', '']);
 });
+
+test('a saved Syphon output, from before 2.0 dropped it, loads as off', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sd-sy-')), 'state.json');
+  fs.writeFileSync(file, JSON.stringify({ version: 1, outputs: { ndi: true, syphon: true } }));
+  assert.deepStrictEqual(store.load(file).outputs, { display: '', ndi: true });
+});

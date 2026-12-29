@@ -1,5 +1,5 @@
 // The mixer: a hidden window that opens every source once and renders every picture there is:
-// Program, clean, Preview, multiview and single sources. It sends NDI and Syphon itself, draws
+// Program, clean, Preview, multiview and single sources. It sends NDI itself, draws
 // the display output window, and streams the interface's monitors. Only ever loads local files.
 const { ipcRenderer } = require('electron');
 const path = require('path');
@@ -22,7 +22,6 @@ async function run() {
     if (!grandi.isSupportedCPU()) throw new Error('NDI is not supported on this computer');
     grandi.initialize();
   } catch (e) { ndiError = String(e.message || e); grandi = null; }
-  const syphon = require('../../syphon');
   // Beam's join code, team board and quiz screen are drawn by the same code its own dashboard uses.
   const stage = await import(pathToFileURL(path.join(__dirname, '../../beam/public/stage-draw.js')).href);
   const phones = createPhones({ send: m => ipcRenderer.send('mixer:beam', m) });
@@ -193,7 +192,7 @@ async function run() {
 
   // ---------- outputs ----------
   let ndi = null, syph = null, display = null;
-  const errors = { ndi: '', syphon: '', display: '' };
+  const errors = { ndi: '', display: '' };
 
   async function setNdi(want) {
     const key = want ? `${want.name}|${want.size}` : '';
@@ -216,16 +215,6 @@ async function run() {
     } catch (e) { errors.ndi = String(e.message || e); }
   }
 
-  function setSyphon(want) {
-    const name = want?.name || '';
-    if ((syph?.name || '') === name) return;
-    if (syph) { syph.encoder.close(); syphon.stop(); syph = null; }
-    errors.syphon = '';
-    if (!name) return;
-    const r = syphon.start(name);
-    if (!r.ok) { errors.syphon = r.error; return; }
-    syph = { name, encoder: createEncoder((bytes, _mode, w, h) => syphon.publish(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), w, h)) };
-  }
 
   // The window is opened from here, so it shares this process and takes pictures with drawImage.
   function setDisplay(target) {
@@ -290,19 +279,12 @@ async function run() {
     sources.tick();
     const [w, h] = NDI_SIZES[config.ndiSize] || NDI_SIZES['1080'];
     const route = r => config.override ? 'override' : config.show.routes[r];
-    const shown = ['display', 'ndi', 'syphon'].filter(k => ({ display, ndi, syphon: syph })[k]).map(k => config.show.routes[k]);
+    const shown = ['display', 'ndi'].filter(k => ({ display, ndi })[k]).map(k => config.show.routes[k]);
     sources.air(onAir(config.show, fade.mix < 1 ? fade.from : config.show.program, shown), !!config.override, config.sound);
 
     if (ndi?.encoder) {
       const name = route('ndi');
       ndi.encoder.frame(bus(name, ndi.w, ndi.h), config.area.frac < 1 && name !== 'multiview' && name !== 'override' ? 'rgba' : 'uyvy');
-    }
-    if (syph) {
-      const name = route('syphon'), full = bus(name, w, h), area = name === 'multiview' || name === 'override' ? { x: 0, w } : strip(w);
-      const cut = canvas('syphon', area.w, h), c = cut.getContext('2d');
-      c.clearRect(0, 0, area.w, h);
-      c.drawImage(full, area.x, 0, area.w, h, 0, 0, area.w, h);
-      syph.encoder.frame(cut, 'bgra');
     }
     if (display) {
       const el = display.win.closed ? (display = null) : canvasIn(display.win);
@@ -329,7 +311,7 @@ async function run() {
       ipcRenderer.send('mixer:status', {
         sources: sources.states(), errors: { ...errors }, phones: phones.states(), sheet: phones.live().map(m => m.id),
         ndi: ndi?.sender ? { name: ndi.sender.sourceName(), clients: ndi.sender.connections(), dropped: ndi.encoder.dropped } : null,
-        syphon: !!syph, display: display?.target || '',
+        display: display?.target || '',
       });
     }
   }
@@ -359,7 +341,6 @@ async function run() {
       if (code) { const image = new Image(); image.onload = () => { if (qrSource === code) qr = image; }; image.src = code; }
     }
     setNdi(c.outputs.ndi);
-    setSyphon(c.outputs.syphon);
     setDisplay(c.outputs.display);
   });
   ipcRenderer.on('mixer:ink', (_e, m) => ink.message(m));
@@ -372,7 +353,7 @@ async function run() {
     setTimeout(look, 2000);
   };
   look();
-  addEventListener('beforeunload', () => { phones.closeAll(); sources.closeAll(); ndi?.close(); setSyphon(null); display?.win.close(); });
+  addEventListener('beforeunload', () => { phones.closeAll(); sources.closeAll(); ndi?.close(); display?.win.close(); });
   ipcRenderer.send('mixer:ready');
 }
 

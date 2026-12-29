@@ -2,12 +2,14 @@
 
 A Mac and Windows app with two tools, opened from one home page:
 
-- **Canvas:** draw over a live camera, with MIDI control and a PIN-protected web remote. Sends to a display, a window, NDI or Syphon.
-- **Beam:** turns phones on the same Wi-Fi into a light show, camera feeds, teams or a quiz. Sends to windows, NDI or Syphon.
+- **Canvas:** draw over a live camera, with MIDI control and a PIN-protected web remote. Sends to a display, a window or NDI.
+- **Beam:** turns phones on the same Wi-Fi into a light show, camera feeds, teams or a quiz. Sends to windows or NDI.
 
 Beam asks for a host PIN the first time it opens. Other devices need it to control the show; phones that join do not. The app on the laptop stays unlocked.
 
-Syphon is Mac only. On Windows, Beam needs its own public HTTPS certificate.
+2.0 has no Syphon output. On Windows, Beam needs its own public HTTPS certificate.
+
+The app's license terms, including NDI's, are in [next/EULA.txt](next/EULA.txt).
 
 ## Run it
 
@@ -19,7 +21,7 @@ pnpm run setup
 pnpm start
 ```
 
-`setup` downloads Electron and a pinned Syphon framework.
+`setup` downloads Electron.
 
 ## Test
 
@@ -44,7 +46,7 @@ GitHub Actions runs the tests, builds both apps, and publishes the release only 
 | `home.*` | Home page |
 | `canvas.*`, `output.html` | Canvas and the picture it sends out |
 | `remote-server.js`, `remote.html` | Canvas web remote (port 8787) |
-| `ndi.js`, `syphon.js` | Video outputs |
+| `ndi.js` | NDI output |
 | `beam/server.mjs`, `beam/public/` | Beam server (ports 8080 and 8443) and its pages |
 | `scripts/` | Setup, local start and packaging |
 

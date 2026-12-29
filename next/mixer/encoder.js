@@ -1,5 +1,5 @@
 // Reads a canvas back from the GPU without waiting on it, packed the way an output wants it.
-// mode: 'uyvy' (opaque NDI, half the bytes), 'rgba' (NDI with see-through parts), 'bgra' (Syphon).
+// mode: 'uyvy' (opaque NDI, half the bytes), 'rgba' (NDI with see-through parts).
 const VERT = `#version 300 es
 out vec2 uv;
 void main() {
@@ -16,7 +16,6 @@ in vec2 uv;
 out vec4 color;
 void main() {
   if (mode == 1) { color = texture(picture, uv); return; }
-  if (mode == 2) { color = texture(picture, uv).bgra; return; }
   // UYVY (BT.709), one texel for two pixels.
   vec2 half_ = vec2(0.5 / width, 0);
   vec3 a = texture(picture, uv - half_).rgb, b = texture(picture, uv + half_).rgb, m = (a + b) * 0.5;
@@ -24,7 +23,7 @@ void main() {
   color = vec4(0.5 + dot(m, vec3(-0.1006, -0.3386, 0.4392)), 0.0627 + dot(a, Y),
                0.5 + dot(m, vec3(0.4392, -0.3989, -0.0403)), 0.0627 + dot(b, Y));
 }`;
-const MODES = { uyvy: 0, rgba: 1, bgra: 2 };
+const MODES = { uyvy: 0, rgba: 1 };
 
 // send(bytes, mode, width, height) may return a promise; the next frame waits for it.
 function createEncoder(send) {

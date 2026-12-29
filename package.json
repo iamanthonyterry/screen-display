@@ -1,7 +1,7 @@
 {
   "name": "screen-display",
   "version": "2.0.0",
-  "description": "Canvas drawing and Beam phone light show with shared NDI, Syphon and display outputs",
+  "description": "Canvas drawing and Beam phone light show with shared NDI and display outputs",
   "main": "next/main.js",
   "author": "Roses as Humans",
   "packageManager": "pnpm@10.34.10",
@@ -35,8 +35,7 @@
       "build/icon.png",
       "beam/**",
       "!beam/certs/**",
-      "!beam/test/**",
-      "!node_modules/node-syphon/dist/Frameworks/**"
+      "!beam/test/**"
     ],
     "directories": {
       "output": "dist"
@@ -65,20 +64,13 @@
       "extendInfo": {
         "NSCameraUsageDescription": "Screen Display uses video inputs such as cameras and capture devices.",
         "NSMicrophoneUsageDescription": "Screen Display uses audio inputs for video sources.",
-        "NSLocalNetworkUsageDescription": "Screen Display uses the local network to find and connect to phones on the same Wi-Fi and to send NDI and Syphon."
+        "NSLocalNetworkUsageDescription": "Screen Display uses the local network to find and connect to phones on the same Wi-Fi and to send NDI."
       },
-      "extraFiles": [
-        {
-          "from": "node_modules/node-syphon/dist/Frameworks/Syphon.framework",
-          "to": "Frameworks/Syphon.framework"
-        }
-      ],
-      "x64ArchFiles": "Contents/{Frameworks/Syphon.framework/**,Resources/app.asar.unpacked/node_modules/node-syphon/dist/bin/syphon.node,Resources/app.asar.unpacked/node_modules/{@grandi,@img}/**}"
+      "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/{@grandi,@img}/**"
     },
     "npmRebuild": false,
     "asarUnpack": [
       "beam/make-cert.sh",
-      "**/node_modules/node-syphon/dist/bin/**",
       "**/node_modules/grandi/**",
       "**/node_modules/@grandi/**",
       "**/node_modules/sharp/**",
@@ -100,8 +92,5 @@
     "qrcode-generator": "^2.0.4",
     "sharp": "^0.35.6",
     "ws": "^8.23.4"
-  },
-  "optionalDependencies": {
-    "node-syphon": "1.5.1"
   }
 }

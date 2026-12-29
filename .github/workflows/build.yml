@@ -29,9 +29,7 @@ jobs:
         with:
           node-version: 20
           cache: pnpm
-      # Install scripts are skipped on purpose: node-syphon's postinstall downloads an unpinned
-      # framework. scripts/setup.js runs Electron's installer and fetches the Syphon framework
-      # from a pinned release, verified by SHA-256 (macOS only).
+      # Install scripts are skipped on purpose; scripts/setup.js runs Electron's installer.
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run setup
       # electron-builder 25.1.8 passes the .p12 password to set-key-partition-list -k,

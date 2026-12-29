@@ -170,7 +170,7 @@ app.on('browser-window-created', (_e, w) => w.webContents.once('did-finish-load'
   if (!w.webContents.getURL().endsWith('next/index.html')) return;
   w.webContents.on('console-message', e => { if (e.level === 'error') console.log('UI', e.message); });
   main(w).catch(e => { failed = true; console.log('FAIL', e.message); }).finally(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} // Windows still holds files open
     app.exit(failed ? 1 : 0);
   });
 }));

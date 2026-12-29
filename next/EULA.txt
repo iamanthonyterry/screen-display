@@ -1,0 +1,31 @@
+Screen Display license
+
+Screen Display is provided by Roses as Humans, free of charge. By using it you agree to these terms.
+
+NDI
+Screen Display includes NDI software, copyright Vizrt NDI AB (NDI, Inc.). For the NDI software, the NDI
+protocols and every part of them, you may not:
+- modify them;
+- reverse engineer, disassemble, decompile or recompile them, or try to, including the protocols they send or
+  receive over a network or use inside a computer;
+- get around their technical limits;
+- remove, hide or change their copyright or other notices.
+
+NDI and its licensors give no warranty of any kind for the NDI software. To the extent the law allows, NDI and its
+licensors are not liable for any direct, indirect, incidental or consequential damages from using Screen Display.
+
+You must follow all export laws and regulations of the United States, and may not export any part of Screen
+Display in breach of them.
+
+If you are a developer who uses Screen Display to make your own product that works with NDI, you must follow the
+NDI SDK license, keep your product fully compatible with NDI, and put these NDI terms in your product's license.
+
+NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video
+Screen Display is not a product of NDI, and NDI does not sponsor it.
+
+Other software
+The other libraries in Screen Display stay under their own licenses, listed below. Nothing here limits the rights
+those licenses give you.
+
+No warranty
+Screen Display is provided as is, without warranty.

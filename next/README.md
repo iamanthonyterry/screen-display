@@ -14,12 +14,12 @@ Run from source, 2.0 uses its own settings folder (`screen-display-next-dev`). A
 
 A video switcher with drawing on top: sources (camera, NDI, screen or window, picture, color), scenes
 (one source, picture in picture, side by side, lower third picture), Preview and Program with Cut and Fade,
-multiview, and a choice of what the screen, NDI and Syphon outputs show. Drawing, MIDI and the phone remote
+multiview, and a choice of what the screen and NDI outputs show. Drawing, MIDI and the phone remote
 work as Canvas did; half and third width apply to every scene.
 
 Keys: 1–9 put a scene on Preview, Enter cuts, Space fades, Shift 1–9 pick pens.
 
-- `mixer/`: a hidden window that opens each source once and renders every picture. It sends NDI and Syphon,
+- `mixer/`: a hidden window that opens each source once and renders every picture. It sends NDI,
   draws the screen output window, and streams the interface's monitors over a local WebRTC connection.
 - `switcher.js`: the saved sources, scenes and routing, and the fade timing.
 - `canvas/engine.js`: the drawing behavior of 1.x `canvas.js`, in a fixed 1920×1080 frame.
@@ -45,7 +45,7 @@ Sources also include video files, text, and a clock or countdown. Build a cue li
 **Black** and **Logo** cover every output and leave Program as it was. **Show** saves, copies and opens shows.
 A restart comes back to the same show, cue, outputs and countdowns. Drawing has shapes, arrows and a spotlight.
 
-NDI and Syphon carry no sound. Pictures and videos stay in this computer's settings folder.
+NDI carries no sound. Pictures and videos stay in this computer's settings folder.
 
 Not done yet: web page and audio-only sources; one server and PIN for Beam and the drawing remote;
 packaging, updates and renaming an installed app.
