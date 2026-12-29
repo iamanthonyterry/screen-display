@@ -50,7 +50,7 @@ async function importV1() {
 
 function handle(channel, fn) {
   ipcMain.handle(channel, (event, ...args) => {
-    if (event.senderFrame !== win?.webContents.mainFrame) throw new Error('Not allowed');
+    if (!fromWindow(event)) throw new Error('Not allowed');
     return fn(...args);
   });
 }
@@ -356,7 +356,8 @@ handle('outputs:set', (kind, value) => {
   sendTally();
   return outputState();
 });
-const fromWindow = event => event.senderFrame === win?.webContents.mainFrame;
+// The window can still be talking while it closes.
+const fromWindow = event => !!win && !win.isDestroyed() && event.senderFrame === win.webContents.mainFrame;
 ipcMain.on('canvas:msg', (e, m) => { if (fromWindow(e) && m && typeof m === 'object') outputs.ink(m); });
 ipcMain.on('monitor:signal', (e, m) => { if (fromWindow(e) && m && typeof m === 'object') outputs.signal(m); });
 for (const channel of ['mixer:ready', 'mixer:signal', 'mixer:ndi-sources', 'mixer:status', 'mixer:beam']) ipcMain.on(channel, (e, p) => outputs.fromMixer(e.sender, channel, p));
