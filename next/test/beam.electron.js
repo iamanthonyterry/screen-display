@@ -144,7 +144,11 @@ async function main(win) {
 
   // the server dies: it starts again, and video and tally return
   await js(`window.show.beamRequest('video', { video: 'on' }).then(() => window.show.act({ t: 'preview', ref: 'phone:${id}' }))`);
-  const serverPid = () => require('child_process').spawnSync('lsof', ['-ti', 'tcp:19180', '-sTCP:LISTEN'], { encoding: 'utf8' }).stdout.trim();
+  const serverPid = () => { // Windows has no lsof
+    const run = (cmd, args) => require('child_process').spawnSync(cmd, args, { encoding: 'utf8' }).stdout || '';
+    if (process.platform !== 'win32') return run('lsof', ['-ti', 'tcp:19180', '-sTCP:LISTEN']).trim();
+    return run('netstat', ['-ano', '-p', 'tcp']).match(/:19180\s+\S+\s+LISTENING\s+(\d+)/)?.[1] || '';
+  };
   const before = serverPid();
   process.kill(Number(before), 'SIGKILL');
   await until('a new server', async () => serverPid() && serverPid() !== before && (await state()).running, 30000);

@@ -24,6 +24,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run setup
+      # What a Windows build ships. Separate steps, so PowerShell cannot hide a failure.
+      - if: ${{ runner.os == 'Windows' }}
+        run: choco install innoextract -y
+      - if: ${{ runner.os == 'Windows' }}
+        run: pnpm run ndi
+      - if: ${{ runner.os == 'Windows' }}
+        run: node --input-type=module -e "import g from 'grandi'; const v = g.version(); console.log(v); if (!v.includes('6.4.0.2')) process.exit(1)"
       - run: pnpm run test:units
       # Beam needs its own certificate on Windows, so the app and Beam tests run on the Mac only.
       - if: ${{ runner.os == 'macOS' }}
