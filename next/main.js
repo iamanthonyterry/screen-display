@@ -1,5 +1,6 @@
 // Screen Display 2.0 shell: one window. Not part of the released 1.x app.
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, powerSaveBlocker, screen, session, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, powerSaveBlocker, protocol, screen, session, shell } = require('electron');
+const { Readable } = require('stream');
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
@@ -13,6 +14,9 @@ const { checkLocalNetwork, SETTINGS_URL } = require('../beam/electron/local-netw
 const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
 
 app.setName(store.APP_NAME);
+// Video files play with their sound without a click, and reach the canvas without tainting it.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+protocol.registerSchemesAsPrivileged([{ scheme: 'sdmedia', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 // The packaged app keeps the 1.x folder so settings carry over. Run from source, it must not touch them.
 if (!app.commandLine.hasSwitch('user-data-dir')) {
   app.setPath('userData', path.join(app.getPath('appData'), app.isPackaged ? 'screen-display' : 'screen-display-next-dev'));
@@ -27,7 +31,7 @@ const flush = () => { clearTimeout(saveTimer); if (saveTimer) store.save(stateFi
 const later = changes => { state = { ...state, ...changes }; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); };
 const commit = changes => { later(changes); flush(); return view(); };
 // The window gets the profile and a summary; the PIN and the rest stay here.
-const view = () => ({ appName: store.APP_NAME, profile: state.profile, imported: Object.keys(state.canvas).length });
+const view = () => ({ appName: store.APP_NAME, profile: state.profile, imported: Object.keys(state.canvas).length, override: state.override, live: state.live, setup: state.setup, sound: state.sound });
 
 // 1.x kept Canvas settings in localStorage. Every file:// page shares it, so a blank one can read it.
 // The keys are copied, not moved: going back to 1.x keeps working.
@@ -59,7 +63,7 @@ const outputState = () => ({ ...outputs.status(), ndiSize: state.ndiSize });
 const mediaDir = () => path.join(app.getPath('userData'), 'media');
 let take = { n: 0, ms: 0 }, fadeEnds = 0, fadeFrom = '';
 const mixerConfig = () => ({
-  show: state.show, take, name: `${state.profile.outputName} Program`, ndiSize: state.ndiSize, mediaDir: mediaDir(),
+  show: state.show, take, override: state.override, logo: state.override === 'logo' ? state.profile.logo : '', countdowns: state.countdowns, sound: state.sound, name: `${state.profile.outputName} Program`, ndiSize: state.ndiSize, mediaDir: mediaDir(),
   area: { frac: state.canvas.areaWidth ?? 1, side: state.canvas.areaSide ?? 'left' },
   beam: beam.running && {
     phonesView, qrImage: beam.qrImage,
@@ -80,13 +84,27 @@ const sendPhones = () => outputs?.beam({ devices: beam.devices, video: beam.vide
 // Tells the phones which of them are on air or next, only when that changes.
 function sendTally(force) {
   if (!beam.running) return;
-  const on = outputs.status();
-  const routed = ['display', 'ndi', 'syphon'].filter(k => on[k]).map(k => state.show.routes[k]);
-  const next = switcher.tally(state.show, Date.now() < fadeEnds ? fadeFrom : state.show.program, routed);
+  const next = switcher.tally(state.show, Date.now() < fadeEnds ? fadeFrom : state.show.program, routed());
   const key = JSON.stringify(next);
   if (key === sentTally && !force) return;
   sentTally = key;
   server.post('tally', next);
+}
+
+// The outputs that are on, as what each shows.
+const routed = () => { const on = outputs.status(); return ['display', 'ndi', 'syphon'].filter(k => on[k]).map(k => state.show.routes[k]); };
+const airNow = () => switcher.onAir(state.show, Date.now() < fadeEnds ? fadeFrom : state.show.program, routed());
+
+// A countdown starts when it goes on air. Its end is kept, so a crash does not start it again.
+let aired = null;
+function countdowns() {
+  const now = airNow(), next = { ...state.countdowns };
+  for (const s of state.show.sources) {
+    if (s.type !== 'timer' || s.mode !== 'countdown') delete next[s.id];
+    else if (now.has(s.id) && aired && !aired.has(s.id)) next[s.id] = Date.now() + s.seconds * 1000;
+  }
+  aired = now;
+  if (JSON.stringify(next) !== JSON.stringify(state.countdowns)) later({ countdowns: next });
 }
 
 function joinAddress(url) { beam.setupUrl = url; beam.qrImage = qrOf(url); }
@@ -96,6 +114,7 @@ function onBeamEvent(name, data) {
     Object.assign(beam, { running: true, error: '', info: data, mode: data.mode || 'show', video: data.settings?.video === 'on' });
     joinAddress(data.setupUrl);
     sendTally(true);
+    loadQuiz();
     outputs.push();
   } else if (name === 'down') {
     Object.assign(beam, { running: false, error: data.error || '', info: null, devices: [], teams: null, quiz: null });
@@ -135,6 +154,7 @@ async function beamRequest(route, body) {
     else if (route === 'color') beam.info.settings.color = body.color;
     else if (route === 'lightmode') beam.info.settings.lightMode = body.mode;
     else if (route === 'lock') beam.info.locked = true;
+    if (route === 'quiz' && body.op === 'save') commit({ quiz: null });
     if (reply.teams) beam.teams = reply.teams;
     if (reply.quiz) beam.quiz = reply.quiz;
     if (route === 'mode') beam.mode = reply.mode;
@@ -170,8 +190,17 @@ function act(a) {
   if (!a || typeof a !== 'object') return state.show;
   if (a.t === 'scene' && a.n) a = { t: 'preview', ref: state.show.scenes[a.n - 1]?.id };
   // pictures are added by source:image only, which copies the file in
-  if (a.t === 'addSource' && a.source?.type === 'image') return state.show;
-  if (a.t === 'cut' || a.t === 'fade') {
+  if (a.t === 'addSource' && ['image', 'video'].includes(a.source?.type)) return state.show;
+  let next = null;
+  if (a.t === 'go' || a.t === 'back' || a.t === 'jump') {
+    // One press, one step, also in the middle of a fade.
+    const step = switcher.cueStep(state.show, a);
+    if (!step) return state.show;
+    fadeFrom = state.show.program;
+    take = { n: take.n + 1, ms: step.ms };
+    fadeEnds = step.ms ? Date.now() + step.ms : 0;
+    next = step.show;
+  } else if (a.t === 'cut' || a.t === 'fade') {
     const fading = Date.now() < fadeEnds;
     if (fading && a.t === 'fade') return state.show;
     const ms = a.t === 'fade' ? state.show.fadeMs : 0;
@@ -182,12 +211,55 @@ function act(a) {
     if (fading) { outputs.push(); sendTally(); return state.show; }
   }
   // saved a moment later, so dragging a color does not write to disk at every step
-  later({ show: switcher.cleanShow(switcher.act(state.show, a)) });
+  later({ show: switcher.cleanShow(next || switcher.act(state.show, a)) });
+  // a countdown whose length was edited starts again from the new length
+  if (a.t === 'source' && a.source?.seconds) { const { [a.source.id]: _, ...rest } = state.countdowns; state.countdowns = rest; }
+  changed();
+  if (fadeEnds) setTimeout(() => { countdowns(); sendTally(); }, fadeEnds - Date.now() + 50);
+  return state.show;
+}
+function changed() {
+  countdowns();
   outputs.push();
   toWindow('switcher:changed', state.show);
   sendTally();
-  if (fadeEnds) setTimeout(sendTally, fadeEnds - Date.now() + 50);
-  return state.show;
+}
+
+// ---------- saved shows: a library in the settings folder ----------
+const showDir = () => path.join(app.getPath('userData'), 'shows');
+const showPath = showId => path.join(showDir(), `${showId}.json`);
+function savedQuiz() {
+  if (state.quiz) return state.quiz; // not yet in Beam, which may still hold another show's
+  if (beam.quiz?.questions) return beam.quiz.questions.map(({ text, options, correct }) => ({ text, options, correct }));
+  try { return store.readShowFile(fs.readFileSync(showPath(state.showId), 'utf8')).quiz; } catch { return null; }
+}
+function saveShow() {
+  if (!state.showId) later({ showId: switcher.newId() });
+  fs.mkdirSync(showDir(), { recursive: true });
+  const file = showPath(state.showId), data = store.showFile(state.show, savedQuiz());
+  fs.writeFileSync(file + '.tmp', data);
+  fs.renameSync(file + '.tmp', file);
+  flush();
+}
+function listShows() {
+  let files = [];
+  try { files = fs.readdirSync(showDir()).filter(f => /^[a-z0-9]{1,16}\.json$/i.test(f)); } catch { /* none saved yet */ }
+  return { current: state.showId, shows: files.map(f => { try { return { id: f.slice(0, -5), name: store.readShowFile(fs.readFileSync(path.join(showDir(), f), 'utf8')).show.name }; } catch { return null; } }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name)) };
+}
+// Saved first, so nothing is lost by opening another.
+function useShow(showId, show, quiz) {
+  commit({ show, showId, quiz, countdowns: {} });
+  take = { n: take.n + 1, ms: 0 }; fadeEnds = 0; aired = null;
+  changed();
+  loadQuiz();
+  return listShows();
+}
+// Questions wait until Beam is up and no quiz is running.
+async function loadQuiz() {
+  if (!state.quiz || !beam.running || beam.quiz?.active) return;
+  if (!state.quiz.length) return commit({ quiz: null });
+  const reply = await server.request('quiz', { op: 'save', questions: state.quiz });
+  if (reply.ok) { if (reply.quiz) beam.quiz = reply.quiz; commit({ quiz: null }); outputs.push(); beamChanged(); }
 }
 handle('beam:state', () => beamView());
 handle('beam:on', on => beamOn(!!on));
@@ -215,9 +287,62 @@ handle('source:image', async () => {
   fs.copyFileSync(from, path.join(mediaDir(), file));
   const source = { type: 'image', name: path.parse(from).name.slice(0, 60), file };
   commit({ show: switcher.cleanShow(switcher.act(state.show, { t: 'addSource', source })) });
-  outputs.push();
-  toWindow('switcher:changed', state.show);
+  changed();
   return state.show;
+});
+handle('source:video', async () => {
+  const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Video', extensions: ['mp4', 'm4v', 'mov', 'webm'] }] });
+  if (r.canceled) return state.show;
+  const from = r.filePaths[0];
+  const file = `${switcher.newId()}${path.extname(from).toLowerCase()}`;
+  fs.mkdirSync(mediaDir(), { recursive: true });
+  await fs.promises.copyFile(from, path.join(mediaDir(), file)); // not the sync one: a large video would freeze the app
+  const source = { type: 'video', name: path.parse(from).name.slice(0, 60), file };
+  commit({ show: switcher.cleanShow(switcher.act(state.show, { t: 'addSource', source })) });
+  changed();
+  return state.show;
+});
+
+// A video file, with byte ranges so it can loop and seek. Only files in the media folder.
+function media(request) {
+  const file = new URL(request.url).pathname.slice(1);
+  if (!/^[a-z0-9]{1,16}\.(mp4|m4v|mov|webm)$/i.test(file)) return new Response(null, { status: 404 });
+  const full = path.join(mediaDir(), file);
+  let size;
+  try { size = fs.statSync(full).size; } catch { return new Response(null, { status: 404 }); }
+  const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
+  const start = m?.[1] ? +m[1] : m?.[2] ? Math.max(0, size - +m[2]) : 0;
+  const end = m?.[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+  if (start > end) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+  const headers = { 'Content-Type': /webm$/i.test(file) ? 'video/webm' : 'video/mp4', 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+  if (m) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+  return new Response(Readable.toWeb(fs.createReadStream(full, { start, end })), { status: m ? 206 : 200, headers });
+}
+
+handle('panic', what => { const override = store.cleanRun({ override: what }).override; commit({ override: state.override === override ? '' : override }); outputs.push(); toWindow('view:changed', view()); return view(); });
+handle('run:set', changes => {
+  const next = store.cleanRun({ ...state, ...changes });
+  commit({ sound: next.sound, live: next.live, setup: next.setup });
+  outputs.push();
+  return view();
+});
+handle('shows:list', () => listShows());
+handle('shows:save', name => {
+  // a new name makes a copy under that name
+  if (typeof name === 'string' && name.trim() && name.trim() !== state.show.name) {
+    const quiz = savedQuiz();
+    commit({ show: switcher.cleanShow({ ...state.show, name: name.trim() }), showId: switcher.newId(), quiz });
+    toWindow('switcher:changed', state.show);
+  }
+  saveShow();
+  return listShows();
+});
+handle('shows:new', () => { saveShow(); return useShow(switcher.newId(), switcher.cleanShow(null), []); });
+handle('shows:open', showId => {
+  if (!/^[a-z0-9]{1,16}$/i.test(showId) || showId === state.showId) return listShows();
+  const next = store.readShowFile(fs.readFileSync(showPath(showId), 'utf8'));
+  saveShow();
+  return useShow(showId, next.show, next.quiz);
 });
 // Asking for this list is what makes macOS ask for screen recording, so it runs only on request.
 handle('screens', async () => (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }))
@@ -226,6 +351,8 @@ handle('outputs:state', () => outputState());
 handle('outputs:set', (kind, value) => {
   if (kind === 'ndiSize' && NDI_SIZES[value]) { commit({ ndiSize: value }); outputs.push(); }
   else if (['display', 'ndi', 'syphon'].includes(kind)) outputs.set(kind, value);
+  countdowns();
+  outputs.push();
   sendTally();
   return outputState();
 });
@@ -282,8 +409,14 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(ALLOWED.has(perm) && own(wc.getURL())));
   session.defaultSession.setPermissionCheckHandler((wc, perm) => ALLOWED.has(perm) && (!wc || own(wc.getURL())));
   if (!state.show) commit({ show: switcher.cleanShow(null, state.canvas) });
+  protocol.handle('sdmedia', media);
+  const initial = { ...state.outputs };
+  // never cover the screen the controls are on by itself
+  if (initial.display === String(screen.getPrimaryDisplay().id)) initial.display = '';
   outputs = createOutputs({
     config: mixerConfig,
+    initial,
+    onWant: want => commit({ outputs: want }),
     onReady: () => toWindow('outputs:ready'), // the drawing page sends the mixer its strokes
     onStatus: () => toWindow('outputs:changed', outputState()),
     onSignal: m => toWindow('monitor:signal', m),
@@ -299,6 +432,8 @@ app.whenReady().then(async () => {
   });
   win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen()); });
   win.on('closed', () => { outputs.closeAll(); app.quit(); });
+  // the window dies: it is loaded again, and the show and outputs carry on
+  win.webContents.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && !win.isDestroyed()) win.reload(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'index.html'));

@@ -1,5 +1,7 @@
 // The controls around the Program picture. They only read the engine's state and call it.
+import { useEffect, useState } from 'react';
 import { Image, ScrollView, Text, View } from 'react-native';
+import { Cues, Show } from './show';
 import { PENS, WEB_TOOLS, ACTIONS, noteName } from './engine';
 import { phoneName } from '../beam-show';
 import { Button, s } from '../kit';
@@ -49,6 +51,8 @@ function Pens({ c, engine, t }) {
             swatch={p.eraser ? null : p.custom ? c.customColor : p.color} />
         ))}
       </View>
+      <Pick t={t} label="Shape" value={c.shape} onChange={v => engine.set('shape', v)} options={[['', 'Freehand'], ['line', 'Line'], ['arrow', 'Arrow'], ['box', 'Box'], ['circle', 'Circle']]} />
+      <View style={s.row}><Button label="Spotlight" on={c.spot} onPress={() => engine.run('spotlight')} t={t} /></View>
       <Input t={t} label="Custom color" type="color" value={c.customColor} onChange={e => engine.set('customColor', e.target.value)} />
       <Input t={t} label="Size" type="range" min="0.5" max="3" step="0.1" value={c.size} onChange={e => engine.set('size', +e.target.value)} />
     </>
@@ -58,7 +62,20 @@ function Pens({ c, engine, t }) {
 // Beam's pictures, offered wherever a source can be chosen.
 export const beamInputs = beam => beam?.running ? [['beam', 'Beam screen'], ...beam.devices.map(m => ['phone:' + m.id, phoneName(m)])] : [];
 
-function Outputs({ out, show, beam, setOutput, outputName, t }) {
+// Names appear once any camera has been opened; the microphone is never asked for.
+function useSpeakers() {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    const look = () => navigator.mediaDevices.enumerateDevices().then(all => setList(all.filter(d => d.kind === 'audiooutput' && d.deviceId !== 'default').map((d, i) => [d.deviceId, d.label || `Speaker ${i + 1}`])));
+    look();
+    navigator.mediaDevices.addEventListener('devicechange', look);
+    return () => navigator.mediaDevices.removeEventListener('devicechange', look);
+  }, []);
+  return list;
+}
+
+function Outputs({ out, show, beam, setOutput, outputName, sound, t }) {
+  const speakers = useSpeakers();
   const routes = [['program', 'Program'], ['clean', 'Program without drawing'], ['preview', 'Preview'], ['multiview', 'Multiview'], ...show.sources.map(x => ['source:' + x.id, x.name]), ...beamInputs(beam)];
   const route = (output, label) => {
     const ref = show.routes[output]; // a phone that left, or Beam turned off, still has to be named
@@ -68,7 +85,8 @@ function Outputs({ out, show, beam, setOutput, outputName, t }) {
   return (
     <>
       <Pick t={t} label="Screen" value={out.display} onChange={v => setOutput('display', v)}
-        options={[['', 'Off'], ['window', 'Window'], ...out.displays.map(d => [d.id, d.label])]} />
+        options={[['', 'Off'], ['window', 'Window'], ...out.displays.map(d => [d.id, d.label]), ...(out.missing ? [[out.display, 'Screen not connected']] : [])]} />
+      {out.missing ? <Note t={t}>The chosen screen is not connected. It comes back when the screen does.</Note> : null}
       {route('display', 'Screen shows')}
       <Input t={t} label={`NDI “${outputName} Program”`} type="checkbox" checked={out.ndi} onChange={e => setOutput('ndi', e.target.checked)} />
       {route('ndi', 'NDI shows')}
@@ -76,6 +94,10 @@ function Outputs({ out, show, beam, setOutput, outputName, t }) {
       {out.ndi ? <Note t={t}>{out.ndiStatus ? `Sending, ${out.ndiStatus.clients} connection${out.ndiStatus.clients === 1 ? '' : 's'}` : 'Starting…'}</Note> : null}
       <Input t={t} label="Syphon" type="checkbox" checked={out.syphon} onChange={e => setOutput('syphon', e.target.checked)} />
       {route('syphon', 'Syphon shows')}
+      <Pick t={t} label="Video sound plays on" value={sound} onChange={v => window.show.run({ sound: v })}
+        options={[['', 'This computer’s default'], ...speakers, ...(sound && !speakers.some(x => x[0] === sound) ? [[sound, 'Not connected']] : [])]} />
+      <Note t={t}>NDI and Syphon carry pictures only, no sound.</Note>
+      <View style={s.row}><Button label="Test pattern" onPress={() => window.show.panic('test')} t={t} /></View>
       {out.errors.map(e => <Note key={e} t={t}>{e}</Note>)}
     </>
   );
@@ -122,9 +144,9 @@ function Controls({ c, engine, t }) {
         </View>
       ))}
       <Note t={t}>Press Learn, then play a note. Last note: {c.lastNote == null ? 'none' : noteName(c.lastNote)}</Note>
-      <Note t={t}>Keys: C clear, Z undo, H hide, E eraser, P next pen, 1–9 scenes to Preview, Enter cut, Space fade, Shift 1–9 pens, F full screen. Triple‑tap clears.</Note>
+      <Note t={t}>Keys: C clear, Z undo, H hide, E eraser, P next pen, 1–9 scenes to Preview, Enter cut, Space fade, Page Down go, Page Up back, B black, L spotlight, Shift 1–9 pens, F full screen. Triple‑tap clears.</Note>
     </>
   );
 }
 
-export const TABS = { Pens, Outputs, Beam, Remote, Controls };
+export const TABS = { Cues, Pens, Outputs, Beam, Remote, Show, Controls };

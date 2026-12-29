@@ -2,7 +2,31 @@
 const fs = require('fs');
 const { fitRect } = require('../fit');
 
-function createSources({ grandi, mediaFile, ownNames }) {
+const two = n => String(n).padStart(2, '0');
+const span = s => `${s >= 3600 ? Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) : Math.floor(s / 60)}:${two(s % 60)}`;
+function timerText(s, end) {
+  if (s.mode === 'clock') return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (s.mode === 'until') { const t = new Date(), [h, m] = s.at.split(':'); t.setHours(+h, +m, 0, 0); return span(Math.max(0, Math.ceil((t - Date.now()) / 1000))); }
+  return span(end ? Math.max(0, Math.ceil((end - Date.now()) / 1000)) : s.seconds);
+}
+const HEIGHT = { small: 0.07, medium: 0.11, large: 0.18 };
+// Text and timers are painted at the size of the box, so they stay sharp. No background lets what is under show.
+function paintText(ctx, box, s, end) {
+  const lines = (s.type === 'timer' ? timerText(s, end) : s.text).split('\n');
+  // a lower third is a short wide box: the letters fill more of it
+  let size = box.h * (s.type === 'timer' ? 0.3 : HEIGHT[s.size]) * (box.w / box.h > 3 ? 2.4 : 1);
+  size = Math.min(size, box.h * 0.8 / lines.length / 1.25);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
+  if (s.bg) { ctx.fillStyle = s.bg; ctx.fillRect(box.x, box.y, box.w, box.h); }
+  ctx.fillStyle = s.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `700 ${Math.round(size)}px system-ui, sans-serif`;
+  ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = size / 8;
+  lines.forEach((l, i) => ctx.fillText(l, box.x + box.w / 2, box.y + box.h / 2 + (i - (lines.length - 1) / 2) * size * 1.25, box.w * 0.94));
+  ctx.restore();
+}
+
+function createSources({ grandi, mediaFile, ownNames, countdowns }) {
   const open = new Map(); // source id -> { key, picture, close, state }
   let finder = null, found = [];
 
@@ -80,6 +104,27 @@ function createSources({ grandi, mediaFile, ownNames }) {
     entry.close = () => { closed = true; clearTimeout(timer); frame?.close(); frame = null; release(); };
   }
 
+  // A video file plays from its start when it goes on air and rests on its first picture otherwise.
+  function file(entry, name) {
+    const el = document.createElement('video');
+    el.crossOrigin = 'anonymous'; el.muted = true; el.preload = 'auto';
+    el.src = `sdmedia://media/${name}`;
+    el.onloadeddata = () => { entry.state = 'live'; };
+    el.onerror = () => { entry.state = 'This video cannot be played'; };
+    let on = false, sink = '';
+    entry.air = (live, muted, device) => {
+      el.loop = entry.source.loop;
+      el.muted = !live || muted || !entry.source.sound;
+      if (device !== sink && el.setSinkId) { sink = device; el.setSinkId(device).catch(() => {}); }
+      if (live === on) return;
+      on = live;
+      el.currentTime = 0;
+      if (live) el.play().catch(e => { entry.state = String(e.message || e); }); else el.pause();
+    };
+    entry.picture = () => el.readyState >= 2 ? { image: el, w: el.videoWidth, h: el.videoHeight } : null;
+    entry.close = () => { el.pause(); el.removeAttribute('src'); el.load(); };
+  }
+
   // Read as bytes: an <img> from a file:// address would taint the canvas and stop every output.
   function still(entry, file) {
     let image = null, closed = false;
@@ -97,10 +142,12 @@ function createSources({ grandi, mediaFile, ownNames }) {
     else if (source.type === 'screen') video(entry, { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: source.screen, maxFrameRate: 30 } });
     else if (source.type === 'ndi') { if (grandi) ndi(entry, source.ndi); else entry.state = 'NDI is not available'; }
     else if (source.type === 'image') still(entry, source.file);
-    else { entry.state = 'live'; entry.picture = () => ({ color: source.color }); }
+    else if (source.type === 'video') file(entry, source.file);
+    else if (source.type === 'text' || source.type === 'timer') { entry.state = 'live'; entry.picture = () => ({ paint: true }); }
+    else { entry.state = 'live'; entry.picture = () => ({ color: entry.source.color }); }
     return entry;
   }
-  const keyOf = s => [s.type, s.device, s.ndi, s.screen, s.file, s.color].join('|');
+  const keyOf = s => [s.type, s.device, s.ndi, s.screen, s.file].join('|'); // nothing a repaint picks up
 
   return {
     findNdi,
@@ -117,6 +164,7 @@ function createSources({ grandi, mediaFile, ownNames }) {
     draw(ctx, id, box) {
       const e = open.get(id), p = e?.picture();
       if (!p) return;
+      if (p.paint) return paintText(ctx, box, e.source, countdowns()[id]);
       if (p.color) { ctx.fillStyle = p.color; ctx.fillRect(box.x, box.y, box.w, box.h); return; }
       const r = fitRect(p.w, p.h, box.w, box.h, box.fit || e.source.fit, e.source.crop);
       ctx.save();
@@ -125,6 +173,8 @@ function createSources({ grandi, mediaFile, ownNames }) {
       ctx.restore();
     },
     tally(program, preview) { for (const [id, e] of open) e.tally?.({ onProgram: program.has(id), onPreview: preview.has(id) }); },
+    // Which sources are being seen, so video files start and stop with them.
+    air(live, muted, device) { for (const [id, e] of open) e.air?.(live.has(id), muted, device); },
     states: () => Object.fromEntries([...open].map(([id, e]) => [id, e.state])),
     closeAll() { for (const e of open.values()) e.close(); open.clear(); },
   };

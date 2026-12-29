@@ -5,9 +5,11 @@ const path = require('path');
 const NDI_SIZES = { '720': [1280, 720], '1080': [1920, 1080], '4k': [3840, 2160] };
 
 // config(): the saved side of what the mixer needs. The rest (which outputs are on) lives here.
-function createOutputs({ config, onReady, onStatus, onSignal, onBeam }) {
-  const want = { display: '', ndi: false, syphon: false };
-  let mixer = null, output = null, status = { sources: {}, errors: {}, ndi: null }, ndiSources = [], error = '', closing = false, crashes = 0, seen = '';
+function createOutputs({ config, initial, onWant, onReady, onStatus, onSignal, onBeam }) {
+  // A chosen screen stays chosen while it is unplugged, and comes back with it.
+  const want = { display: '', ndi: false, syphon: false, ...initial };
+  const present = () => want.display === 'window' || screen.getAllDisplays().some(d => String(d.id) === want.display);
+  let mixer = null, output = null, status = { sources: {}, errors: {}, ndi: null }, ndiSources = [], error = '', closing = false, crashes = 0, lastCrash = 0, seen = '';
 
   const name = () => config().name;
   const send = (channel, ...a) => { if (mixer && !mixer.isDestroyed()) mixer.webContents.send(channel, ...a); };
@@ -16,7 +18,7 @@ function createOutputs({ config, onReady, onStatus, onSignal, onBeam }) {
     send('mixer:config', {
       ...c,
       outputs: {
-        display: want.display,
+        display: present() ? want.display : '',
         ndi: want.ndi ? { name: name(), size: c.ndiSize } : null,
         syphon: want.syphon ? { name: name() } : null,
       },
@@ -58,14 +60,18 @@ function createOutputs({ config, onReady, onStatus, onSignal, onBeam }) {
       }
       child.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') child.close(); });
       // Closed by the operator: turn the output off, or the mixer would open it again.
-      child.on('closed', () => { if (output === child) { output = null; if (!closing && 'sd-output:' + want.display === frameName) { want.display = ''; push(); report(); } } });
+      child.on('closed', () => { if (output === child) { output = null; if (!closing && present() && 'sd-output:' + want.display === frameName) { want.display = ''; onWant({ ...want }); push(); report(); } } });
     });
     // A mixer that dies takes every output with it, so it is started again (a few times).
     w.webContents.on('render-process-gone', (_e, details) => {
       if (closing) return;
       console.error('mixer stopped:', details.reason);
-      output?.destroy(); w.destroy();
-      if (++crashes <= 3) start(); else { error = 'The video mixer stopped. Restart the app.'; report(); }
+      const dead = output;
+      output = null; // or closing it would read as the operator turning the screen off
+      dead?.destroy(); w.destroy();
+      crashes = Date.now() - lastCrash > 300000 ? 1 : crashes + 1; // three in a row, not three per service
+      lastCrash = Date.now();
+      if (crashes <= 3) start(); else { error = 'The video mixer stopped. Restart the app.'; report(); }
     });
     w.loadFile(path.join(__dirname, 'mixer', 'mixer.html'));
   }
@@ -78,6 +84,7 @@ function createOutputs({ config, onReady, onStatus, onSignal, onBeam }) {
         want.display = known ? value : '';
         error = value && !known ? 'Display not found' : '';
       } else if (kind === 'ndi' || kind === 'syphon') want[kind] = !!value;
+      onWant({ ...want });
       push();
     },
     ink: m => send('mixer:ink', m),
@@ -95,13 +102,13 @@ function createOutputs({ config, onReady, onStatus, onSignal, onBeam }) {
       }
     },
     displaysChanged() {
-      if (want.display && want.display !== 'window' && !screen.getAllDisplays().some(d => String(d.id) === want.display)) api.set('display', '');
+      push();
       report();
     },
     status() {
       const primary = screen.getPrimaryDisplay().id;
       return {
-        ...want, ndiStatus: want.ndi ? status.ndi : null, sources: status.sources, ndiSources, phones: status.phones || {}, sheet: status.sheet || [],
+        ...want, missing: !!want.display && !present(), ndiStatus: want.ndi ? status.ndi : null, sources: status.sources, ndiSources, phones: status.phones || {}, sheet: status.sheet || [],
         errors: [error, ...Object.values(status.errors || {})].filter(Boolean),
         displays: screen.getAllDisplays().map((d, i) => ({ id: String(d.id), label: `Display ${i + 1}${d.id === primary ? ' (main)' : ''}: ${d.bounds.width}×${d.bounds.height}` })),
       };

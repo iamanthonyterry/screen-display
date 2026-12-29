@@ -69,7 +69,30 @@ function fromV1(storage, launcher) {
 }
 
 // show (sources, scenes, routing) is null until main has seeded it from the Canvas settings.
-const fresh = () => ({ version: 1, profile: cleanProfile(), canvas: {}, ndiSize: '1080', imported: false, show: null, beam: cleanBeam() });
+const fresh = () => ({ version: 1, profile: cleanProfile(), canvas: {}, ndiSize: '1080', imported: false, show: null, beam: cleanBeam(), ...cleanRun() });
+
+// What the app was doing, so a restart comes back to it.
+const OVERRIDES = ['', 'black', 'logo', 'test'];
+function cleanRun(s) {
+  const o = s?.outputs;
+  return {
+    outputs: { display: typeof o?.display === 'string' && /^(window|\d{1,20})$/.test(o.display) ? o.display : '', ndi: o?.ndi === true, syphon: o?.syphon === true },
+    override: OVERRIDES.includes(s?.override) ? s.override : '',
+    countdowns: Object.fromEntries(Object.entries(s?.countdowns || {}).filter(([k, v]) => /^[a-z0-9]{1,16}$/i.test(k) && Number.isFinite(v)).slice(0, 32)),
+    sound: typeof s?.sound === 'string' && s.sound.length <= 200 ? s.sound : '',
+    live: s?.live === true, setup: s?.setup === true,
+    showId: typeof s?.showId === 'string' && /^[a-z0-9]{1,16}$/i.test(s.showId) ? s.showId : '',
+    quiz: Array.isArray(s?.quiz) ? s.quiz.slice(0, 100) : null, // questions waiting for Beam
+  };
+}
+
+// A saved show: the switcher's part and Beam's quiz questions. Never the PIN or the profile.
+const showFile = (show, quiz) => JSON.stringify({ kind: 'screen-display-show', version: 1, show: cleanShow(show), quiz: cleanRun({ quiz }).quiz }, null, 2);
+function readShowFile(text) {
+  const data = JSON.parse(text);
+  if (data?.kind !== 'screen-display-show' || data.version !== 1) throw new Error('That file is not a show.');
+  return { show: cleanShow(data.show), quiz: cleanRun(data).quiz };
+}
 
 // An unreadable file is set aside, never overwritten.
 function load(file) {
@@ -81,7 +104,7 @@ function load(file) {
   try {
     const s = JSON.parse(text);
     if (s?.version !== 1) throw new Error('unknown version');
-    return { version: 1, profile: cleanProfile(s.profile), canvas: cleanCanvas(s.canvas), ndiSize: s.ndiSize, imported: s.imported === true, show: s.show ? cleanShow(s.show) : null, beam: cleanBeam(s.beam) };
+    return { version: 1, profile: cleanProfile(s.profile), canvas: cleanCanvas(s.canvas), ndiSize: s.ndiSize, imported: s.imported === true, show: s.show ? cleanShow(s.show) : null, beam: cleanBeam(s.beam), ...cleanRun(s) };
   } catch {
     fs.renameSync(file, `${file}.unreadable-${Date.now()}`);
     return fresh();
@@ -111,4 +134,4 @@ function remotePage(html, name) {
   return html.replace(/<svg class="brand-mark"[\s\S]*?<\/svg>/g, '').replace(/Lifepoint Canvas/g, () => safe);
 }
 
-module.exports = { cleanBeam, APP_NAME, MAX_LOGO, remotePage, cleanCanvas, cleanProfile, fromV1, load, save, exportProfile, importProfile };
+module.exports = { cleanRun, showFile, readShowFile, cleanBeam, APP_NAME, MAX_LOGO, remotePage, cleanCanvas, cleanProfile, fromV1, load, save, exportProfile, importProfile };

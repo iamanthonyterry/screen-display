@@ -4,7 +4,7 @@
 const { ipcRenderer } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { layers, sceneFor, sourcesIn, sheet, createFade } = require('../switcher');
+const { layers, sceneFor, sourcesIn, onAir, sheet, createFade } = require('../switcher');
 const { createPhones } = require('./phones');
 const { fitRect } = require('../fit');
 const { createInk } = require('./ink');
@@ -32,7 +32,8 @@ async function run() {
   let config = null, mediaDir = '';
   const ink = createInk();
   const names = new Set(); // every output name this run, so none of them is offered as a source
-  const sources = createSources({ grandi, mediaFile: f => path.join(mediaDir, f), ownNames: () => [...names] });
+  const sources = createSources({ grandi, mediaFile: f => path.join(mediaDir, f), ownNames: () => [...names], countdowns: () => config.countdowns });
+  let logo = null, logoSource = '';
   const canvases = new Map(); // bus name -> canvas, kept from tick to tick
   const canvas = (name, w, h) => {
     let c = canvases.get(name);
@@ -135,6 +136,7 @@ async function run() {
     const ctx = c.getContext('2d');
     const area = strip(w);
     if (name === 'multiview') return multiview(ctx, w, h), c;
+    if (name === 'override') return override(ctx, w, h), c;
     ctx.clearRect(0, 0, w, h);
     if (name === 'program' || name === 'clean') {
       scene(ctx, fade.from, area.x, area.w, h);
@@ -151,6 +153,23 @@ async function run() {
       if (name === 'program') ink.paint(ctx, area.x, 0, area.w, h, step);
     } else scene(ctx, name === 'preview' ? config.show.preview : name, area.x, area.w, h);
     return c;
+  }
+
+  // Black, the logo or a test pattern over everything an output shows. Program is left as it was.
+  function override(ctx, w, h) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    if (config.override === 'logo' && logo) {
+      const r = fitRect(logo.width, logo.height, w / 2, h / 2, 'contain', 'center');
+      ctx.drawImage(logo, w / 4 + r.x, h / 4 + r.y, r.w, r.h);
+    } else if (config.override === 'test') {
+      ['#ffffff', '#ffff00', '#00ffff', '#00ff00', '#ff00ff', '#ff0000', '#0000ff', '#000000'].forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(i * w / 8, 0, w / 8 + 1, h * 0.75); });
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = h / 270;
+      ctx.strokeRect(h / 40, h / 40, w - h / 20, h - h / 20); // the edge shows whether a screen crops
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = `${Math.round(h / 16)}px system-ui`;
+      ctx.fillText(`${config.name}  ${w}×${h}`, w / 2, h * 0.89);
+      ctx.textAlign = 'start';
+    }
   }
 
   // Up to eight sources in a 4×2 grid, red around what is on Program and green around Preview.
@@ -270,14 +289,16 @@ async function run() {
     fade = fades.program.at(now);
     sources.tick();
     const [w, h] = NDI_SIZES[config.ndiSize] || NDI_SIZES['1080'];
-    const route = r => config.show.routes[r];
+    const route = r => config.override ? 'override' : config.show.routes[r];
+    const shown = ['display', 'ndi', 'syphon'].filter(k => ({ display, ndi, syphon: syph })[k]).map(k => config.show.routes[k]);
+    sources.air(onAir(config.show, fade.mix < 1 ? fade.from : config.show.program, shown), !!config.override, config.sound);
 
     if (ndi?.encoder) {
       const name = route('ndi');
-      ndi.encoder.frame(bus(name, ndi.w, ndi.h), config.area.frac < 1 && name !== 'multiview' ? 'rgba' : 'uyvy');
+      ndi.encoder.frame(bus(name, ndi.w, ndi.h), config.area.frac < 1 && name !== 'multiview' && name !== 'override' ? 'rgba' : 'uyvy');
     }
     if (syph) {
-      const name = route('syphon'), full = bus(name, w, h), area = name === 'multiview' ? { x: 0, w } : strip(w);
+      const name = route('syphon'), full = bus(name, w, h), area = name === 'multiview' || name === 'override' ? { x: 0, w } : strip(w);
       const cut = canvas('syphon', area.w, h), c = cut.getContext('2d');
       c.clearRect(0, 0, area.w, h);
       c.drawImage(full, area.x, 0, area.w, h, 0, 0, area.w, h);
@@ -300,7 +321,7 @@ async function run() {
       if (name === 'phones') { if (ticks % 3 === 0) phoneSheet(c.getContext('2d'), mw, mh); continue; } // 10 a second is plenty
       const g = c.getContext('2d');
       g.clearRect(0, 0, mw, mh);
-      g.drawImage(bus(name === 'program' ? 'clean' : name, mw, mh), 0, 0);
+      g.drawImage(bus(name === 'program' ? (config.override ? 'override' : 'clean') : name, mw, mh), 0, 0);
     }
 
     if (++ticks % 15 === 0) {
@@ -328,6 +349,10 @@ async function run() {
     else if (c.take.n !== before.take.n) fades.program.go(c.show.program, c.take.ms, performance.now());
     else if (c.show.program !== before.show.program) fades.program.go(c.show.program, 0, performance.now());
     sources.set(c.show.sources);
+    if (c.logo !== logoSource) {
+      logoSource = c.logo; logo = null;
+      if (c.logo) { const image = new Image(); image.onload = () => { if (logoSource === c.logo) logo = image; }; image.src = c.logo; }
+    }
     const code = c.beam?.qrImage || '';
     if (code !== qrSource) {
       qrSource = code; qr = null;

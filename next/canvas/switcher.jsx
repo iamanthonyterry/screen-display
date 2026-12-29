@@ -7,7 +7,27 @@ import { Button, s } from '../kit';
 
 const TALLY = { program: '#ef4444', preview: '#22c55e' };
 const LAYOUT_NAMES = { full: 'One source', pip: 'Picture in picture', side: 'Side by side', lower: 'Lower third picture' };
-const TYPE_NAMES = { camera: 'Camera', ndi: 'NDI', screen: 'Screen or window', image: 'Picture', color: 'Color' };
+const TYPE_NAMES = { camera: 'Camera', ndi: 'NDI', screen: 'Screen or window', image: 'Picture', video: 'Video', text: 'Text', timer: 'Clock or countdown', color: 'Color' };
+
+function TextFields({ source, change, t }) {
+  return source.type === 'text' ? (
+    <>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, font: '13px system-ui, sans-serif', color: t.textSecondary }}>
+        Words
+        <textarea rows={3} maxLength={300} key={source.text} defaultValue={source.text} onBlur={e => change({ text: e.target.value })}
+          style={{ font: '13px system-ui, sans-serif', color: t.textPrimary, background: t.surface, border: `1px solid ${t.border}`, borderRadius: 8, padding: 6 }} />
+      </label>
+      <Pick t={t} label="Letter size" value={source.size} onChange={v => change({ size: v })} options={[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]} />
+    </>
+  ) : (
+    <>
+      <Pick t={t} label="Shows" value={source.mode} onChange={v => change({ mode: v })} options={[['clock', 'Time of day'], ['countdown', 'Countdown from when it goes on air'], ['until', 'Countdown to a time']]} />
+      {source.mode === 'countdown' ? <Input t={t} label="Minutes" type="number" min="0.1" step="0.5" key={source.seconds} defaultValue={source.seconds / 60}
+        onBlur={e => { const n = Math.round(+e.target.value * 60); if (n !== source.seconds) change({ seconds: n }); }} /> : null}
+      {source.mode === 'until' ? <Input t={t} label="Time" type="time" value={source.at} onChange={e => change({ at: e.target.value })} /> : null}
+    </>
+  );
+}
 
 export function SceneBar({ show, t }) {
   // one line that scrolls, so many scenes never squeeze the Program picture
@@ -76,7 +96,21 @@ function SourceRow({ source, state, choices, t }) {
         <>
           <Input t={t} label="Name" key={source.name} defaultValue={source.name} onBlur={e => change({ name: e.target.value })} />
           {key ? <Pick t={t} label="Input" value={source[key]} onChange={v => change({ [key]: v })} options={options} /> : null}
-          {source.type === 'color' ? <Input t={t} label="Color" type="color" value={source.color} onChange={e => change({ color: e.target.value })} /> : (
+          {source.type === 'text' || source.type === 'timer' ? (
+            <>
+              <TextFields source={source} change={change} t={t} />
+              <Input t={t} label="Letter color" type="color" value={source.color} onChange={e => change({ color: e.target.value })} />
+              <Input t={t} label="Background" type="checkbox" checked={!!source.bg} onChange={e => change({ bg: e.target.checked ? '#000000' : '' })} />
+              {source.bg ? <Input t={t} label="Background color" type="color" value={source.bg} onChange={e => change({ bg: e.target.value })} /> : null}
+            </>
+          ) : null}
+          {source.type === 'video' ? (
+            <>
+              <Input t={t} label="Loop" type="checkbox" checked={source.loop} onChange={e => change({ loop: e.target.checked })} />
+              <Input t={t} label="Play sound" type="checkbox" checked={source.sound} onChange={e => change({ sound: e.target.checked })} />
+            </>
+          ) : null}
+          {source.type === 'text' || source.type === 'timer' ? null : source.type === 'color' ? <Input t={t} label="Color" type="color" value={source.color} onChange={e => change({ color: e.target.value })} /> : (
             <Pick t={t} label="Fit" value={source.fit} onChange={v => change({ fit: v })}
               options={[['contain', 'Fit (letterbox)'], ['cover', 'Fill (crop centered)'], ['crop', 'Crop (choose side)'], ['fill', 'Stretch']]} />
           )}
@@ -108,11 +142,13 @@ export function Library({ show, out, beam, t }) {
       {show.sources.map(x => <SourceRow key={x.id} source={x} state={out?.sources?.[x.id]} choices={choices[x.type] || []} t={t} />)}
       <Pick t={t} label="Add a source" value="" onChange={v => {
         if (v === 'image') return window.show.addImage();
+        if (v === 'video') return window.show.addVideo();
         if (v === 'screen') listScreens();
         if (v.startsWith('camera:')) add({ type: 'camera', device: v.slice(7), name: cameras.find(c => c[0] === v.slice(7))?.[1] });
         else if (v.startsWith('ndi:')) add({ type: 'ndi', ndi: v.slice(4), name: v.slice(4) });
+        else if (v === 'text') add({ type: 'text', name: 'Text', text: 'Welcome' });
         else if (v) add({ type: v, name: TYPE_NAMES[v] });
-      }} options={[['', 'Choose…'], ...cameras.map(c => ['camera:' + c[0], 'Camera: ' + c[1]]), ...ndi.map(n => ['ndi:' + n[0], 'NDI: ' + n[0]]), ['screen', 'Screen or window'], ['image', 'Picture…'], ['color', 'Color']]} />
+      }} options={[['', 'Choose…'], ...cameras.map(c => ['camera:' + c[0], 'Camera: ' + c[1]]), ...ndi.map(n => ['ndi:' + n[0], 'NDI: ' + n[0]]), ['screen', 'Screen or window'], ['image', 'Picture…'], ['video', 'Video…'], ['text', 'Text'], ['timer', 'Clock or countdown'], ['color', 'Color']]} />
       {show.sources.some(x => x.type === 'screen') && !screens.length ? <View style={s.row}><Button label="List screens" onPress={listScreens} t={t} /></View> : null}
     </>
   );

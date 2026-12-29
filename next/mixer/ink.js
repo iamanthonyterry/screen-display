@@ -3,7 +3,7 @@
 function createInk() {
   const committed = document.createElement('canvas'), live = document.createElement('canvas');
   const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
-  let strokes = [], active = new Map(), hidden = false, shown = 1, dirty = true;
+  let strokes = [], active = new Map(), hidden = false, shown = 1, dirty = true, spot = null;
 
   function size(w, h) {
     w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
@@ -51,11 +51,12 @@ function createInk() {
   function message(m) {
     switch (m.t) {
       case 'state':
-        strokes = []; active = new Map(); hidden = m.hidden;
+        strokes = []; active = new Map(); hidden = m.hidden; spot = m.spot;
         for (const s of m.strokes) { const o = { ...s, p: [...s.p] }; if (s.open) active.set(s.id, o); else strokes.push(o); }
         redraw();
         break;
       case 'hidden': hidden = m.v; break;
+      case 'spot': spot = m.v; break;
       case 'ss': {
         const s = { ...m, p: [...m.p] };
         active.set(s.id, s);
@@ -89,6 +90,13 @@ function createInk() {
   // Draws onto ctx at x, y. Hiding fades over a quarter second, as 1.x did.
   function paint(ctx, x, y, w, h, step) {
     size(w, h);
+    if (spot) { // everything but a circle is dimmed
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+      ctx.fillStyle = 'rgba(0,0,0,.6)';
+      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.arc(x + spot[0] * w, y + spot[1] * h, h * 0.16, 0, Math.PI * 2); ctx.fill('evenodd');
+      ctx.restore();
+    }
     shown = Math.min(1, Math.max(0, shown + (hidden ? -step : step) / 250));
     if (!shown) return;
     if (dirty) {

@@ -21,7 +21,7 @@ export const WEB_TOOLS = [
 // [id, label, default MIDI note]
 export const ACTIONS = [
   ['clear', 'Clear drawing', 60], ['toggleHide', 'Hide / show', 61], ['hide', 'Hide only', null], ['show', 'Show only', null],
-  ['cut', 'Cut', null], ['fade', 'Fade', null], ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ['scene' + n, `Scene ${n} to Preview`, null]),
+  ['cut', 'Cut', null], ['fade', 'Fade', null], ['go', 'Go (next cue)', null], ['back', 'Back (previous cue)', null], ['black', 'Black on / off', null], ['spotlight', 'Spotlight on / off', null], ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ['scene' + n, `Scene ${n} to Preview`, null]),
   ['nextPen', 'Next pen', 62], ['prevPen', 'Previous pen', 63], ['undo', 'Undo stroke', 70],
   ...PENS.map((p, i) => ['pen' + i, `Pen ${i + 1}: ${p.name}`, i < 6 ? 64 + i : null]),
 ];
@@ -50,8 +50,9 @@ export function createCanvas(els, bridge, saved, onChange) {
     remoteOn: get('remoteOn', false), remotePort: get('remotePort', 8787), remotePin: get('remotePin', ''),
     notesSide: get('notesSide', 'right'), webPens: keep(get('webPens'), all), webTools: keep(get('webTools'), tools),
     hidden: false, midiInputs: [], midiStatus: '', learning: null, lastNote: null,
-    viewers: 0, remoteStatus: '', urls: [], qr: '', toast: '',
+    viewers: 0, remoteStatus: '', urls: [], qr: '', toast: '', shape: '', spot: false,
   };
+  let spotAt = null; // where the spotlight is, in frame pixels
   if (!state.webPens.length) state.webPens = all;
 
   let areaW = W, areaH = H, scale = 1;
@@ -115,6 +116,12 @@ export function createCanvas(els, bridge, saved, onChange) {
     requestAnimationFrame(() => {
       rafPending = false;
       lctx.clearRect(0, 0, live.width, live.height);
+      if (spotAt) {
+        lctx.fillStyle = 'rgba(0,0,0,.6)';
+        lctx.beginPath(); lctx.rect(0, 0, live.width, live.height);
+        lctx.arc(spotAt.x * scale, spotAt.y * scale, areaH * 0.16 * scale, 0, Math.PI * 2);
+        lctx.fill('evenodd');
+      }
       for (const s of active.values()) drawStroke(lctx, s, true);
     });
   }
@@ -137,8 +144,23 @@ export function createCanvas(els, bridge, saved, onChange) {
     return { x: (e.clientX - r.left) / r.width * areaW, y: (e.clientY - r.top) / r.height * areaH };
   };
 
+  const spotMsg = () => spotAt && [r4(spotAt.x / areaW), r4(spotAt.y / areaH)];
+  function moveSpot(at) { spotAt = at; send({ t: 'spot', v: spotMsg() }); scheduleLive(); }
+
+  // A shape is a stroke through fixed points, sent when you let go. A corner is repeated so the curve stays sharp.
+  function shapePoints(kind, a, b) {
+    const corner = p => [p, p, p];
+    if (kind === 'line') return [a, b];
+    if (kind === 'box') return [a, ...corner({ x: b.x, y: a.y }), ...corner(b), ...corner({ x: a.x, y: b.y }), a];
+    if (kind === 'circle') return Array.from({ length: 49 }, (_, i) => ({ x: (a.x + b.x) / 2 + Math.cos(i / 24 * Math.PI) * (b.x - a.x) / 2, y: (a.y + b.y) / 2 + Math.sin(i / 24 * Math.PI) * (b.y - a.y) / 2 }));
+    const angle = Math.atan2(b.y - a.y, b.x - a.x), head = Math.min(60, Math.hypot(b.x - a.x, b.y - a.y) / 3);
+    const wing = side => ({ x: b.x - Math.cos(angle + side) * head, y: b.y - Math.sin(angle + side) * head });
+    return [a, ...corner(b), ...corner(wing(0.5)), ...corner(b), wing(-0.5)];
+  }
+
   const down = e => {
     if (e.button > 0 && e.pointerType === 'mouse') return;
+    if (state.spot) return moveSpot(toFrame(e));
     const now = performance.now();
     if (lastTap && lastTap.n >= 2 && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
       lastTap = null;
@@ -150,15 +172,23 @@ export function createCanvas(els, bridge, saved, onChange) {
       color: state.pen === CUSTOM ? state.customColor : pen.color, width: pen.width * state.size, alpha: pen.alpha, cap: pen.cap,
       glow: pen.glow || 0, erase: !!pen.eraser, pts: [toFrame(e)], t0: now, len: 0, id: 'h' + (++strokeSeq),
     };
+    if (state.shape && !s.erase) s.shape = state.shape;
     active.set(e.pointerId, s);
-    send({ t: 'ss', ...head(s), p: flat(s.pts) });
+    if (!s.shape) send({ t: 'ss', ...head(s), p: flat(s.pts) });
     if (s.erase) eraseSegment(s, s.pts[0]);
     strip.setPointerCapture(e.pointerId);
     scheduleLive();
   };
   const move = e => {
+    if (state.spot) return moveSpot(toFrame(e));
     const s = active.get(e.pointerId);
     if (!s) return;
+    if (s.shape) {
+      const from = s.pts[0], to = toFrame(e);
+      s.len = Math.hypot(to.x - from.x, to.y - from.y);
+      s.pts = s.len ? shapePoints(s.shape, from, to) : [from];
+      return scheduleLive();
+    }
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     const from = s.pts.length;
     for (const ev of (events.length ? events : [e])) {
@@ -181,6 +211,10 @@ export function createCanvas(els, bridge, saved, onChange) {
       const chained = lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40;
       lastTap = { t: now, x: e.clientX, y: e.clientY, n: chained ? lastTap.n + 1 : 1 };
     } else lastTap = null;
+    if (s.shape) {
+      if (s.pts.length < 2) return scheduleLive(); // a tap draws no shape
+      send({ t: 'ss', ...head(s), p: flat(s.pts) });
+    }
     strokes.push(s);
     if (!s.erase) drawStroke(cctx, s);
     scheduleLive();
@@ -215,6 +249,9 @@ export function createCanvas(els, bridge, saved, onChange) {
   }
   function run(id) {
     if (id === 'cut' || id === 'fade') bridge.act({ t: id });
+    else if (id === 'go' || id === 'back') bridge.act({ t: id });
+    else if (id === 'black') bridge.panic('black');
+    else if (id === 'spotlight') { state.spot = !state.spot; moveSpot(state.spot ? { x: areaW / 2, y: areaH / 2 } : null); changed(); }
     else if (id.startsWith('scene')) bridge.act({ t: 'scene', n: +id.slice(5) });
     else if (id === 'clear') clearInk();
     else if (id === 'undo') undo();
@@ -237,7 +274,7 @@ export function createCanvas(els, bridge, saved, onChange) {
   const snapshot = () => {
     const enc = (s, open) => ({ ...head(s), p: flat(s.pts), open });
     return {
-      t: 'state', view: { w: areaW, h: areaH }, area: area(), bg: bg(), hidden: state.hidden, notesSide: state.notesSide, web: web(),
+      t: 'state', spot: spotMsg() || null, view: { w: areaW, h: areaH }, area: area(), bg: bg(), hidden: state.hidden, notesSide: state.notesSide, web: web(),
       strokes: [...strokes.map(s => enc(s, 0)), ...[...active.values()].map(s => enc(s, 1))],
     };
   };
@@ -455,6 +492,7 @@ export function createCanvas(els, bridge, saved, onChange) {
   // ---------- settings ----------
   function set(key, value) {
     if (key === 'learning') { state.learning = value; return changed(); }
+    if (key === 'shape') { state.shape = value; return changed(); }
     if (key === 'remotePin' && !/^\d{4,8}$/.test(value)) return changed();
     if (key === 'remotePort' && !(Number.isInteger(value) && value >= 1024 && value <= 65535)) return changed();
     if (key === 'webPens' && !value.length) return toast('Keep at least one pen on the web page');
@@ -477,11 +515,15 @@ export function createCanvas(els, bridge, saved, onChange) {
     [strip, 'pointerdown', down], [strip, 'pointermove', move], [strip, 'pointerup', up], [strip, 'pointercancel', up],
     [strip, 'contextmenu', e => e.preventDefault()],
     [window, 'keydown', e => {
-      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault(); // a held key must not cut again and again
+      if (e.repeat && ['Enter', ' ', 'PageDown', 'PageUp', 'b', 'B'].includes(e.key)) return e.preventDefault(); // a held key must not cut again and again
       if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen().catch(() => {});
       else if (k === 'c') clearInk();
+      // presentation clickers send Page Down, Page Up and B
+      else if (k === 'pagedown' || k === 'pageup') { e.preventDefault(); run(k === 'pagedown' ? 'go' : 'back'); }
+      else if (k === 'b') run('black');
+      else if (k === 'l') run('spotlight');
       else if (k === 'h') setHidden(!state.hidden);
       else if (k === 'z') undo();
       else if (k === 'e') setPen(ERASER);

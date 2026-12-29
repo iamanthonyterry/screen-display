@@ -3,9 +3,10 @@ import { AppRegistry, Image, Pressable, ScrollView, StyleSheet, Text, TextInput,
 import { createCanvas, PENS } from './canvas/engine';
 import { DrawingArea, Pick, TABS } from './canvas/panels';
 import { Library, SceneBar } from './canvas/switcher';
+import { CueList } from './canvas/show';
 import { watchMonitors } from './monitors';
 import { createBeat } from './beam-show';
-import { sheet } from './switcher';
+import { sheet, sourcesIn } from './switcher';
 import { Button, s as kit, sans, title } from './kit';
 import tokens from './tokens';
 
@@ -32,7 +33,7 @@ function pickPhone(e, ids) {
 }
 
 // Preview, multiview or the phones, with the two ways to put Preview on Program.
-function Below({ streams, show, phones, dark }) {
+function Below({ streams, show, phones, live, dark }) {
   const [view, setView] = useState('preview');
   const shown = view === 'phones' && !phones ? 'preview' : view;
   // the phone sheet is drawn only while someone looks at it
@@ -48,18 +49,18 @@ function Below({ streams, show, phones, dark }) {
           <Monitor label={names[shown]} stream={streams[shown]} />
         </div>
       </View>
-      <View style={st.take}>
+      {live ? null : <View style={st.take}>
         <Button label="Cut" onPress={() => window.show.act({ t: 'cut' })} t={dark} />
         <Button label="Fade" onPress={() => window.show.act({ t: 'fade' })} t={dark} />
         <Pick label="Fade time" t={dark} value={show.fadeMs} onChange={ms => window.show.act({ t: 'fadeMs', ms: +ms })}
           options={[[250, '¼ s'], [500, '½ s'], [1000, '1 s'], [2000, '2 s']]} />
-      </View>
+      </View>}
     </View>
   );
 }
 
 // The Program picture and the surface you draw on. Plain elements: the engine draws into them.
-function Stage({ els, c, engine, dark, children }) {
+function Stage({ els, c, engine, dark, covered, children }) {
   const ref = name => node => { els.current[name] = node; };
   // In full screen the panels are gone, so touch users get pens and a way out on the picture.
   const [full, setFull] = useState(false);
@@ -79,7 +80,7 @@ function Stage({ els, c, engine, dark, children }) {
         <div ref={ref('frame')} style={{ position: 'relative', width: 'min(100cqw, 100cqh * 16 / 9)', aspectRatio: '16 / 9', background: '#000' }}>
           <video ref={ref('video')} autoPlay muted playsInline style={fill} />
           <div ref={ref('strip')} style={{ position: 'absolute', top: 0, bottom: 0, overflow: 'hidden', touchAction: 'none', cursor: 'crosshair' }}>
-            <div style={{ ...fill, opacity: c?.hidden ? 0 : 1, transition: 'opacity .25s' }}>
+            <div style={{ ...fill, opacity: c?.hidden || covered ? 0 : 1, transition: 'opacity .25s' }}>
               <canvas ref={ref('committed')} style={fill} />
               <canvas ref={ref('live')} style={fill} />
             </div>
@@ -149,7 +150,7 @@ function Settings({ data, run, t }) {
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('Pens');
+  const [tab, setTab] = useState('Cues');
   const [c, setCanvas] = useState(null);
   const [out, setOut] = useState(null);
   const [show, setShow] = useState(null);
@@ -161,7 +162,7 @@ function App() {
   useEffect(() => { window.show.beam().then(setBeam); window.show.onBeam(setBeam); }, []);
   const fail = e => setError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
   const run = action => action().then(next => { setData(next); setError(''); }).catch(fail);
-  useEffect(() => { run(window.show.state); }, []);
+  useEffect(() => { window.show.onView(setData); run(window.show.state); }, []);
   const ready = !!data;
   useEffect(() => {
     if (!ready) return;
@@ -190,36 +191,62 @@ function App() {
   const panel = [st.side, st.area, { backgroundColor: t.backgroundSecondary, borderColor: t.border }];
   const setOutput = (kind, value) => window.show.setOutput(kind, value).then(setOut).catch(fail);
   const Tab = TABS[tab];
+  const { live, override } = data;
+  const setRun = changes => run(() => window.show.run(changes));
+  // what a volunteer needs to know is wrong
+  const problems = !out || !show ? [] : [
+    out.missing ? 'Screen not connected' : '',
+    out.ndiStatus?.dropped ? `NDI dropped ${out.ndiStatus.dropped} frames` : '',
+    ...sourcesIn(show.program, show.scenes).map(id => { const x = show.sources.find(v => v.id === id), state = out.sources?.[id]; return x && state && state !== 'live' && state !== 'starting' ? `${x.name} is not showing` : ''; }),
+  ].filter(Boolean);
   return (
     <View style={[st.root, { backgroundColor: t.backgroundPrimary }]}>
       <View style={[st.top, { borderColor: t.border }]}>
         {profile.logo ? <Image source={{ uri: profile.logo }} resizeMode="contain" accessibilityLabel={`${profile.name} logo`} style={st.logo} /> : null}
         <Text accessibilityRole="header" style={[st.brand, { color: t.textPrimary }]}>{profile.name}</Text>
-        <Text style={[kit.text, kit.grow, { color: t.textSecondary }]}>{data.appName}</Text>
+        <Text style={[kit.text, kit.grow, { color: t.textSecondary }]} numberOfLines={1}>{data.appName}{show ? ` · ${show.name}` : ''}</Text>
+        {problems.length ? <Text accessibilityRole="alert" numberOfLines={1} style={[kit.text, { color: t.statusError }]}>{problems.join(' · ')}</Text> : null}
+        <Button label="Black" name="Black on all outputs" on={override === 'black'} onPress={() => run(() => window.show.panic('black'))} t={t} />
+        <Button label="Logo" name="Logo on all outputs" on={override === 'logo'} onPress={() => run(() => window.show.panic('logo'))} t={t} />
+        {override === 'test' ? <Button label="End test pattern" on onPress={() => run(() => window.show.panic('test'))} t={t} /> : null}
         <Button label="Clear" onPress={() => engine.current?.run('clear')} t={t} />
         <Button label="Undo" onPress={() => engine.current?.run('undo')} t={t} />
         <Button label={c?.hidden ? 'Show drawing' : 'Hide drawing'} on={c?.hidden} onPress={() => engine.current?.run('toggleHide')} t={t} />
-        <Button label="Settings" on={tab === 'Settings'} onPress={() => setTab(tab === 'Settings' ? 'Pens' : 'Settings')} t={t} />
+        {live ? null : <Button label="Settings" on={tab === 'Settings'} onPress={() => setTab(tab === 'Settings' ? 'Cues' : 'Settings')} t={t} />}
+        <Button label={live ? 'Build' : 'Live'} name={live ? 'Back to setting up' : 'Live: large controls, editing locked'} onPress={() => setRun({ live: !live })} t={t} />
       </View>
       {error ? <Text accessibilityRole="alert" style={[kit.text, st.error, { color: t.statusError }]}>{error}</Text> : null}
+      {!data.setup && !live ? (
+        <View style={[kit.row, st.error, { alignItems: 'center' }]}>
+          <Text style={[kit.text, { color: t.textPrimary }]}>First time here: name your organization, choose your outputs, then check them with the test pattern.</Text>
+          <Button label="Name it" onPress={() => setTab('Settings')} t={t} />
+          <Button label="Choose outputs" onPress={() => setTab('Outputs')} t={t} />
+          <Button label="Show test pattern" onPress={() => run(() => window.show.panic('test'))} t={t} />
+          <Button label="Done" name="Finish setup" onPress={() => setRun({ setup: true })} t={t} />
+        </View>
+      ) : null}
       <View style={st.body}>
-        <View style={panel}>
+        <View style={[panel, live && { width: 300 }]}>
           <ScrollView contentContainerStyle={kit.stack}>
-            {show ? <Library show={show} out={out} beam={beam} t={t} /> : null}
-            {c ? <DrawingArea c={c} engine={engine.current} t={t} /> : null}
+            {live ? (show ? <CueList show={show} live t={t} /> : null) : (
+              <>
+                {show ? <Library show={show} out={out} beam={beam} t={t} /> : null}
+                {c ? <DrawingArea c={c} engine={engine.current} t={t} /> : null}
+              </>
+            )}
           </ScrollView>
         </View>
-        <Stage els={els} c={c} engine={engine.current} dark={dark}>
-          {show ? <><SceneBar show={show} t={dark} /><Below streams={streams} show={show} phones={beam?.running ? out?.sheet || [] : null} dark={dark} /></> : null}
+        <Stage els={els} c={c} engine={engine.current} dark={dark} covered={!!override}>
+          {show ? <>{live ? null : <SceneBar show={show} t={dark} />}<Below streams={streams} show={show} phones={beam?.running && !live ? out?.sheet || [] : null} live={live} dark={dark} /></> : null}
         </Stage>
-        <View style={panel}>
+        {live ? null : <View style={panel}>
           <View style={kit.row}>{Object.keys(TABS).map(name => <Button key={name} label={name} on={tab === name} onPress={() => setTab(name)} t={t} />)}</View>
           {tab === 'Settings' ? <Settings data={data} run={run} t={t} /> : (
             <ScrollView contentContainerStyle={kit.stack}>
-              {c && out && show ? <Tab show={show} beam={beam} beat={beat} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} t={t} /> : null}
+              {c && out && show ? <Tab show={show} beam={beam} beat={beat} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} sound={data.sound} t={t} /> : null}
             </ScrollView>
           )}
-        </View>
+        </View>}
       </View>
     </View>
   );
