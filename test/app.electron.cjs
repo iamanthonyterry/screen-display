@@ -155,7 +155,7 @@ async function controlChecks(home) {
 
   await check('Canopy pairs with the key and sees who is connected', async () => {
     const c = await run(home, 'controlSettings.get()');
-    return (c.clients.length === 1 && c.clients[0].app === 'Canopy') || c;
+    return (c.clients.length === 1 && c.clients[0].app === 'Canopy' && Array.isArray(c.addresses)) || c;
   });
   await check('Canopy opens Canvas and changes the pen, size and drawing', async () => {
     const open = await cmd({ c: 'canvas.open' });

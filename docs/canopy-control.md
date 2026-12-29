@@ -7,7 +7,7 @@ Code: `control-protocol.js` (checks and events, no sockets), `control-server.js`
 ## Finding and pairing
 
 - Port 8791 by default, `ws://<computer>:8791/control`. `GET /info` answers `{ app, name, version, protocol }` without pairing.
-- On a Mac the app announces itself over Bonjour as `_screendisplay._tcp`, named "Screen Display on <computer name>", with TXT `protocol` and `version`. On Windows, type the address.
+- On a Mac the app announces itself over Bonjour as `_screendisplay._tcp`, named "Screen Display on <computer name>", with TXT `protocol` and `version`. On Windows, or when Bonjour doesn't reach, type the address and port into Canopy: the home window's Canopy section shows this computer's network addresses and the port. Use 127.0.0.1 when Canopy runs on the same Mac.
 - The pairing key is 12 letters and digits shown as `ABCD-EFGH-JKMN` (no 0, O, 1 or I). Case, dashes and spaces don't matter. **New key** on the home page drops every connection.
 - Browsers are refused: a connection that sends an `Origin` header is closed (4003), so a web page on the network can't drive the show.
 

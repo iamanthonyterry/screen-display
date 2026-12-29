@@ -195,11 +195,13 @@ $('beamSyphon').onchange = async e => {
     $('controlInfo').hidden = !c.on;
     $('controlKey').textContent = c.key || '—';
     if (document.activeElement !== $('controlPort')) $('controlPort').value = c.port;
+    const addrs = c.addresses || [];
+    $('controlAddress').textContent = addrs.length ? addrs.join(', ') : 'Not on a network';
     const st = $('controlStatus');
     if (!c.on) st.textContent = '';
     else if (c.error) st.textContent = c.error;
     else if (!c.running) st.textContent = 'Starting…';
-    else if (!c.clients.length) st.textContent = `Waiting for Canopy. This computer is ${c.computer}, port ${c.port}.`;
+    else if (!c.clients.length) st.textContent = `Waiting for Canopy. This computer is ${c.computer}${addrs.length ? ` (${addrs[0]})` : ''}, port ${c.port}.`;
     else st.textContent = 'Connected: ' + c.clients.map(k => [k.app, k.name].filter(Boolean).join(' on ')).join(', ');
   };
   $('controlOn').onchange = async e => render(await window.controlSettings.set({ on: e.target.checked }));

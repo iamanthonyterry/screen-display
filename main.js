@@ -1026,11 +1026,22 @@ function unadvertise() {
 }
 
 // ----- turning it on and off, from the home page -----
+// This computer's addresses on the network, to type into Canopy when it can't find Screen Display by itself.
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const i of list || []) {
+      if (i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.') && !out.includes(i.address)) out.push(i.address);
+    }
+  }
+  return out;
+}
+
 function controlState() {
   const r = control.running();
   return {
     on: controlSettings.on, port: controlSettings.port, key: controlProtocol.formatKey(controlSettings.key),
-    running: Boolean(r), error: controlError, computer: computerName(),
+    running: Boolean(r), error: controlError, computer: computerName(), addresses: lanAddresses(),
     clients: control.clients().map(c => ({ name: c.name, app: c.app, preview: false })),
   };
 }
