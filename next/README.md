@@ -25,6 +25,13 @@ Keys: 1–9 put a scene on Preview, Enter cuts, Space fades, Shift 1–9 pick pe
 - `canvas/engine.js`: the drawing behavior of 1.x `canvas.js`, in a fixed 1920×1080 frame.
 - The phone remote uses the 1.x `remote-server.js` and `remote.html`.
 
+## Certificate and PINs
+
+Upload your organization's publicly trusted certificate and key in the Beam tab, and point the domain at this computer.
+Phones cannot join Beam without one. With it, the drawing remote and control from other devices are encrypted;
+without it the drawing remote still works and warns that it is not. PINs are stored as salted hashes, so a PIN can be
+changed but not shown again.
+
 ## Beam
 
 Turn on **Beam** to start the phone server (the same `beam/server.mjs` 1.x runs). Phones join by the code, their
@@ -48,4 +55,4 @@ A restart comes back to the same show, cue, outputs and countdowns. Drawing has 
 NDI carries no sound. Pictures and videos stay in this computer's settings folder.
 
 Not done yet: web page and audio-only sources; one server and PIN for Beam and the drawing remote;
-packaging, updates and renaming an installed app.
+signing and installing a release, and the update from 1.1.0, are not tried.

@@ -1,13 +1,10 @@
 Screen Display uses the following software.
 
 NDI
-NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video The NDI terms are in the license above. The
-licenses of the code inside the NDI library are in libndi_licenses.txt, inside the app.
+NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video The NDI terms are in the license above. The licenses of the code inside the NDI library are in libndi_licenses.txt, inside the app.
 
 Fonts
 Fraunces, copyright The Fraunces Project Authors, SIL Open Font License 1.1. The license text is in next/fonts/Fraunces-OFL.txt inside the app.
 
 Other libraries
-Electron (MIT), React and react-dom (MIT), react-native-web (MIT), grandi (Apache-2.0), sharp (Apache-2.0) with
-libvips (LGPL-3.0), ws (MIT), qrcode (MIT), qrcode-generator (MIT), electron-updater (MIT).
-Each project's license text is published with its source.
+Electron (MIT), React and react-dom (MIT), react-native-web (MIT), grandi (Apache-2.0), sharp (Apache-2.0) with libvips (LGPL-3.0), ws (MIT), qrcode (MIT), qrcode-generator (MIT), electron-updater (MIT). The license texts of the libraries built into the app window follow.

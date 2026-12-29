@@ -7,7 +7,7 @@ A Mac and Windows app with two tools, opened from one home page:
 
 Beam asks for a host PIN the first time it opens. Other devices need it to control the show; phones that join do not. The app on the laptop stays unlocked.
 
-2.0 has no Syphon output. On Windows, Beam needs its own public HTTPS certificate.
+2.0 has no Syphon output. For phones to join Beam, upload a publicly trusted certificate for your own domain (Mac and Windows).
 
 The app's license terms, including NDI's, are in [next/EULA.txt](next/EULA.txt).
 

@@ -191,7 +191,7 @@ async function run() {
   }
 
   // ---------- outputs ----------
-  let ndi = null, syph = null, display = null;
+  let ndi = null, display = null;
   const errors = { ndi: '', display: '' };
 
   async function setNdi(want) {
