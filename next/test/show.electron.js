@@ -194,8 +194,7 @@ async function main(win) {
   await shot('show-verse-lower.png');
 
   // a video's sound is heard only while it is on air; jumping on and off it does no harm
-  const sound = path.join(dir, 'tone.mp4');
-  assert.strictEqual(require('child_process').spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=300', '-t', '30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', sound]).status ?? 1, 0, 'ffmpeg is needed for this test');
+  const sound = path.join(__dirname, 'tone.mp4');
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [sound] });
   const tone = (await js(`window.show.addVideo()`)).scenes.at(-1).id;
   dialog.showOpenDialog = open;

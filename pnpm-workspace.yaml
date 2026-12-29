@@ -7,3 +7,6 @@ supportedArchitectures:
   cpu:
     - x64
     - arm64
+overrides:
+  # GHSA-rfgr-cjwv-66j6, reached through electron-updater
+  semver@<7.8.6: 7.8.6

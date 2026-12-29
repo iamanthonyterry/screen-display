@@ -298,6 +298,7 @@ handle('beam:local-network', () => checkLocalNetwork({ platform: process.platfor
 handle('beam:network-settings', () => shell.openExternal(SETTINGS_URL));
 
 // the window learns whether a PIN is set, never the PIN
+handle('notices', () => fs.readFileSync(path.join(__dirname, 'NOTICES.txt'), 'utf8'));
 handle('canvas:settings', () => { const { remotePin, ...rest } = state.canvas; return { ...rest, pinSet: !!remotePin }; });
 handle('canvas:set', (key, value) => {
   later({ canvas: store.cleanCanvas({ ...state.canvas, [key]: value }) });

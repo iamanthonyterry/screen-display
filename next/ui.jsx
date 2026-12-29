@@ -140,6 +140,7 @@ function Updates({ t }) {
 
 function Settings({ data, run, t }) {
   const { profile } = data;
+  const [notices, setNotices] = useState('');
   const save = changes => run(() => window.show.saveProfile({ ...profile, ...changes }));
   return (
     <ScrollView contentContainerStyle={st.settings}>
@@ -170,6 +171,8 @@ function Settings({ data, run, t }) {
         {data.imported ? `${data.imported} Canvas settings carried over from the earlier version.` : 'No earlier Canvas settings were found.'}
       </Text>
       <Updates t={t} />
+      <View style={kit.row}><Button label={notices ? 'Hide licenses' : 'Licenses'} onPress={() => notices ? setNotices('') : window.show.notices().then(setNotices)} t={t} /></View>
+      {notices ? <Text selectable style={[kit.text, { color: t.textSecondary }]}>{notices}</Text> : null}
     </ScrollView>
   );
 }

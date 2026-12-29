@@ -2640,11 +2640,14 @@ async function run() {
     const k = Math.max(1, Math.ceil((Date.now() + 500 - last) / 400));
     return last + k * 400;
   })()`);
-  const fasterSamples = await sampleOffsets(phone, nearBeat, [100, 300, 500, 700]);
+  // the phone's own record again: looking from here missed the window on a busy computer
+  await sleep(Math.max(0, nearBeat + 800 - Date.now()));
+  const fasterTimes = (await page(phone, `window.__flashes`)).map(([on, at]) => [on, Math.round(at - nearBeat)]).filter(([, t]) => t > -200);
+  const fasterNear = (on, at) => fasterTimes.some(([o, t]) => o === on && Math.abs(t - at) <= 125);
   check(
     'Follow clock flashes on the new tempo beats',
-    JSON.stringify(fasterSamples) === JSON.stringify([true, false, true, false]),
-    fasterSamples.join(','),
+    fasterNear(true, 0) && fasterNear(false, 200) && fasterNear(true, 400) && fasterNear(false, 600),
+    fasterTimes.map(([on, t]) => `${on ? 'on' : 'off'} ${t}`).join(', '),
   );
 
   await page(dash, `window.__clockGen.stop(); true`);
