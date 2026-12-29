@@ -288,7 +288,7 @@ function App() {
           <View style={kit.row}>{Object.keys(TABS).map(name => <Button key={name} label={name} on={tab === name} onPress={() => setTab(name)} t={t} />)}</View>
           {tab === 'Settings' ? <Settings data={data} run={run} t={t} /> : (
             <ScrollView contentContainerStyle={kit.stack}>
-              {c && out && show ? <Tab show={show} beam={beam} beat={beat} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} sound={data.sound} t={t} /> : null}
+              {c && out && show ? <Tab show={show} beam={beam} beat={beat} c={c} engine={engine.current} out={out} setOutput={setOutput} outputName={profile.outputName} sound={data.sound} mac={data.mac} t={t} /> : null}
             </ScrollView>
           )}
         </View>}

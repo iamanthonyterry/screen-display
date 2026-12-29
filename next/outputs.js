@@ -8,6 +8,8 @@ const NDI_SIZES = { '720': [1280, 720], '1080': [1920, 1080], '4k': [3840, 2160]
 function createOutputs({ config, initial, onWant, onOpened, onReady, onStatus, onSignal, onBeam }) {
   // A chosen screen stays chosen while it is unplugged, and comes back with it.
   const want = { display: '', ndi: false, syphon: false, ...initial };
+  const mac = process.platform === 'darwin'; // Syphon exists only there
+  if (!mac) want.syphon = false;
   const present = () => want.display === 'window' || screen.getAllDisplays().some(d => String(d.id) === want.display);
   let mixer = null, output = null, status = { sources: {}, errors: {}, ndi: null }, ndiSources = [], error = '', closing = false, crashes = 0, lastCrash = 0, seen = '';
 
@@ -84,7 +86,7 @@ function createOutputs({ config, initial, onWant, onOpened, onReady, onStatus, o
         const known = value === 'window' || screen.getAllDisplays().some(d => String(d.id) === value);
         want.display = known ? value : '';
         error = value && !known ? 'Display not found' : '';
-      } else if (kind === 'ndi' || kind === 'syphon') want[kind] = !!value;
+      } else if (kind === 'ndi' || (kind === 'syphon' && mac)) want[kind] = !!value;
       onWant({ ...want });
       push();
     },

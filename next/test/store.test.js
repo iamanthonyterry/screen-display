@@ -12,7 +12,9 @@ test('1.x settings come over; bad values are left out', () => {
     'sd.pen': '3', 'sd.size': '99', 'sd.remotePin': '"4321"', 'sd.midiMap': '{"clear":60,"pen0":null,"undo":400}',
     'sd.fit': '{broken', 'beam-midi-input': '"x"',
   }, { ndiSize: '4k' });
-  assert.deepStrictEqual(r, { canvas: { pen: 3, remotePin: '4321', midiMap: { clear: 60, pen0: null } }, ndiSize: '4k' });
+  assert.ok(require('../pin').matches('4321', r.canvas.remotePin));
+  delete r.canvas.remotePin;
+  assert.deepStrictEqual(r, { canvas: { pen: 3, midiMap: { clear: 60, pen0: null } }, ndiSize: '4k' });
   assert.strictEqual(store.fromV1({}, undefined).ndiSize, '1080');
 });
 

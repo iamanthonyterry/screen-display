@@ -2,6 +2,7 @@
 // LAN hub: serves the viewer page over HTTP and relays WebSocket messages between
 // the host window (the Electron renderer) and PIN-authenticated browser viewers.
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -14,12 +15,17 @@ const BLOCK_MS = 60 * 1000;
 
 let srv = null;
 
+// 2.0 keeps only a hash of the PIN; 1.x passes the PIN itself.
+const pinOk = (pin, saved) => typeof saved === 'string' ? safeEq(pin, saved)
+  : /^\d{4,8}$/.test(pin) && safeEq(crypto.scryptSync(pin, saved.salt, 32).toString('hex'), saved.hash);
+
 const safeEq = (a, b) => {
   const x = Buffer.from(String(a)), y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
 
-function lanUrls(port) {
+function lanUrls(port, secure) {
+  if (secure) return [`https://${secure.domain}:${port}`];
   const out = [];
   for (const list of Object.values(os.networkInterfaces())) {
     for (const i of list || []) if (i.family === 'IPv4' && !i.internal) out.push(`http://${i.address}:${port}`);
@@ -30,29 +36,36 @@ function lanUrls(port) {
 const send = (ws, m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
 
 // html: the viewer page to serve in place of remote.html.
-function start({ port, pin }, html) {
+// secure: { cert, key, domain } serves viewers over HTTPS; the host then uses its own port on this computer only.
+function start({ port, pin }, html, secure) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) return Promise.resolve({ ok: false, error: 'Invalid port' });
-  if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin)) return Promise.resolve({ ok: false, error: 'PIN must be 4–8 digits' });
+  const hashed = typeof pin?.hash === 'string' && typeof pin?.salt === 'string';
+  if (!hashed && (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin))) return Promise.resolve({ ok: false, error: 'PIN must be 4–8 digits' });
+  const reply = s => ({ ok: true, port, token: s.token, urls: lanUrls(port, secure), hostPort: s.local ? s.local.address().port : port });
 
-  if (srv && srv.port === port) {
+  if (srv && srv.port === port && srv.cert === (secure?.cert || '')) {
+    // a new PIN signs out everyone who knew the old one
+    if (JSON.stringify(srv.pin) !== JSON.stringify(pin)) for (const v of srv.viewers.values()) v.ws.close(4004, 'PIN changed');
     srv.pin = pin;
     if (html) srv.page = html;
-    return Promise.resolve({ ok: true, port, token: srv.token, urls: lanUrls(port) });
+    return Promise.resolve(reply(srv));
   }
 
   return stop().then(() => new Promise(resolve => {
-    const s = { port, pin, page: html || fs.readFileSync(path.join(__dirname, 'remote.html')), token: crypto.randomBytes(24).toString('hex'), host: null, viewers: new Map(), fails: new Map(), seq: 0 };
+    const s = { port, pin, cert: secure?.cert || '', page: html || fs.readFileSync(path.join(__dirname, 'remote.html')), token: crypto.randomBytes(24).toString('hex'), host: null, viewers: new Map(), fails: new Map(), seq: 0 };
 
-    s.server = http.createServer((req, res) => {
+    const serve = (req, res) => {
       if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/?'))) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
         res.end(s.page);
       } else {
         res.writeHead(404); res.end();
       }
-    });
-    s.wss = new WebSocketServer({ server: s.server, maxPayload: 16 * 1024 * 1024 });
-    s.wss.on('error', () => {}); // ws repeats server errors here; s.server handles them below
+    };
+    s.server = secure ? https.createServer({ cert: secure.cert, key: secure.key }, serve) : http.createServer(serve);
+    if (secure) s.local = http.createServer();
+    s.wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+    for (const server of [s.server, s.local]) server?.on('upgrade', (req, socket, head) => s.wss.handleUpgrade(req, socket, head, ws => s.wss.emit('connection', ws, req)));
 
     s.wss.on('connection', (ws, req) => {
       ws.on('error', () => {}); // a bad frame closes this socket only
@@ -77,8 +90,8 @@ function start({ port, pin }, html) {
     });
     s.server.listen(port, '0.0.0.0', () => {
       s.server.on('error', () => {});
-      srv = s;
-      resolve({ ok: true, port, token: s.token, urls: lanUrls(port) });
+      const done = () => { srv = s; resolve(reply(s)); };
+      if (s.local) s.local.listen(0, '127.0.0.1', done); else done();
     });
   }));
 }
@@ -127,7 +140,7 @@ function onViewer(s, ws, req) {
       if (m.t !== 'login') return;
       const f = s.fails.get(ip) || { n: 0, until: 0 };
       if (Date.now() < f.until) return send(ws, { t: 'auth', ok: false, error: 'Too many attempts — wait a minute' });
-      if (typeof m.pin === 'string' && safeEq(m.pin, s.pin)) {
+      if (typeof m.pin === 'string' && pinOk(m.pin, s.pin)) {
         s.fails.delete(ip);
         v.authed = true; v.id = 'c' + (++s.seq);
         clearTimeout(timer);
@@ -159,7 +172,7 @@ function stop() {
   if (!s) return Promise.resolve();
   clearInterval(s.ping);
   for (const ws of s.wss.clients) ws.terminate();
-  return new Promise(r => { s.wss.close(); s.server.close(() => r()); s.server.closeAllConnections(); });
+  return new Promise(r => { s.wss.close(); s.local?.close(); s.local?.closeAllConnections(); s.server.close(() => r()); s.server.closeAllConnections(); });
 }
 
 module.exports = { start, stop };

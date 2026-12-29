@@ -74,7 +74,7 @@ function useSpeakers() {
   return list;
 }
 
-function Outputs({ out, show, beam, setOutput, outputName, sound, t }) {
+function Outputs({ out, show, beam, setOutput, outputName, sound, mac, t }) {
   const speakers = useSpeakers();
   const routes = [['program', 'Program'], ['clean', 'Program without drawing'], ['preview', 'Preview'], ['multiview', 'Multiview'], ...show.sources.map(x => ['source:' + x.id, x.name]), ...beamInputs(beam)];
   const route = (output, label) => {
@@ -92,11 +92,11 @@ function Outputs({ out, show, beam, setOutput, outputName, sound, t }) {
       {route('ndi', 'NDI shows')}
       <Pick t={t} label="Output size" value={out.ndiSize} onChange={v => setOutput('ndiSize', v)} options={[['720', '1280×720'], ['1080', '1920×1080'], ['4k', '3840×2160']]} />
       {out.ndi ? <Note t={t}>{out.ndiStatus ? `Sending, ${out.ndiStatus.clients} connection${out.ndiStatus.clients === 1 ? '' : 's'}` : 'Starting…'}</Note> : null}
-      <Input t={t} label="Syphon" type="checkbox" checked={out.syphon} onChange={e => setOutput('syphon', e.target.checked)} />
-      {route('syphon', 'Syphon shows')}
+      {mac ? <Input t={t} label="Syphon" type="checkbox" checked={out.syphon} onChange={e => setOutput('syphon', e.target.checked)} /> : null}
+      {mac ? route('syphon', 'Syphon shows') : null}
       <Pick t={t} label="Video sound plays on" value={sound} onChange={v => window.show.run({ sound: v })}
         options={[['', 'This computer’s default'], ...speakers, ...(sound && !speakers.some(x => x[0] === sound) ? [[sound, 'Not connected']] : [])]} />
-      <Note t={t}>NDI and Syphon carry pictures only, no sound.</Note>
+      <Note t={t}>{mac ? 'NDI and Syphon carry pictures only, no sound.' : 'NDI carries pictures only, no sound. Syphon works on a Mac only.'}</Note>
       <View style={s.row}><Button label="Test pattern" onPress={() => window.show.panic('test')} t={t} /></View>
       {out.errors.map(e => <Note key={e} t={t}>{e}</Note>)}
     </>
@@ -114,12 +114,14 @@ function Remote({ c, engine, t }) {
         <>
           <Note t={t}>{c.remoteStatus || `${c.viewers} viewer${c.viewers === 1 ? '' : 's'}`}</Note>
           <Input t={t} label="Port" type="number" key={'port' + c.remotePort} defaultValue={c.remotePort} onBlur={e => set('remotePort', +e.target.value)} />
-          <Input t={t} label="PIN" inputMode="numeric" maxLength={8} key={'pin' + c.remotePin} defaultValue={c.remotePin} onBlur={e => set('remotePin', e.target.value)} />
+          <Input t={t} label="PIN" inputMode="numeric" maxLength={8} placeholder={c.pinSet ? 'Set. Type to change' : ''} key={'pin' + c.remotePin} defaultValue={c.remotePin} onBlur={e => { if (e.target.value !== c.remotePin) set('remotePin', e.target.value); }} />
+          <Note t={t}>{c.remotePin ? 'Note the PIN now. It is hidden after the app restarts.' : 'The PIN is stored encrypted and cannot be shown. Set a new one if it is forgotten.'}</Note>
           <View style={s.row}><Button label="New PIN" onPress={engine.newPin} t={t} /></View>
           <Pick t={t} label="Notes side" value={c.notesSide} onChange={v => set('notesSide', v)} options={[['right', 'Right'], ['left', 'Left'], ['top', 'Top'], ['bottom', 'Bottom']]} />
           {c.qr ? <Image source={{ uri: c.qr }} accessibilityLabel="Join QR code" style={{ width: 180, height: 180 }} /> : null}
           {c.urls.map(u => <Text key={u} selectable style={[s.text, { color: t.textPrimary }]}>{u}</Text>)}
           <Note t={t}>On the same Wi‑Fi, open an address above in a browser and enter the PIN.</Note>
+          {c.remoteSecure || !c.urls.length ? null : <Text accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>Not encrypted: others on this Wi‑Fi can read the PIN. Upload your certificate under Beam.</Text>}
           <Note t={t}>Pens on the web page</Note>
           {PENS.map((p, i) => <Input key={p.name} t={t} label={p.name} type="checkbox" checked={c.webPens.includes(i)} onChange={e => toggle('webPens', pens, i, e.target.checked)} />)}
           <Note t={t}>Tools on the web page</Note>

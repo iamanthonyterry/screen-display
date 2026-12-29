@@ -9,6 +9,7 @@ const remote = require('../remote-server');
 const { createOutputs, NDI_SIZES } = require('./outputs');
 const switcher = require('./switcher');
 const { createBeam } = require('./beam');
+const cert = require('./cert');
 const { autoUpdater } = require('electron-updater');
 const { setupUpdater } = require('../beam/electron/updater.cjs');
 const { checkLocalNetwork, SETTINGS_URL } = require('../beam/electron/local-network.cjs');
@@ -33,7 +34,7 @@ const flush = () => { clearTimeout(saveTimer); if (saveTimer) store.save(stateFi
 const later = changes => { state = { ...state, ...changes }; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); };
 const commit = changes => { later(changes); flush(); return view(); };
 // The window gets the profile and a summary; the PIN and the rest stay here.
-const view = () => ({ appName: store.APP_NAME, profile: state.profile, imported: Object.keys(state.canvas).length, override: state.override, live: state.live, setup: state.setup, sound: state.sound });
+const view = () => ({ appName: store.APP_NAME, profile: state.profile, imported: Object.keys(state.canvas).length, override: state.override, live: state.live, setup: state.setup, sound: state.sound, mac: process.platform === 'darwin' });
 
 // 1.x kept Canvas settings in localStorage. Every file:// page shares it, so a blank one can read it.
 // The keys are copied, not moved: going back to 1.x keeps working.
@@ -78,7 +79,7 @@ const mixerConfig = () => ({
 // What the server last said, for the window and the mixer.
 const beam = { running: false, error: '', info: null, devices: [], mode: 'show', teams: null, quiz: null, setupUrl: '', qrImage: '', video: false };
 let phonesView = false, sentTally = '';
-const beamView = () => ({ ...beam, qr: state.beam, port: server.httpPort });
+const beamView = () => ({ ...beam, qr: state.beam, port: server.httpPort, cert: cert.status(server.certDir) });
 const beamChanged = () => toWindow('beam:changed', beamView());
 const qrOf = text => { const code = qrcode(0, 'M'); code.addData(String(text || '')); code.make(); return code.createDataURL(8, 16); };
 const sendPhones = () => outputs?.beam({ devices: beam.devices, video: beam.video });
@@ -168,9 +169,15 @@ async function beamRequest(route, body) {
 
 // A certificate for the organization's own domain: two files, then the server starts again.
 async function beamDomain(domain) {
+  // Beam and the drawing remote both use the certificate, so both start again.
+  const apply = async () => {
+    if (state.beam.on) { await server.stop(); await server.start().then(() => { beam.error = ''; }, e => { beam.error = e.message; }); }
+    beamChanged();
+    toWindow('cert:changed');
+  };
   if (!domain) {
-    const reply = await server.request('domain', { mode: 'local' });
-    if (reply.ok) { await server.restart(); }
+    const reply = cert.remove(server.certDir);
+    await apply();
     return reply;
   }
   const pick = async title => {
@@ -179,11 +186,11 @@ async function beamDomain(domain) {
     if (fs.statSync(r.filePaths[0]).size > 200_000) throw new Error('That file is too large to be a certificate.');
     return fs.readFileSync(r.filePaths[0], 'utf8');
   };
-  const cert = await pick('Choose the certificate chain file');
-  const key = cert === null ? null : await pick('Choose the private key file');
+  const chain = await pick('Choose the certificate chain file');
+  const key = chain === null ? null : await pick('Choose the private key file');
   if (key === null) return { ok: false, error: '' };
-  const reply = await server.request('domain', { mode: 'public', domain: String(domain), cert, key });
-  if (reply.ok) await server.restart();
+  const reply = await cert.save(server.certDir, String(domain), chain, key);
+  if (reply.ok) await apply();
   return reply;
 }
 
@@ -290,7 +297,8 @@ handle('beam:domain', domain => beamDomain(domain));
 handle('beam:local-network', () => checkLocalNetwork({ platform: process.platform, packaged: app.isPackaged }));
 handle('beam:network-settings', () => shell.openExternal(SETTINGS_URL));
 
-handle('canvas:settings', () => state.canvas);
+// the window learns whether a PIN is set, never the PIN
+handle('canvas:settings', () => { const { remotePin, ...rest } = state.canvas; return { ...rest, pinSet: !!remotePin }; });
 handle('canvas:set', (key, value) => {
   later({ canvas: store.cleanCanvas({ ...state.canvas, [key]: value }) });
   if (key === 'areaWidth' || key === 'areaSide') outputs.push();
@@ -384,7 +392,12 @@ for (const channel of ['mixer:ready', 'mixer:signal', 'mixer:ndi-sources', 'mixe
 
 let remoteOpts = null; // set while the remote is on
 const phonePage = () => store.remotePage(fs.readFileSync(path.join(__dirname, '..', 'remote.html'), 'utf8'), state.profile.name);
-handle('remote:start', opts => { remoteOpts = opts || {}; return remote.start(remoteOpts, phonePage()); });
+const startRemote = () => {
+  const secure = cert.load(server.certDir);
+  return remote.start({ port: remoteOpts.port, pin: state.canvas.remotePin }, phonePage(), secure.domain ? secure : null)
+    .then(r => ({ ...r, secure: !!secure.domain }));
+};
+handle('remote:start', opts => { remoteOpts = { port: opts?.port }; return startRemote(); });
 handle('remote:stop', () => { remoteOpts = null; return remote.stop(); });
 handle('remote:qr', text => {
   const qr = qrcode(0, 'M');
@@ -395,7 +408,7 @@ handle('remote:qr', text => {
 function renamed(changes) {
   const before = state.profile.outputName, organization = state.profile.name;
   const next = commit(changes);
-  if (state.profile.name !== organization && remoteOpts) remote.start(remoteOpts, phonePage()); // same port: only the page changes
+  if (state.profile.name !== organization && remoteOpts) startRemote(); // same port: only the page changes
   if (state.profile.outputName !== before) outputs.push();
   if (state.profile.name !== organization && beam.running) server.restart().catch(e => { beam.error = e.message; beamChanged(); }); // the phone pages carry the name
   return next;

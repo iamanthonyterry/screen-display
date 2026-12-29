@@ -182,7 +182,7 @@ function Quiz({ beam, t }) {
 }
 
 function Setup({ beam, out, show, t }) {
-  const [pin, setPin] = useState(''), [domain, setDomain] = useState(''), [note, setNote] = useState(''), [rows, setRows] = useState(null);
+  const [pin, setPin] = useState(''), [note, setNote] = useState(''), [rows, setRows] = useState(null);
   const set = changes => window.show.setBeam(changes);
   const run = async () => setRows(showCheck({ beam, out, show, network: await window.show.localNetwork() }));
   return (
@@ -209,13 +209,30 @@ function Setup({ beam, out, show, t }) {
       <Note t={t}>{beam.info?.locked ? 'A PIN is set. Other devices need it to control the show.' : 'No PIN. Only this computer can control the show.'}</Note>
       <Input t={t} label="New PIN" type="password" inputMode="numeric" maxLength="8" value={pin} onChange={e => setPin(e.target.value)} />
       <View style={s.row}><Button label="Set PIN" onPress={() => ask('lock', { pin }).then(r => { setPin(''); setNote(r.ok ? 'PIN saved' : r.error); })} t={t} /></View>
+      {note ? <Note t={t}>{note}</Note> : null}
 
-      <Head t={t}>Your own domain</Head>
-      <Note t={t}>{beam.info?.publicDomain ? `Phones join at ${beam.info.publicDomain}.` : 'Using the local certificate. Each phone installs it once.'}</Note>
+      <Certificate beam={beam} t={t} />
+    </>
+  );
+}
+
+// The organization's own certificate. Phones join encrypted and install nothing.
+function Certificate({ beam, t }) {
+  const [domain, setDomain] = useState(''), [note, setNote] = useState('');
+  const { domain: current, expires, error } = beam.cert;
+  const days = Math.floor((expires - Date.now()) / 86_400_000);
+  const choose = name => window.show.beamDomain(name).then(r => setNote(r.ok ? 'Saved' : r.error), e => setNote(e.message));
+  return (
+    <>
+      <Head t={t}>Certificate</Head>
+      <Note t={t}>{current ? `Phones join at ${current}. Good until ${new Date(expires).toLocaleDateString()}.`
+        : 'Phones need a certificate from a public authority for a domain your organization owns. Point that domain at this computer’s network address.'}</Note>
+      {current && days < 30 ? <Text accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>The certificate expires in {days} day{days === 1 ? '' : 's'}. Upload a new one.</Text> : null}
+      {error ? <Text accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>{error}</Text> : null}
       <Input t={t} label="Domain" placeholder="show.example.com" value={domain} onChange={e => setDomain(e.target.value)} />
       <View style={s.row}>
-        <Button label="Choose certificate files" onPress={() => window.show.beamDomain(domain.trim()).then(r => setNote(r.ok ? 'Saved' : r.error), e => setNote(e.message))} t={t} />
-        {beam.info?.publicDomain ? <Button label="Use local certificate" onPress={() => window.show.beamDomain('').then(r => setNote(r.ok ? 'Saved' : r.error))} t={t} /> : null}
+        <Button label="Upload certificate" onPress={() => choose(domain.trim() || current)} t={t} />
+        {current ? <Button label="Remove certificate" onPress={() => window.confirm('Remove the certificate? Phones cannot join until you upload one again.') && choose('')} t={t} /> : null}
       </View>
       {note ? <Note t={t}>{note}</Note> : null}
     </>
@@ -233,7 +250,7 @@ export function Beam({ beam, beat, out, show, t }) {
     <>
       <Input t={t} label="Beam (phones)" type="checkbox" checked={beam.qr.on} onChange={e => window.show.setBeamOn(e.target.checked)} />
       {[beam.error, refused].filter(Boolean).map(e => <Text key={e} accessibilityRole="alert" style={[s.text, { color: t.statusError }]}>{e}</Text>)}
-      {!beam.running ? <Note t={t}>{beam.qr.on && !beam.error ? 'Starting…' : 'Phones on the same Wi‑Fi join by scanning a code.'}</Note> : (
+      {!beam.running ? <><Note t={t}>{beam.qr.on && !beam.error ? 'Starting…' : 'Phones on the same Wi‑Fi join by scanning a code.'}</Note><Certificate beam={beam} t={t} /></> : (
         <>
           <Note t={t}>{online} phone{online === 1 ? '' : 's'}{beam.devices.length > online ? ` · ${beam.devices.length - online} offline` : ''}</Note>
           {beam.qrImage ? <Image source={{ uri: beam.qrImage }} accessibilityLabel="Phone join code" style={{ width: 140, height: 140 }} /> : null}

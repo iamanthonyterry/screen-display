@@ -1,5 +1,6 @@
 // What the app saves, and the checks on everything that comes from a file.
 const fs = require('fs');
+const pins = require('./pin');
 const path = require('path');
 const { accents } = require('./tokens');
 const { cleanShow } = require('./switcher');
@@ -36,7 +37,7 @@ const PROFILE = {
 const CANVAS = {
   pen: int(0, PENS - 1), size: num(0.5, 3), customColor: color, notify: bool, midiMap, midiIn: str(200),
   areaWidth: num(0.1, 1), areaSide: oneOf('left', 'center', 'right'),
-  remoteOn: bool, remotePort: int(1024, 65535), remotePin: v => /^\d{4,8}$/.test(v) ? String(v) : undefined,
+  remoteOn: bool, remotePort: int(1024, 65535), remotePin: v => pins.VALID.test(v) ? pins.hashPin(v) : pins.isHash(v) ? { salt: v.salt, hash: v.hash } : undefined,
   notesSide: oneOf('left', 'right', 'top', 'bottom'), webPens: list(int(0, PENS - 1)), webTools: list(oneOf(...WEB_TOOLS)),
   cam: str(200), bgMode: oneOf('camera', 'blank'), bgColor: color,
   fit: oneOf('contain', 'cover', 'crop', 'fill'), crop: oneOf('left', 'right', 'top', 'bottom', 'center'),
@@ -114,7 +115,7 @@ function load(file) {
 
 function save(file, state) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file + '.tmp', JSON.stringify(state, null, 2), { mode: 0o600 }); // holds the remote PIN
+  fs.writeFileSync(file + '.tmp', JSON.stringify(state, null, 2), { mode: 0o600 }); // private: PIN hash and settings
   fs.renameSync(file + '.tmp', file);
 }
 

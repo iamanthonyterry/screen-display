@@ -1670,13 +1670,13 @@ function checkReleaseConfig() {
   const ok = pkg.build?.publish?.provider === 'github' &&
     pkg.build?.publish?.owner === 'iamanthonyterry' && pkg.build?.publish?.repo === 'screen-display' &&
     pkg.build?.mac?.target?.includes('dmg') && pkg.build?.mac?.target?.includes('zip') &&
-    pkg.build?.mac?.artifactName === 'LifepointScreenDisplay-${version}-mac.${ext}' &&
-    pkg.build?.nsis?.artifactName === 'LifepointScreenDisplay-Setup-${version}.exe' &&
-    files.includes('beam/**') && files.includes('canvas.html') && files.includes('home.html') &&
+    pkg.build?.mac?.artifactName === 'ScreenDisplay-${version}-mac.${ext}' &&
+    pkg.build?.nsis?.artifactName === 'ScreenDisplay-Setup-${version}.exe' &&
+    files.includes('beam/**') && files.includes('next/**') && files.includes('remote.html') && files.includes('remote-server.js') &&
     pkg.build?.afterPack === 'scripts/after-pack.cjs' &&
     Boolean(pkg.build?.mac?.extendInfo?.NSLocalNetworkUsageDescription) &&
     Boolean(pkg.dependencies?.['electron-updater']) && Boolean(pkg.dependencies?.sharp) && Boolean(pkg.dependencies?.qrcode) &&
-    pkg.scripts?.['release:mac']?.includes('--publish always') &&
+    pkg.main === 'next/main.js' && pkg.scripts?.['release:mac']?.startsWith('pnpm run next:build') && pkg.scripts?.['release:mac']?.includes('--publish always') &&
     pkg.scripts?.['build:mac']?.includes('dmg zip --universal') &&
     pkg.scripts?.['release:win']?.includes('--publish always') &&
     /tags:\s*\[['"]v\*['"]\]/.test(workflow) && /workflow_dispatch/.test(workflow) &&
@@ -1784,7 +1784,7 @@ async function checkUpdaterSettings() {
       const dlg = document.getElementById('settings-dialog');
       const status = document.getElementById('update-status');
       const row = document.getElementById('update-row');
-      return dlg.open && status.textContent === 'Open the Lifepoint Screen Display app to check for updates.' && row.hidden ? {
+      return dlg.open && status.textContent === 'Open the Screen Display app to check for updates.' && row.hidden ? {
         status: status.textContent, rowHidden: row.hidden,
       } : false;
     })()`), 4000);
@@ -2231,7 +2231,7 @@ async function run() {
     'Show check reports a blocked Local Network permission and how to fix it',
     localRow?.status === 'fail' && localRow.badge === 'Fail' && localRow.detail.includes('macOS is blocking') &&
       localRow.next.includes('System Settings') && localRow.next.includes('Local Network') &&
-      localRow.next.includes('Lifepoint Screen Display') && localRow.action === 'Open Local Network settings' && localRow.actionShown,
+      localRow.next.includes('Screen Display') && localRow.action === 'Open Local Network settings' && localRow.actionShown,
     localRow ? `${localRow.detail} | ${localRow.next}` : 'no row',
   );
   let openedSettings = false;

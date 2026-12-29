@@ -66,9 +66,9 @@ function createBeam({ userData, brand, onEvent }) {
   function ensureCert() {
     const domainFile = path.join(certDir, 'public-domain.txt');
     if (fs.existsSync(domainFile) || process.env.BEAM_PUBLIC_DOMAIN) return;
-    // An existing certificate is never remade: phones have already installed its authority.
+    // The test suite has no public certificate, so it asks for a self-made one.
+    if (!process.env.SD_LOCAL_CERT) throw new Error('Upload your organization’s certificate first, so phones can join.');
     if (fs.existsSync(path.join(certDir, 'server.crt')) && fs.existsSync(path.join(certDir, 'server.key'))) return;
-    if (process.platform === 'win32') throw new Error('Beam on Windows needs your own domain and certificate. Put them in the beam-certs folder.');
     fs.mkdirSync(certDir, { recursive: true });
     const made = spawnSync('bash', [unpacked(path.join(BEAM_DIR, 'make-cert.sh'))], { cwd: userData, stdio: 'ignore', env: { ...process.env, CERT_DIR: certDir } });
     if (made.status !== 0) throw new Error('The Beam certificate could not be made.');

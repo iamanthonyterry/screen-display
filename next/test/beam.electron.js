@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 
 process.env.PORT_HTTP = '19180';
+process.env.SD_LOCAL_CERT = '1';
 process.env.PORT_HTTPS = '19543';
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('ignore-certificate-errors'); // the test certificate is not installed

@@ -158,7 +158,7 @@ function grantHost(res) {
   const token = randomBytes(24).toString('hex');
   hostAuth.tokens.add(token);
   if (hostAuth.tokens.size > 100) hostAuth.tokens.delete(hostAuth.tokens.values().next().value);
-  res.setHeader('Set-Cookie', `beam_host=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`);
+  res.setHeader('Set-Cookie', `beam_host=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${res.req?.socket.encrypted ? '; Secure' : ''}`);
 }
 
 function closeConsoles() {
@@ -1124,6 +1124,8 @@ async function handle(req, res, scheme) {
   if (route === '/api/unlock' && req.method === 'POST') {
     const body = await readBody(req);
     if (!hostAuth.hash) return json(res, 200, { ok: true, locked: false });
+    // with a certificate, a PIN from another device is only taken encrypted
+    if (PUBLIC_DOMAIN && !req.socket.encrypted && !isLocalRequest(req)) return json(res, 403, { ok: false, error: `Open https://${PUBLIC_DOMAIN} to enter the PIN.` });
     if (!(await tryUnlock(String(body.pin ?? '').trim()))) {
       return json(res, 401, { ok: false, error: 'Wrong PIN' });
     }

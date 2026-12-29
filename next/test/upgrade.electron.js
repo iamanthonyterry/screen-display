@@ -46,7 +46,10 @@ if (mode) {
     run('next');
     assert.ok(fs.existsSync(path.join(dir, 'window-opened')), '2.0 did not open its window on first start');
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'show.json'), 'utf8'));
-    assert.deepStrictEqual(saved.canvas, WANT);
+    // everything carries over as it was, except the PIN, which 2.0 keeps only as a hash
+    const { remotePin, ...kept } = saved.canvas, { remotePin: pin, ...want } = WANT;
+    assert.deepStrictEqual(kept, want);
+    assert.ok(require('../pin').matches(pin, remotePin), 'the PIN did not carry over');
     run('check');
     const after = JSON.parse(fs.readFileSync(path.join(dir, 'check.json'), 'utf8'));
     for (const [k, v] of Object.entries(WANT)) assert.strictEqual(after['sd.' + k], JSON.stringify(v), `1.x lost ${k}`);

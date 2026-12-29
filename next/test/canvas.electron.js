@@ -329,7 +329,8 @@ async function main(win) {
 
   await wait(600);
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'show.json'), 'utf8')).canvas;
-  assert.deepStrictEqual([saved.remotePort, saved.remotePin, saved.midiMap.clear], [port, '135790', 40]);
+  assert.deepStrictEqual([saved.remotePort, require('../pin').matches('135790', saved.remotePin), saved.midiMap.clear], [port, true, 40]);
+  assert.ok(!JSON.stringify(saved).includes('135790'), 'the PIN is in the settings file');
   step('settings are saved');
 }
 

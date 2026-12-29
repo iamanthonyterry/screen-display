@@ -7,6 +7,7 @@ const path = require('path');
 
 const second = !!process.env.SD_AGAIN;
 const dir = process.env.SD_DIR;
+process.env.SD_LOCAL_CERT = '1';
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.setPath('userData', dir);
 app.commandLine.appendSwitch('user-data-dir', dir);

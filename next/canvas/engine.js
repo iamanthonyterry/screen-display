@@ -47,7 +47,7 @@ export function createCanvas(els, bridge, saved, onChange) {
     pen: get('pen', 0), size: get('size', 1), customColor: get('customColor', PENS[CUSTOM].color), notify: get('notify', true),
     midiMap: get('midiMap', null) || Object.fromEntries(ACTIONS.map(a => [a[0], a[2]])), midiIn: get('midiIn', 'all'),
     areaWidth: get('areaWidth', 1), areaSide: get('areaSide', 'left'),
-    remoteOn: get('remoteOn', false), remotePort: get('remotePort', 8787), remotePin: get('remotePin', ''),
+    remoteOn: get('remoteOn', false), remotePort: get('remotePort', 8787), remotePin: '', pinSet: get('pinSet', false), remoteSecure: false,
     notesSide: get('notesSide', 'right'), webPens: keep(get('webPens'), all), webTools: keep(get('webTools'), tools),
     hidden: false, midiInputs: [], midiStatus: '', learning: null, lastNote: null,
     viewers: 0, remoteStatus: '', urls: [], qr: '', toast: '', shape: '', spot: false,
@@ -425,7 +425,7 @@ export function createCanvas(els, bridge, saved, onChange) {
     state.viewers = 0; state.remoteStatus = state.remoteOn ? 'starting…' : ''; changed();
   }
   function connect() {
-    const ws = new WebSocket(`ws://127.0.0.1:${state.remotePort}/?role=host&token=${rmt.token}`);
+    const ws = new WebSocket(`ws://127.0.0.1:${rmt.port}/?role=host&token=${rmt.token}`);
     rmt.ws = ws;
     ws.onopen = () => { state.remoteStatus = ''; changed(); };
     ws.onmessage = e => { try { onMessage(JSON.parse(e.data)); } catch { /* a bad message is ignored */ } };
@@ -445,10 +445,12 @@ export function createCanvas(els, bridge, saved, onChange) {
     state.urls = []; state.qr = '';
     reset();
     if (!state.remoteOn) return bridge.remoteStop();
-    const r = await bridge.remoteStart({ port: state.remotePort, pin: state.remotePin });
+    const r = await bridge.remoteStart({ port: state.remotePort }); // main holds the PIN's hash
     if (mine !== rmt.run || disposed) return;
     if (!r.ok) { state.remoteStatus = r.error; return changed(); }
     state.urls = r.urls || [];
+    state.remoteSecure = !!r.secure;
+    rmt.port = r.hostPort;
     state.qr = state.urls[0] ? await bridge.remoteQr(state.urls[0]) : '';
     if (mine !== rmt.run || disposed) return;
     rmt.token = r.token;
@@ -500,6 +502,7 @@ export function createCanvas(els, bridge, saved, onChange) {
     if (key === 'remotePort' && !(Number.isInteger(value) && value >= 1024 && value <= 65535)) return changed();
     if (key === 'webPens' && !value.length) return toast('Keep at least one pen on the web page');
     state[key] = value;
+    if (key === 'remotePin') state.pinSet = true;
     persist(key, value);
     if (key === 'customColor' && state.pen !== CUSTOM) return setPen(CUSTOM);
     if (key === 'areaWidth' || key === 'areaSide') { layout(); send({ t: 'view', w: areaW, h: areaH }); send({ t: 'area', ...area() }); send({ t: 'bg', ...bg() }); sendSettings(); sendOutputs(); }
@@ -538,7 +541,8 @@ export function createCanvas(els, bridge, saved, onChange) {
   ];
   for (const [t, type, fn, capture] of listeners) t.addEventListener(type, fn, capture);
 
-  if (!/^\d{4,8}$/.test(state.remotePin)) { state.remotePin = newPin(); persist('remotePin', state.remotePin); }
+  if (!state.pinSet) { state.remotePin = newPin(); state.pinSet = true; persist('remotePin', state.remotePin); }
+  bridge.onCert(() => { if (state.remoteOn) applyRemote(); });
   layout();
   send({ t: 'bg', ...bg() });
   sendOutputs();
