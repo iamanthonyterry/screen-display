@@ -38,5 +38,14 @@ domain are in the Beam tab. Team and quiz screens are a source called **Beam scr
 Differences from 1.x: one screen window instead of several; output windows do not switch to the team or quiz
 screen by themselves; Beam's saved MIDI input and join-code options start fresh (MIDI input is the one under Controls).
 
-Not done yet: video files, text, web pages and audio; one server and PIN for Beam and the drawing remote;
+## Running a service
+
+Sources also include video files, text, and a clock or countdown. Build a cue list in **Cues**, then run it with
+**Go** and **Back** (Page Down and Page Up, which presentation clickers send). **Live** hides everything that edits.
+**Black** and **Logo** cover every output and leave Program as it was. **Show** saves, copies and opens shows.
+A restart comes back to the same show, cue, outputs and countdowns. Drawing has shapes, arrows and a spotlight.
+
+NDI and Syphon carry no sound. Pictures and videos stay in this computer's settings folder.
+
+Not done yet: web page and audio-only sources; one server and PIN for Beam and the drawing remote;
 packaging, updates and renaming an installed app.
