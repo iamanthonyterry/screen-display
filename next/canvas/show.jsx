@@ -1,12 +1,12 @@
 // Running a service: the cue list, and the saved shows.
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { isBeam, sourcesIn } from '../switcher';
+import { cueOk } from '../switcher';
 import { Pick, Input, Head, Note } from './panels';
 import { Button, s } from '../kit';
 
 const RED = '#ef4444';
-const missing = (show, cue) => !isBeam(cue.ref) && !(cue.ref.startsWith('source:') ? sourcesIn(cue.ref, show.scenes).some(id => show.sources.some(x => x.id === id)) : show.scenes.some(x => x.id === cue.ref));
+const missing = (show, cue) => !cueOk(cue, show);
 
 export function CueList({ show, live, t }) {
   const [editing, setEditing] = useState('');
@@ -17,8 +17,8 @@ export function CueList({ show, live, t }) {
     <>
       <Head t={t}>Cues</Head>
       <View style={s.line}>
-        <Button label="Back" onPress={() => act({ t: 'back' })} t={t} />
-        <View style={s.grow}><Button label={next ? `Go: ${next.name}` : 'Go'} name="Go" on={!!next} onPress={() => act({ t: 'go' })} t={t} /></View>
+        <Button label="Back" big={live} onPress={() => act({ t: 'back' })} t={t} />
+        <View style={s.grow}><Button label={next ? `Go: ${next.name}` : 'Go'} name="Go" big={live} on={!!next} onPress={() => act({ t: 'go' })} t={t} /></View>
       </View>
       {!show.cues.length ? <Note t={t}>{live ? 'This show has no cues yet. Press Build to add some.' : 'Put a scene on Preview, then add it as a cue.'}</Note> : null}
       {show.cues.map((c, i) => (
@@ -26,7 +26,7 @@ export function CueList({ show, live, t }) {
           <View style={s.line}>
             <View style={s.grow}>
               <Button label={`${i + 1}  ${c.name}${missing(show, c) ? ' (missing)' : ''}`} name={`Cue ${i + 1}: ${c.name}${show.cue === c.id ? ', on air' : ''}`}
-                on={show.cue === c.id} swatch={show.cue === c.id ? RED : next?.id === c.id ? '#22c55e' : null} onPress={() => act({ t: 'jump', id: c.id })} t={t} />
+                on={show.cue === c.id} big={live} swatch={show.cue === c.id ? RED : next?.id === c.id ? '#22c55e' : null} onPress={() => act({ t: 'jump', id: c.id })} t={t} />
             </View>
             {live ? null : <Button label="Edit" name={`Edit cue ${i + 1}`} on={editing === c.id} onPress={() => setEditing(editing === c.id ? '' : c.id)} t={t} />}
           </View>

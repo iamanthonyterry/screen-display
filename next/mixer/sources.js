@@ -9,18 +9,27 @@ function timerText(s, end) {
   if (s.mode === 'until') { const t = new Date(), [h, m] = s.at.split(':'); t.setHours(+h, +m, 0, 0); return span(Math.max(0, Math.ceil((t - Date.now()) / 1000))); }
   return span(end ? Math.max(0, Math.ceil((end - Date.now()) / 1000)) : s.seconds);
 }
+const wrap = (ctx, text, width) => text.split('\n').flatMap(line => line.split(' ').reduce((out, word) => {
+  const last = out.length - 1, joined = out[last] ? `${out[last]} ${word}` : word;
+  if (last >= 0 && ctx.measureText(joined).width <= width) out[last] = joined; else out.push(word);
+  return out;
+}, ['']));
 const HEIGHT = { small: 0.07, medium: 0.11, large: 0.18 };
 // Text and timers are painted at the size of the box, so they stay sharp. No background lets what is under show.
 function paintText(ctx, box, s, end) {
-  const lines = (s.type === 'timer' ? timerText(s, end) : s.text).split('\n');
+  const text = s.type === 'timer' ? timerText(s, end) : s.text;
   // a lower third is a short wide box: the letters fill more of it
-  let size = box.h * (s.type === 'timer' ? 0.3 : HEIGHT[s.size]) * (box.w / box.h > 3 ? 2.4 : 1);
-  size = Math.min(size, box.h * 0.8 / lines.length / 1.25);
+  let size = box.h * (s.type === 'timer' ? 0.3 : HEIGHT[s.size]) * (box.w / box.h > 3 ? 2.4 : 1), lines;
   ctx.save();
   ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
+  // words wrap to the box, then the letters shrink until everything fits
+  for (;; size *= 0.92) {
+    ctx.font = `700 ${Math.round(size)}px system-ui, sans-serif`;
+    lines = wrap(ctx, text, box.w * 0.94);
+    if (size <= 8 || (lines.length * size * 1.25 <= box.h * 0.92 && lines.every(l => ctx.measureText(l).width <= box.w * 0.94))) break;
+  }
   if (s.bg) { ctx.fillStyle = s.bg; ctx.fillRect(box.x, box.y, box.w, box.h); }
   ctx.fillStyle = s.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = `700 ${Math.round(size)}px system-ui, sans-serif`;
   ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = size / 8;
   lines.forEach((l, i) => ctx.fillText(l, box.x + box.w / 2, box.y + box.h / 2 + (i - (lines.length - 1) / 2) * size * 1.25, box.w * 0.94));
   ctx.restore();

@@ -82,7 +82,8 @@ function cleanRun(s) {
     sound: typeof s?.sound === 'string' && s.sound.length <= 200 ? s.sound : '',
     live: s?.live === true, setup: s?.setup === true,
     showId: typeof s?.showId === 'string' && /^[a-z0-9]{1,16}$/i.test(s.showId) ? s.showId : '',
-    quiz: Array.isArray(s?.quiz) ? s.quiz.slice(0, 100) : null, // questions waiting for Beam
+    quiz: Array.isArray(s?.quiz) ? s.quiz.slice(0, 100) : null, // this show's questions
+    quizPending: s?.quizPending === true, // Beam does not have them yet
   };
 }
 

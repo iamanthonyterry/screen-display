@@ -90,13 +90,6 @@ function createInk() {
   // Draws onto ctx at x, y. Hiding fades over a quarter second, as 1.x did.
   function paint(ctx, x, y, w, h, step) {
     size(w, h);
-    if (spot) { // everything but a circle is dimmed
-      ctx.save();
-      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-      ctx.fillStyle = 'rgba(0,0,0,.6)';
-      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.arc(x + spot[0] * w, y + spot[1] * h, h * 0.16, 0, Math.PI * 2); ctx.fill('evenodd');
-      ctx.restore();
-    }
     shown = Math.min(1, Math.max(0, shown + (hidden ? -step : step) / 250));
     if (!shown) return;
     if (dirty) {
@@ -105,6 +98,13 @@ function createInk() {
       dirty = false;
     }
     ctx.globalAlpha = shown;
+    if (spot) { // everything but a circle is dimmed
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+      ctx.fillStyle = 'rgba(0,0,0,.6)';
+      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.arc(x + spot[0] * w, y + spot[1] * h, h * 0.16, 0, Math.PI * 2); ctx.fill('evenodd');
+      ctx.restore();
+    }
     ctx.drawImage(committed, x, y);
     ctx.drawImage(live, x, y);
     ctx.globalAlpha = 1;

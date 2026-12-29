@@ -101,7 +101,7 @@ function countdowns() {
   const now = airNow(), next = { ...state.countdowns };
   for (const s of state.show.sources) {
     if (s.type !== 'timer' || s.mode !== 'countdown') delete next[s.id];
-    else if (now.has(s.id) && aired && !aired.has(s.id)) next[s.id] = Date.now() + s.seconds * 1000;
+    else if (now.has(s.id) && ((aired && !aired.has(s.id)) || !next[s.id])) next[s.id] = Date.now() + s.seconds * 1000;
   }
   aired = now;
   if (JSON.stringify(next) !== JSON.stringify(state.countdowns)) later({ countdowns: next });
@@ -124,7 +124,7 @@ function onBeamEvent(name, data) {
   else if (name === 'state') { beam.devices = data; sendPhones(); }
   else if (name === 'mode') { beam.mode = data.mode; outputs.push(); }
   else if (name === 'teams') { beam.teams = data; outputs.push(); }
-  else if (name === 'quiz') { beam.quiz = data; outputs.push(); }
+  else if (name === 'quiz') { beam.quiz = data; keepQuiz(); loadQuiz(); outputs.push(); }
   else if (name === 'network') { Object.assign(beam.info || {}, data); joinAddress(data.setupUrl); outputs.push(); }
   else return;
   beamChanged();
@@ -154,9 +154,9 @@ async function beamRequest(route, body) {
     else if (route === 'color') beam.info.settings.color = body.color;
     else if (route === 'lightmode') beam.info.settings.lightMode = body.mode;
     else if (route === 'lock') beam.info.locked = true;
-    if (route === 'quiz' && body.op === 'save') commit({ quiz: null });
+    if (route === 'quiz' && body.op === 'save') state.quizPending = false;
     if (reply.teams) beam.teams = reply.teams;
-    if (reply.quiz) beam.quiz = reply.quiz;
+    if (reply.quiz) { beam.quiz = reply.quiz; keepQuiz(); }
     if (route === 'mode') beam.mode = reply.mode;
     outputs.push();
     beamChanged();
@@ -212,8 +212,8 @@ function act(a) {
   }
   // saved a moment later, so dragging a color does not write to disk at every step
   later({ show: switcher.cleanShow(next || switcher.act(state.show, a)) });
-  // a countdown whose length was edited starts again from the new length
-  if (a.t === 'source' && a.source?.seconds) { const { [a.source.id]: _, ...rest } = state.countdowns; state.countdowns = rest; }
+  // a countdown that was edited starts again, at once if it is on air
+  if (a.t === 'source' && (a.source?.seconds || a.source?.mode)) { const { [a.source.id]: _, ...rest } = state.countdowns; state.countdowns = rest; }
   changed();
   if (fadeEnds) setTimeout(() => { countdowns(); sendTally(); }, fadeEnds - Date.now() + 50);
   return state.show;
@@ -229,9 +229,13 @@ function changed() {
 const showDir = () => path.join(app.getPath('userData'), 'shows');
 const showPath = showId => path.join(showDir(), `${showId}.json`);
 function savedQuiz() {
-  if (state.quiz) return state.quiz; // not yet in Beam, which may still hold another show's
-  if (beam.quiz?.questions) return beam.quiz.questions.map(({ text, options, correct }) => ({ text, options, correct }));
-  try { return store.readShowFile(fs.readFileSync(showPath(state.showId), 'utf8')).quiz; } catch { return null; }
+  return state.quiz || [];
+}
+// Beam's questions are this show's, unless the show's own are still on their way to it.
+function keepQuiz() {
+  if (state.quizPending || !beam.quiz?.questions) return;
+  const questions = beam.quiz.questions.map(({ text, options, correct }) => ({ text, options, correct }));
+  if (JSON.stringify(questions) !== JSON.stringify(state.quiz)) commit({ quiz: questions });
 }
 function saveShow() {
   if (!state.showId) later({ showId: switcher.newId() });
@@ -248,18 +252,32 @@ function listShows() {
 }
 // Saved first, so nothing is lost by opening another.
 function useShow(showId, show, quiz) {
-  commit({ show, showId, quiz, countdowns: {} });
+  commit({ show, showId, quiz: quiz || [], quizPending: true, countdowns: {} });
   take = { n: take.n + 1, ms: 0 }; fadeEnds = 0; aired = null;
   changed();
   loadQuiz();
   return listShows();
 }
-// Questions wait until Beam is up and no quiz is running.
+// Questions wait until Beam is up and no quiz is running. An empty list clears Beam's.
+// One at a time, so an earlier show's questions can never land after a later show's.
+let loadingQuiz = false;
 async function loadQuiz() {
-  if (!state.quiz || !beam.running || beam.quiz?.active) return;
-  if (!state.quiz.length) return commit({ quiz: null });
-  const reply = await server.request('quiz', { op: 'save', questions: state.quiz });
-  if (reply.ok) { if (reply.quiz) beam.quiz = reply.quiz; commit({ quiz: null }); outputs.push(); beamChanged(); }
+  if (loadingQuiz) return;
+  loadingQuiz = true;
+  try {
+    while (state.quizPending && beam.running && !beam.quiz?.active) {
+      const questions = state.quiz;
+      const reply = await server.request('quiz', { op: 'save', questions: questions || [] });
+      if (!reply.ok) break;
+      if (state.quiz !== questions) continue; // another show was opened meanwhile
+      if (reply.quiz) beam.quiz = reply.quiz;
+      commit({ quizPending: false });
+      outputs.push();
+      beamChanged();
+    }
+  } finally {
+    loadingQuiz = false;
+  }
 }
 handle('beam:state', () => beamView());
 handle('beam:on', on => beamOn(!!on));
@@ -418,11 +436,14 @@ app.whenReady().then(async () => {
     config: mixerConfig,
     initial,
     onWant: want => commit({ outputs: want }),
+    // the controls keep the keyboard, or a clicker's Page Down would go to the screen window
+    onOpened: () => setTimeout(() => { if (win && !win.isDestroyed()) win.focus(); }, 500),
     onReady: () => toWindow('outputs:ready'), // the drawing page sends the mixer its strokes
     onStatus: () => toWindow('outputs:changed', outputState()),
     onSignal: m => toWindow('monitor:signal', m),
     onBeam: onMixerBeam,
   });
+  countdowns(); // notes what is on air now, so the first Go onto a countdown starts it
   screen.on('display-added', () => outputs.displaysChanged());
   screen.on('display-removed', () => outputs.displaysChanged());
   powerSaveBlocker.start('prevent-display-sleep');

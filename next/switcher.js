@@ -115,11 +115,16 @@ function createFade(start) {
   };
 }
 
+// A cue has something to show: its target is there, and at least one of its pictures.
+function cueOk(cue, { sources, scenes }) {
+  return isTarget(cue.ref, sources, scenes) && sourcesIn(cue.ref, scenes).some(id => isBeam(id) || sources.some(s => s.id === id));
+}
+
 // Go, Back, or a press on a cue: the show with that cue on Program and the one after it on Preview.
 // Cues whose picture is gone are stepped over. null when there is nowhere to go.
 function cueStep(show, a) {
   const { cues = [], sources, scenes } = show;
-  const ok = c => isTarget(c.ref, sources, scenes);
+  const ok = c => cueOk(c, show);
   const at = cues.findIndex(c => c.id === show.cue);
   const cue = a.t === 'go' ? cues.slice(at + 1).find(ok)
     : a.t === 'back' ? cues.slice(0, Math.max(0, at)).reverse().find(ok)
@@ -164,7 +169,11 @@ function act(show, a = {}) {
       return has(ref) ? { ...show, cues: [...show.cues, { id: newId(), name, ref, take: 'cut', ms: show.fadeMs }] } : show;
     }
     case 'cue': return { ...show, cues: change(show.cues, a.cue || {}) };
-    case 'removeCue': return { ...show, cues: show.cues.filter(c => c.id !== a.id) };
+    // removing the cue on air leaves the list at the one before it, so Go carries on from there
+    case 'removeCue': {
+      const i = show.cues.findIndex(c => c.id === a.id);
+      return { ...show, cues: show.cues.filter(c => c.id !== a.id), cue: a.id === show.cue ? show.cues[i - 1]?.id || '' : show.cue };
+    }
     case 'moveCue': {
       const cues = [...show.cues], i = cues.findIndex(c => c.id === a.id), j = i + (a.by < 0 ? -1 : 1);
       if (i < 0 || j < 0 || j >= cues.length) return show;
@@ -178,4 +187,4 @@ function act(show, a = {}) {
 // The contact sheet of phone pictures: as near square as it can be.
 const sheet = n => { const cols = Math.max(1, Math.ceil(Math.sqrt(n))); return { cols, rows: Math.max(1, Math.ceil(n / cols)) }; };
 
-module.exports = { cueStep, onAir, sheet, act, isBeam, sourcesIn, tally, LAYOUTS, FITS, CROPS, ROUTES, newId, cleanShow, layers, sceneFor, createFade };
+module.exports = { cueOk, cueStep, onAir, sheet, act, isBeam, sourcesIn, tally, LAYOUTS, FITS, CROPS, ROUTES, newId, cleanShow, layers, sceneFor, createFade };

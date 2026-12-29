@@ -65,3 +65,14 @@ test('phone cameras and the Beam screen need no saved source, and tally follows 
   assert.deepEqual(sw.tally(show, 's1', ['multiview', 'phone:gh4']).program, ['ab-1', 'gh4']); // routed to an output
   assert.deepEqual(sw.tally(show, 's2'), { program: ['ab-1', 'cd2'], preview: ['ef3'] }); // fading from s2
 });
+
+test('a removed cue or an emptied scene does not send Go astray', () => {
+  let show = sw.cleanShow(null);
+  show = sw.cleanShow(sw.act(show, { t: 'addSource', source: { type: 'color', color: '#ff0000' } }));
+  for (const s of show.scenes) show = sw.cleanShow(sw.act(show, { t: 'addCue', ref: s.id }));
+  show = sw.cueStep(sw.cueStep(show, { t: 'go' }).show, { t: 'go' }).show;
+  const removed = sw.cleanShow(sw.act(show, { t: 'removeCue', id: show.cue }));
+  assert.equal(removed.cue, show.cues[0].id);
+  const emptied = sw.cleanShow(sw.act(show, { t: 'removeSource', id: show.sources[1].id }));
+  assert.equal(sw.cueOk(emptied.cues[1], emptied), false);
+});

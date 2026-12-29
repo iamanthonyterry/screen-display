@@ -45,6 +45,12 @@ async function main(win) {
   await until('the app', () => js(`!!window.engine`));
 
   if (second) {
+    // the first thing done after a start puts a countdown on air: it has to begin
+    const s0 = await show(), timer = s0.sources.find(x => x.type === 'timer');
+    await act({ t: 'preview', ref: s0.scenes.find(x => x.a === timer.id).id }); await act({ t: 'cut' });
+    await until('a fresh countdown', () => JSON.parse(fs.readFileSync(path.join(dir, 'show.json'), 'utf8')).countdowns[timer.id] > Date.now() + 597000, 2000);
+    step('a countdown starts on the first change after a restart');
+    await act({ t: 'jump', id: s0.cues[1].id });
     const s = await show();
     assert.strictEqual(s.name, 'Sunday');
     assert.strictEqual(s.cues.length, 4);
@@ -53,7 +59,17 @@ async function main(win) {
     await onDisplay(BLUE, 'the same picture on the screen');
     assert.ok(await js(`document.body.innerText.includes('Sunday')`));
     assert.strictEqual((await js(`window.show.state()`)).live, true);
+    await until('the keyboard back on the controls', () => win.isFocused() || !BrowserWindow.getFocusedWindow(), 5000);
     step('after a restart: same show, cue, screen output and Live view');
+    await js(`window.engine.run('cut')`); // in Live, Cut and Fade are Go
+    await until('Cut as Go', async () => (await show()).cue === s.cues[2].id);
+    step('in Live, Cut moves on through the cues');
+    await act({ t: 'jump', id: s.cues[0].id });
+    win.webContents.forcefullyCrashRenderer();
+    await wait(1500);
+    await until('the window again', () => js(`!!window.engine && document.body.innerText.includes('Go:')`).catch(() => false));
+    assert.strictEqual((await show()).cue, s.cues[0].id);
+    step('the control window comes back after it crashes');
     return;
   }
 
@@ -169,7 +185,50 @@ async function main(win) {
   assert.ok(!fs.readFileSync(path.join(dir, 'shows', first + '.json'), 'utf8').includes('emotePin'));
   step('shows save, copy, start new and open again');
 
+  // long text wraps instead of squeezing
+  const verse = await addScene({ type: 'text', name: 'Verse', text: 'For I know the plans I have for you, declares the Lord, plans for welfare and not for evil, to give you a future and a hope. Then you will call upon me.', color: '#ffffff', size: 'medium' });
+  await act({ t: 'preview', ref: verse }); await wait(2100); await act({ t: 'cut' });
+  await shot('show-verse.png');
+  await act({ t: 'scene', scene: { id: verse, layout: 'lower', b: (await show()).sources.at(-1).id, a: (await show()).sources[0].id } });
+  await shot('show-verse-lower.png');
+
+  // a video's sound is heard only while it is on air; jumping on and off it does no harm
+  const sound = path.join(dir, 'tone.mp4');
+  assert.strictEqual(require('child_process').spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=300', '-t', '30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', sound]).status ?? 1, 0, 'ffmpeg is needed for this test');
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [sound] });
+  const tone = (await js(`window.show.addVideo()`)).scenes.at(-1).id;
+  dialog.showOpenDialog = open;
+  await act({ t: 'preview', ref: tone }); await act({ t: 'cut' });
+  await until('sound on air', () => mixerWindow().webContents.isCurrentlyAudible());
+  await press('Black on all outputs');
+  await until('silence under Black', () => !mixerWindow().webContents.isCurrentlyAudible());
+  await press('Black on all outputs');
+  for (let i = 0; i < 20; i++) { await act({ t: 'preview', ref: i % 2 ? tone : verse }); await act({ t: 'cut' }); await wait(120); }
+  await wait(1000);
+  step('video sound follows Program and Black, and quick changes raise no errors');
+
+  // a new show takes no quiz questions with it
+  await js(`window.show.setBeamOn(true)`);
+  await until('Beam', async () => (await js(`window.show.beam()`)).running);
+  await js(`window.show.beamRequest('quiz', { op: 'save', questions: [{ text: 'Ready?', options: ['Yes', 'No'], correct: 0 }] })`);
+  await js(`window.show.showSave('Sunday')`);
+  await js(`window.show.showNew()`);
+  await until('no questions in a new show', async () => !(await js(`window.show.beam()`)).quiz?.questions?.length);
+  await js(`window.show.showOpen('${first}')`);
+  await until('the questions back', async () => (await js(`window.show.beam()`)).quiz?.questions?.[0]?.text === 'Ready?');
+  await js(`window.show.setBeamOn(false)`);
+  step('quiz questions stay with their show');
+
+  // a countdown edited while on air starts again at once
+  await act({ t: 'preview', ref: count }); await act({ t: 'cut' });
+  await act({ t: 'source', source: { id: source, seconds: 600 } });
+  await until('the new length counting', () => saved().countdowns[source] > Date.now() + 500000);
+  step('a countdown edited on air starts again');
+
+  // for the restart: a countdown waiting as the next cue
+  await act({ t: 'preview', ref: blue }); await act({ t: 'cut' });
   await act({ t: 'jump', id: (await show()).cues[1].id });
+
   await program(BLUE, 'cue 2 again');
   await press('Live: large controls, editing locked');
   await until('the Live view', () => js(`!document.body.innerText.includes('Add cue from Preview') && !document.body.innerText.includes('Sources') && document.body.innerText.includes('Go:')`));

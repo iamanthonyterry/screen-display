@@ -5,7 +5,7 @@ const path = require('path');
 const NDI_SIZES = { '720': [1280, 720], '1080': [1920, 1080], '4k': [3840, 2160] };
 
 // config(): the saved side of what the mixer needs. The rest (which outputs are on) lives here.
-function createOutputs({ config, initial, onWant, onReady, onStatus, onSignal, onBeam }) {
+function createOutputs({ config, initial, onWant, onOpened, onReady, onStatus, onSignal, onBeam }) {
   // A chosen screen stays chosen while it is unplugged, and comes back with it.
   const want = { display: '', ndi: false, syphon: false, ...initial };
   const present = () => want.display === 'window' || screen.getAllDisplays().some(d => String(d.id) === want.display);
@@ -52,6 +52,7 @@ function createOutputs({ config, initial, onWant, onReady, onStatus, onSignal, o
     });
     w.webContents.on('did-create-window', (child, { frameName }) => {
       output = child;
+      onOpened();
       child.setMenuBarVisibility(false);
       child.on('page-title-updated', e => e.preventDefault());
       if (frameName !== 'sd-output:window') {

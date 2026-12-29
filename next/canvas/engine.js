@@ -247,11 +247,14 @@ export function createCanvas(els, bridge, saved, onChange) {
     changed();
     toast('Pen: ' + PENS[state.pen].name);
   }
+  let locked = false; // the Live view: cut and fade become Go, and scenes cannot be picked
   function run(id) {
+    if (locked && (id === 'cut' || id === 'fade')) id = 'go';
+    else if (locked && id.startsWith('scene')) return;
     if (id === 'cut' || id === 'fade') bridge.act({ t: id });
     else if (id === 'go' || id === 'back') bridge.act({ t: id });
     else if (id === 'black') bridge.panic('black');
-    else if (id === 'spotlight') { state.spot = !state.spot; moveSpot(state.spot ? { x: areaW / 2, y: areaH / 2 } : null); changed(); }
+    else if (id === 'spotlight') { state.spot = !state.spot; if (state.spot && state.hidden) setHidden(false); moveSpot(state.spot ? { x: areaW / 2, y: areaH / 2 } : null); changed(); }
     else if (id.startsWith('scene')) bridge.act({ t: 'scene', n: +id.slice(5) });
     else if (id === 'clear') clearInk();
     else if (id === 'undo') undo();
@@ -545,7 +548,7 @@ export function createCanvas(els, bridge, saved, onChange) {
   changed();
 
   return {
-    set, run, midi, video: setVideo, onMidi: fn => { beamMidi = fn; }, newPin: () => set('remotePin', newPin()),
+    set, run, midi, video: setVideo, onMidi: fn => { beamMidi = fn; }, lock: on => { locked = on; }, newPin: () => set('remotePin', newPin()),
     dispose() {
       disposed = true;
       resized.disconnect();

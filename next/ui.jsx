@@ -147,6 +147,28 @@ function Settings({ data, run, t }) {
   );
 }
 
+// What a volunteer needs to know is wrong. A source gets three seconds to start, and a dropped frame
+// is news for ten: the running total would stay red all service.
+function useProblems(out, show) {
+  const seen = useRef({ since: {}, dropped: 0, at: 0 });
+  const [, tick] = useReducer(n => n + 1, 0);
+  useEffect(() => { const timer = setInterval(tick, 1000); return () => clearInterval(timer); }, []);
+  if (!out || !show) return [];
+  const m = seen.current, now = Date.now(), since = {};
+  const dropped = out.ndiStatus?.dropped || 0;
+  if (dropped > m.dropped) m.at = now;
+  m.dropped = dropped;
+  const dark = sourcesIn(show.program, show.scenes).map(id => {
+    const phone = id.startsWith('phone:'), x = show.sources.find(v => v.id === id);
+    const ok = phone ? out.phones?.[id.slice(6)]?.live : id === 'beam' || !x || out.sources?.[id] === 'live';
+    if (ok) return '';
+    since[id] = m.since[id] || now;
+    return now - since[id] < 3000 ? '' : `${phone ? 'The phone on Program' : x.name} is not showing`;
+  });
+  m.since = since;
+  return [...out.errors, out.missing ? 'Screen not connected' : '', now - m.at < 10000 ? 'NDI is dropping frames' : '', ...dark].filter(Boolean);
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -183,6 +205,7 @@ function App() {
     window.show.onOutputsChanged(setOut);
     return () => { gone = true; stopWatching?.(); engine.current?.dispose(); };
   }, [ready]);
+  const problems = useProblems(out, show);
   if (!data) return <Text style={kit.text}>{error || 'Starting…'}</Text>;
 
   const { profile } = data;
@@ -192,13 +215,8 @@ function App() {
   const setOutput = (kind, value) => window.show.setOutput(kind, value).then(setOut).catch(fail);
   const Tab = TABS[tab];
   const { live, override } = data;
+  engine.current?.lock(live);
   const setRun = changes => run(() => window.show.run(changes));
-  // what a volunteer needs to know is wrong
-  const problems = !out || !show ? [] : [
-    out.missing ? 'Screen not connected' : '',
-    out.ndiStatus?.dropped ? `NDI dropped ${out.ndiStatus.dropped} frames` : '',
-    ...sourcesIn(show.program, show.scenes).map(id => { const x = show.sources.find(v => v.id === id), state = out.sources?.[id]; return x && state && state !== 'live' && state !== 'starting' ? `${x.name} is not showing` : ''; }),
-  ].filter(Boolean);
   return (
     <View style={[st.root, { backgroundColor: t.backgroundPrimary }]}>
       <View style={[st.top, { borderColor: t.border }]}>
@@ -206,8 +224,8 @@ function App() {
         <Text accessibilityRole="header" style={[st.brand, { color: t.textPrimary }]}>{profile.name}</Text>
         <Text style={[kit.text, kit.grow, { color: t.textSecondary }]} numberOfLines={1}>{data.appName}{show ? ` · ${show.name}` : ''}</Text>
         {problems.length ? <Text accessibilityRole="alert" numberOfLines={1} style={[kit.text, { color: t.statusError }]}>{problems.join(' · ')}</Text> : null}
-        <Button label="Black" name="Black on all outputs" on={override === 'black'} onPress={() => run(() => window.show.panic('black'))} t={t} />
-        <Button label="Logo" name="Logo on all outputs" on={override === 'logo'} onPress={() => run(() => window.show.panic('logo'))} t={t} />
+        <Button label="Black" name="Black on all outputs" big={live} on={override === 'black'} onPress={() => run(() => window.show.panic('black'))} t={t} />
+        <Button label="Logo" name="Logo on all outputs" big={live} on={override === 'logo'} onPress={() => run(() => window.show.panic('logo'))} t={t} />
         {override === 'test' ? <Button label="End test pattern" on onPress={() => run(() => window.show.panic('test'))} t={t} /> : null}
         <Button label="Clear" onPress={() => engine.current?.run('clear')} t={t} />
         <Button label="Undo" onPress={() => engine.current?.run('undo')} t={t} />
