@@ -112,6 +112,32 @@ function Field({ label, value, onSave, t }) {
   );
 }
 
+// The app downloads an update by itself and installs it on quit. It restarts only from this button.
+function Updates({ t }) {
+  const [version, setVersion] = useState('');
+  const [status, setStatus] = useState(null);
+  useEffect(() => {
+    window.show.version().then(setVersion);
+    window.show.updateStatus().then(s => setStatus(was => was || s));
+    window.show.onUpdate(setStatus);
+  }, []);
+  const words = {
+    checking: 'Checking…', downloading: `Downloading an update${status?.percent ? ` (${status.percent}%)` : ''}…`,
+    current: 'This is the latest version.', ready: `Version ${status?.version} is ready. It installs when you quit.`,
+    error: 'Could not check for updates.', dev: 'Updates work in the installed app only.',
+  }[status?.state];
+  return (
+    <>
+      <Text accessibilityRole="header" style={[kit.heading, { color: t.textPrimary }]}>Updates</Text>
+      <Text accessibilityLiveRegion="polite" style={[kit.text, { color: t.textSecondary }]}>Version {version}. {words}</Text>
+      <View style={kit.row}>
+        <Button label="Check for updates" onPress={() => window.show.checkUpdate()} t={t} />
+        {status?.state === 'ready' ? <Button label="Restart to update" onPress={() => window.show.installUpdate()} t={t} /> : null}
+      </View>
+    </>
+  );
+}
+
 function Settings({ data, run, t }) {
   const { profile } = data;
   const save = changes => run(() => window.show.saveProfile({ ...profile, ...changes }));
@@ -143,6 +169,7 @@ function Settings({ data, run, t }) {
       <Text style={[kit.text, { color: t.textSecondary }]}>
         {data.imported ? `${data.imported} Canvas settings carried over from the earlier version.` : 'No earlier Canvas settings were found.'}
       </Text>
+      <Updates t={t} />
     </ScrollView>
   );
 }

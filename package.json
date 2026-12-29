@@ -1,16 +1,16 @@
 {
   "name": "screen-display",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Canvas drawing and Beam phone light show with shared NDI, Syphon and display outputs",
-  "main": "main.js",
+  "main": "next/main.js",
   "author": "Roses as Humans",
   "packageManager": "pnpm@10.34.10",
   "scripts": {
-    "start": "node scripts/start-dev.cjs",
-    "build:win": "electron-builder --win nsis --x64 --publish never",
-    "release:win": "electron-builder --win nsis --x64 --publish always",
-    "build:mac": "electron-builder --mac dmg zip --universal --publish never",
-    "release:mac": "electron-builder --mac dmg zip --universal --publish always",
+    "start": "pnpm run next:build && node scripts/start-dev.cjs",
+    "build:win": "pnpm run next:build && electron-builder --win nsis --x64 --publish never",
+    "release:win": "pnpm run next:build && electron-builder --win nsis --x64 --publish always",
+    "build:mac": "pnpm run next:build && electron-builder --mac dmg zip --universal --publish never",
+    "release:mac": "pnpm run next:build && electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
     "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam && pnpm run test:next",
     "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs next/test/store.test.js next/test/fit.test.js next/test/switcher.test.js next/test/beam-show.test.js",
@@ -22,23 +22,16 @@
   },
   "build": {
     "appId": "com.screendisplay.app",
-    "productName": "Lifepoint Screen Display",
+    "productName": "Screen Display",
     "icon": "build/icon.png",
     "afterPack": "scripts/after-pack.cjs",
     "files": [
-      "main.js",
-      "preload.js",
-      "home.html",
-      "home.js",
-      "home.css",
-      "canvas.html",
-      "canvas.js",
-      "style.css",
-      "output.html",
+      "next/**",
+      "!next/test/**",
+      "!next/README.md",
       "remote.html",
       "remote-server.js",
       "syphon.js",
-      "ndi.js",
       "build/icon.png",
       "beam/**",
       "!beam/certs/**",
@@ -55,7 +48,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "LifepointScreenDisplay-Setup-${version}.exe"
+      "artifactName": "ScreenDisplay-Setup-${version}.exe"
     },
     "publish": {
       "provider": "github",
@@ -68,11 +61,11 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "LifepointScreenDisplay-${version}-mac.${ext}",
+      "artifactName": "ScreenDisplay-${version}-mac.${ext}",
       "extendInfo": {
-        "NSCameraUsageDescription": "Lifepoint Screen Display uses video inputs such as cameras and capture devices.",
-        "NSMicrophoneUsageDescription": "Lifepoint Screen Display uses audio inputs for video sources.",
-        "NSLocalNetworkUsageDescription": "Lifepoint Screen Display uses the local network to find and connect to phones on the same Wi-Fi and to send NDI and Syphon."
+        "NSCameraUsageDescription": "Screen Display uses video inputs such as cameras and capture devices.",
+        "NSMicrophoneUsageDescription": "Screen Display uses audio inputs for video sources.",
+        "NSLocalNetworkUsageDescription": "Screen Display uses the local network to find and connect to phones on the same Wi-Fi and to send NDI and Syphon."
       },
       "extraFiles": [
         {

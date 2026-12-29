@@ -1,8 +1,8 @@
 'use strict';
 
 // electron-builder afterPack hook (runs before signing): give the main
-// executable its own LC_UUID so macOS Local Network privacy treats Lifepoint
-// Screen Display as its own app instead of sharing another Electron app's decision.
+// executable its own LC_UUID so macOS Local Network privacy treats Screen
+// Display as its own app instead of sharing another Electron app's decision.
 // Then ad-hoc sign the app so the changed executable still has a valid
 // signature on Apple Silicon. A real signing identity, when present, replaces
 // this signature in electron-builder's normal signing step.

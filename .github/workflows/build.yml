@@ -137,7 +137,7 @@ jobs:
         run: |
           VERSION="${TAG#v}"
           ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
-          for name in "latest.yml" "latest-mac.yml" "LifepointScreenDisplay-Setup-${VERSION}.exe" "LifepointScreenDisplay-${VERSION}-mac.dmg" "LifepointScreenDisplay-${VERSION}-mac.zip"; do
+          for name in "latest.yml" "latest-mac.yml" "ScreenDisplay-Setup-${VERSION}.exe" "ScreenDisplay-${VERSION}-mac.dmg" "ScreenDisplay-${VERSION}-mac.zip"; do
             if ! grep -Fxq "$name" <<<"$ASSETS"; then
               echo "::error::Release $TAG is missing $name."
               exit 1

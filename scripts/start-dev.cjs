@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const APP_NAME = 'Lifepoint Screen Display';
+const APP_NAME = 'Screen Display';
 
 function run(cmd, args, opts) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', ...opts });
@@ -31,7 +31,7 @@ function ensureMacBundle() {
   if (!fs.existsSync(electronApp)) throw new Error('Electron is not installed. Run pnpm run setup first.');
   const cacheDir = path.join(ROOT, 'node_modules', '.cache');
   const bundle = path.join(cacheDir, APP_NAME + '.app');
-  const stampFile = path.join(cacheDir, 'lifepoint-dev-app.stamp');
+  const stampFile = path.join(cacheDir, 'dev-app.stamp');
   const iconPng = path.join(ROOT, 'build', 'icon.png');
   const version = require(path.join(ROOT, 'node_modules', 'electron', 'package.json')).version;
   const stamp = `${version}|${fs.statSync(iconPng).mtimeMs}|${fs.statSync(__filename).mtimeMs}`;
@@ -54,7 +54,7 @@ function ensureMacBundle() {
   ]) {
     run('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, plist]);
   }
-  const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lifepoint-icon-'));
+  const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'screen-display-icon-'));
   try {
     makeIcns(iconPng, path.join(bundle, 'Contents', 'Resources', 'electron.icns'), tmpDir);
   } finally {

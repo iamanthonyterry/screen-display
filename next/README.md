@@ -1,7 +1,7 @@
 # Screen Display 2.0 (in progress)
 
 The rebuild: React Native (react-native-web) in Electron, one window.
-The released 1.x app is the code at the repo root and keeps working as before.
+`pnpm start` and the build scripts now make 2.0. The 1.x code stays at the repo root for the parts 2.0 shares and for its tests.
 
     pnpm install --ignore-scripts && pnpm run setup   # once
     pnpm run next                                     # run 2.0

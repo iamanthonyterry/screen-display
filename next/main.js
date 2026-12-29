@@ -1,4 +1,4 @@
-// Screen Display 2.0 shell: one window. Not part of the released 1.x app.
+// Screen Display 2.0: one window.
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, powerSaveBlocker, protocol, screen, session, shell } = require('electron');
 const { Readable } = require('stream');
 const fs = require('fs');
@@ -9,6 +9,8 @@ const remote = require('../remote-server');
 const { createOutputs, NDI_SIZES } = require('./outputs');
 const switcher = require('./switcher');
 const { createBeam } = require('./beam');
+const { autoUpdater } = require('electron-updater');
+const { setupUpdater } = require('../beam/electron/updater.cjs');
 const { checkLocalNetwork, SETTINGS_URL } = require('../beam/electron/local-network.cjs');
 
 const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
@@ -421,6 +423,8 @@ handle('profile:import', async () => {
 });
 
 app.whenReady().then(async () => {
+  // Downloads in the background; restarts only when the operator presses the button, or on quit.
+  setupUpdater({ app, ipcMain, autoUpdater, sendStatus: s => toWindow('updater:changed', s), isAllowed: fromWindow });
   state = store.load(stateFile());
   if (!state.imported) await importV1().catch(e => console.error('Could not read 1.x settings:', e.message)); // tries again next start
   // Camera and MIDI for this app's own pages only: every page it loads is a local file.
