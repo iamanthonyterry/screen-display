@@ -1,0 +1,37 @@
+{
+  "kind": "screen-display-settings",
+  "version": 1,
+  "from": "1.1.1",
+  "savedAt": "1970-01-01T00:00:00.000Z",
+  "launcher": {
+    "ndiSize": "4k",
+    "control": {
+      "on": true,
+      "port": 9000,
+      "key": "ABCDEFGHJKMN"
+    }
+  },
+  "canvas": {
+    "pen": 3,
+    "size": 2,
+    "customColor": "#123456",
+    "notify": true,
+    "midiMap": {
+      "undo": 36,
+      "clear": null
+    },
+    "midiIn": "Pad",
+    "areaWidth": 0.5,
+    "areaSide": "right",
+    "remoteOn": true,
+    "remotePort": 8090,
+    "bgMode": "blank",
+    "bgColor": "#00ff00",
+    "fit": "cover",
+    "crop": "left",
+    "remotePin": {
+      "salt": "488b71357bf7074a4fb26dcb5a5efa10",
+      "hash": "75852781ec535a695fac0dc42af4b7cf702db1996ad49d8eb5022f369a0b04d0"
+    }
+  }
+}

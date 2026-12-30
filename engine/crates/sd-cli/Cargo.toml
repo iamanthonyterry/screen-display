@@ -19,5 +19,6 @@ image.workspace = true
 sd-net.workspace = true
 sd-ndi.workspace = true
 sd-media.workspace = true
+sd-store.workspace = true
 tokio.workspace = true
 gethostname.workspace = true

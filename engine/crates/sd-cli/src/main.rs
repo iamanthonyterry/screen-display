@@ -15,6 +15,7 @@ use sd_core::layer::{Background, Fit, LayerKind, Rect};
 use sd_core::{Command, Layer, Point, Scene, Show};
 use sd_render::{Compositor, Gpu, PixelFormat};
 use serde_json::json;
+use tokio::sync::broadcast::error::TryRecvError;
 
 const USAGE: &str = "\
 usage:
@@ -24,8 +25,9 @@ usage:
   sd-cli cameras        Lists the cameras this computer can see.
   sd-cli ndi-list [--seconds 3]
                         Lists the NDI sources on the network.
-  sd-cli serve [--port 8791] [--key ABCD-EFGH-JKMN] [--show <show.json>] [--no-bonjour]
-               Runs the engine with no window and lets Canopy control it (protocol 1).";
+  sd-cli serve [--data <folder>] [--port 8791] [--key ABCD-EFGH-JKMN] [--show <show.json>] [--no-bonjour]
+               Runs the engine with no window and lets Canopy control it (protocol 1). Settings
+               and the show are kept in the data folder, by default the one 1.x uses.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -442,20 +444,27 @@ fn bench(args: &[String]) -> Result<(), String> {
 /// picture of the scene on air while it asks for one.
 fn serve(args: &[String]) -> Result<(), String> {
     let (_, opts) = parse(args)?;
-    let port: u16 =
-        opts.get("port").map_or(Ok(sd_net::control::DEFAULT_PORT), |p| p.parse().map_err(|_| "--port must be a number".to_string()))?;
+    let dir = opts.get("data").map(PathBuf::from).or_else(sd_store::default_dir).ok_or("give --data <folder>")?;
+    let (mut settings, mut show) = sd_store::load(&dir).map_err(|e| e.to_string())?;
+    let port: u16 = opts.get("port").map_or(Ok(settings.control_port), |p| p.parse().map_err(|_| "--port must be a number".to_string()))?;
+    // A key given here is for this run; otherwise the saved one is used, or made once and saved.
     let key = match opts.get("key") {
         Some(k) if sd_net::key::is_key(k) => sd_net::key::normalize(k),
         Some(_) => return Err("--key must be 12 letters and digits (no 0, O, 1 or I)".into()),
-        None => sd_net::key::new_key(),
-    };
-    let show = match opts.get("show") {
-        Some(p) => {
-            let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
-            serde_json::from_str::<Show>(&text).map_err(|e| format!("{p}: {e}"))?.repaired()
+        None => {
+            if !sd_net::key::is_key(&settings.control_key) {
+                settings.control_key = sd_net::key::new_key();
+            }
+            sd_net::key::normalize(&settings.control_key)
         }
-        None => Show::new(),
     };
+    sd_store::save_settings(&dir, &settings).map_err(|e| e.to_string())?;
+    // A show named here is only read; the data folder's show is read and kept up to date.
+    let own_show = !opts.contains_key("show");
+    if let Some(p) = opts.get("show") {
+        let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+        show = serde_json::from_str::<Show>(&text).map_err(|e| format!("{p}: {e}"))?.repaired();
+    }
     let computer = gethostname::gethostname().to_string_lossy().trim_end_matches(".local").to_string();
     let info = sd_core::protocol::AppInfo {
         app: "screen-display".into(),
@@ -478,9 +487,25 @@ fn serve(args: &[String]) -> Result<(), String> {
         let mut previewer: Option<(Compositor, sd_render::Output, u32)> = None;
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         let mut last_preview = Instant::now();
+        let mut changes = hub.subscribe();
+        let mut save = tokio::time::interval(Duration::from_secs(1));
+        let mut unsaved = false;
         loop {
             tokio::select! {
                 _ = tick.tick() => {}
+                _ = save.tick() => {
+                    while !matches!(changes.try_recv(), Err(TryRecvError::Empty | TryRecvError::Closed)) {
+                        unsaved = true;
+                    }
+                    if unsaved && own_show {
+                        let show = hub.show().clone();
+                        match sd_store::save_show(&dir, &show) {
+                            Ok(()) => unsaved = false,
+                            Err(e) => eprintln!("{e}"),
+                        }
+                    }
+                    continue;
+                }
                 _ = tokio::signal::ctrl_c() => break,
             }
             hub.tick(33);
@@ -511,6 +536,9 @@ fn serve(args: &[String]) -> Result<(), String> {
             }
         }
         server.stop().await;
+        if own_show {
+            sd_store::save_show(&dir, &hub.show()).map_err(|e| e.to_string())?;
+        }
         Ok::<(), String>(())
     })
 }

@@ -29,6 +29,9 @@ Plan: Mossy HQ, `Ideas/2026-12-30 Screen Display 2.0 native rebuild plan`.
 - `sd-media`: live sources. Cameras on the Mac (AVFoundation) and Windows (Media Foundation),
   through nokhwa for now with frames turned to RGBA on the CPU, and a moving test pattern. Each
   source keeps only its newest frame, so a slow output never builds a queue of old ones.
+- `sd-store`: `settings.json` and `show.json` in the folder 1.x uses, and the one-time import of the
+  `settings-export.json` 1.1.1 writes. The 1.x camera choice can't be carried over, so the first
+  camera is used. Electron draft shows are not imported (they were never released).
 - `sd-cli`: runs the engine with no window: `render` draws a show file to a PNG, `bench` is the
   phase 0 speed test, `serve` lets Canopy pair with and control the engine.
 
