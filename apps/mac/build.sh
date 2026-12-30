@@ -8,6 +8,15 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 xcodegen generate -q
 xcodebuild -project ScreenDisplay.xcodeproj -scheme ScreenDisplay -configuration Release -derivedDataPath build -quiet "$@" build
 app=build/Build/Products/Release/ScreenDisplay.app
+# 1.x's own icon, made into the Mac's format.
+icons=build/AppIcon.iconset
+mkdir -p "$icons" "$app/Contents/Resources"
+for size in 16 32 128 256 512; do
+  sips -z $size $size ../../build/icon.png --out "$icons/icon_${size}x$size.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) ../../build/icon.png --out "$icons/icon_${size}x$size@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
+codesign -f -s - "$app"
 ndi="/Library/NDI SDK for Apple/lib/macOS/libndi.dylib"
 if [ -f "$ndi" ]; then
   mkdir -p "$app/Contents/Frameworks"
