@@ -49,7 +49,14 @@ pub struct Gpu {
 impl Gpu {
     /// Opens the best adapter with no window, for outputs, tests and the speed test.
     pub fn headless() -> Result<Arc<Gpu>, RenderError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut wanted = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        // The Windows app's panels only take Direct3D.
+        #[cfg(windows)]
+        {
+            wanted.backends = wgpu::Backends::DX12;
+        }
+        let instance = wgpu::Instance::new(wanted);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,

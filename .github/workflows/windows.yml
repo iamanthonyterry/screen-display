@@ -1,0 +1,58 @@
+name: Windows app
+
+on:
+  pull_request:
+    paths: ['engine/**', 'remote.html', 'apps/windows/**', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Engine as a DLL, with no Visual C++ runtime to install
+        working-directory: engine
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo rustc -p sd-ffi --release --lib --crate-type cdylib
+      - name: C# bindings
+        working-directory: engine
+        run: |
+          cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --rev b9c7a749336545753068aff0e454cefe392ae22d
+          uniffi-bindgen-cs target/release/sd_ffi.dll --out-dir ../apps/windows/Generated
+      - name: App
+        run: dotnet publish apps/windows/ScreenDisplay.csproj -c Release -p:Platform=x64 -o out
+      - name: Draw, read the screen back, full screen and web remote
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $env:SD_PROOF = '1'
+          $env:SD_PROOF_FILE = "$PWD\proof.txt"
+          $env:SD_DATA = "$PWD\proof-data"
+          $app = Start-Process out\ScreenDisplay.exe -PassThru
+          Start-Sleep 8
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$PWD\screen.png")
+          if (-not $app.WaitForExit(120000)) { $app.Kill(); Write-Host 'the app did not finish' }
+          if (Test-Path proof.txt) { Get-Content proof.txt }
+          if (-not (Test-Path proof.txt) -or -not (Select-String -Quiet -Pattern '^PASS$' proof.txt)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof
+          path: |
+            proof.txt
+            screen.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScreenDisplay-windows
+          path: out

@@ -40,7 +40,7 @@ pub struct Stats {
 }
 
 enum Msg {
-    Attach { id: u32, layer: usize, width: u32, height: u32 },
+    Attach { id: u32, window: Result<Box<Window>, String> },
     Resize { id: u32, width: u32, height: u32 },
     Detach { id: u32, done: SyncSender<()> },
     Syphon(bool),
@@ -50,6 +50,8 @@ enum Msg {
 
 pub struct Engine {
     hub: Hub,
+    /// Also the engine thread's; windows are set up on the thread that asks.
+    gpu: Arc<Gpu>,
     tx: Sender<Msg>,
     stats: Arc<Mutex<Stats>>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -69,13 +71,13 @@ impl Engine {
         let gpu = Gpu::headless().map_err(|e| e.to_string())?;
         let thread = {
             let (hub, stats) = (hub.clone(), stats.clone());
-            let images = dir.join(IMAGES);
+            let (images, gpu) = (dir.join(IMAGES), gpu.clone());
             std::thread::Builder::new().name("engine".into()).spawn(move || run(gpu, hub, stats, rx, &images)).map_err(|e| e.to_string())?
         };
         let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
-        Ok(Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote })
+        Ok(Engine { hub, gpu, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote })
     }
 
     /// A command as JSON, in the protocol 1 shape: `{"c":"pen.set","pen":2}`.
@@ -94,10 +96,15 @@ impl Engine {
 
     /// Draws into a window from now on.
     ///
+    /// Windows lets only a panel's own UI thread connect to it, so the window is set up here,
+    /// on the caller's thread.
+    ///
     /// # Safety
-    /// `layer` must point to a `CAMetalLayer` that stays alive until [`Engine::detach`] returns.
+    /// `layer` must point to a `CAMetalLayer` on the Mac, or a WinUI 3 `ISwapChainPanelNative` on
+    /// Windows, that stays alive until [`Engine::detach`] returns.
     pub unsafe fn attach(&self, id: u32, layer: usize, width: u32, height: u32) {
-        let _ = self.tx.send(Msg::Attach { id, layer, width, height });
+        let window = open_window(&self.gpu, layer, width, height).map(Box::new);
+        let _ = self.tx.send(Msg::Attach { id, window });
     }
 
     pub fn resize(&self, id: u32, width: u32, height: u32) {
@@ -144,6 +151,11 @@ impl Engine {
         self.hub.notice()
     }
 
+    /// The cameras by the names a show's camera source takes.
+    pub fn cameras(&self) -> Vec<String> {
+        sd_media::cameras().into_iter().map(|c| c.name).collect()
+    }
+
     pub fn options(&self) -> remote::Options {
         self.remote.options()
     }
@@ -188,12 +200,14 @@ struct Window {
     blitter: wgpu::util::TextureBlitter,
 }
 
-#[cfg(target_vendor = "apple")]
+#[cfg(any(target_vendor = "apple", windows))]
 fn open_window(gpu: &Gpu, layer: usize, width: u32, height: u32) -> Result<Window, String> {
-    // Safety: the caller of `attach` keeps the layer alive until `detach` returns.
-    let surface =
-        unsafe { gpu.instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer as *mut std::ffi::c_void)) }
-            .map_err(|e| e.to_string())?;
+    #[cfg(target_vendor = "apple")]
+    let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer as *mut std::ffi::c_void);
+    #[cfg(windows)]
+    let target = wgpu::SurfaceTargetUnsafe::SwapChainPanel(layer as *mut std::ffi::c_void);
+    // Safety: the caller of `attach` keeps the layer or panel alive until `detach` returns.
+    let surface = unsafe { gpu.instance.create_surface_unsafe(target) }.map_err(|e| e.to_string())?;
     let mut config = surface.get_default_config(&gpu.adapter, width.max(1), height.max(1)).ok_or("this window can't be drawn into")?;
     // No sRGB curve: the show's colors are already the ones to put on screen.
     config.format = wgpu::TextureFormat::Bgra8Unorm;
@@ -202,9 +216,8 @@ fn open_window(gpu: &Gpu, layer: usize, width: u32, height: u32) -> Result<Windo
     Ok(Window { surface, config, blitter: wgpu::util::TextureBlitter::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm) })
 }
 
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(not(any(target_vendor = "apple", windows)))]
 fn open_window(_: &Gpu, _: usize, _: u32, _: u32) -> Result<Window, String> {
-    // The Windows app will attach its own kind of surface.
     Err("windows can't be drawn into on this system yet".into())
 }
 
@@ -276,9 +289,9 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     loop {
         while let Ok(msg) = rx.try_recv() {
             match msg {
-                Msg::Attach { id, layer, width, height } => match open_window(&gpu, layer, width, height) {
+                Msg::Attach { id, window } => match window {
                     Ok(w) => {
-                        windows.insert(id, w);
+                        windows.insert(id, *w);
                     }
                     Err(e) => other_error = e,
                 },

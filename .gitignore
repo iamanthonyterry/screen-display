@@ -5,3 +5,6 @@ beam/certs/
 
 # engine
 engine/target/
+bin/
+obj/
+Generated/

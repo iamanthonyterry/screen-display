@@ -153,6 +153,10 @@ impl Engine {
         Notice { count, text }
     }
 
+    pub fn cameras(&self) -> Vec<String> {
+        self.0.cameras()
+    }
+
     pub fn options(&self) -> Options {
         let o = self.0.options();
         let web_pens = o.web_pens.into_iter().map(|p| p as u32).collect();
