@@ -35,6 +35,10 @@ const STYLE: &str = include_str!("../../../../beam/public/style.css");
 
 pub const COLORS: [&str; 4] = ["white", "warm", "red", "blue"];
 pub const PATTERNS: [&str; 4] = ["all", "alternate", "rolling", "random"];
+/// The sequencer's rows. A phone plays the row its join number falls in.
+pub const GROUPS: usize = 4;
+/// How much of a sequence a phone is sent at once. The app sends it again well before this runs out.
+const SEQUENCE_MS: f64 = 120_000.0;
 /// The authority's name, as phones list it.
 pub const CA_NAME: &str = "Screen Display Beam CA";
 /// More than any room holds; past it a made-up id can't grow the list.
@@ -93,6 +97,8 @@ pub struct Phone {
     pub video: bool,
     /// Its camera can't be shown: it offers no H.264.
     pub no_video: bool,
+    /// The host is holding its light on.
+    pub light: bool,
 }
 
 struct Seat {
@@ -100,6 +106,8 @@ struct Seat {
     to: Option<mpsc::Sender<Event>>,
     /// The host has its picture on the canvas.
     wanted: bool,
+    /// It is on air, so it is asked for a sharper picture.
+    sharp: bool,
     link: Option<Link>,
     /// When it was last asked for video.
     asked: Instant,
@@ -123,8 +131,47 @@ impl Drop for Link {
     }
 }
 
+/// A looping bar of sixteen steps per group, bit 0 first.
+#[derive(Clone, Copy)]
+struct Sequence {
+    start_at: u64,
+    bpm: f64,
+    rows: [u16; GROUPS],
+}
+
+impl Sequence {
+    /// The same grid at a new tempo, started so that now is still the same place in the bar.
+    fn retimed(self, bpm: f64, now: u64) -> Self {
+        if now <= self.start_at || bpm == self.bpm {
+            return Sequence { bpm, ..self };
+        }
+        let into = ((now - self.start_at) as f64 * self.bpm / bpm) % (240_000.0 / bpm);
+        Sequence { bpm, start_at: now - into.round() as u64, ..self }
+    }
+
+    /// What one phone is told to play. A row with nothing in it stops the phone, since the join
+    /// page keeps its old beats when it is given none.
+    fn command(&self, number: u32, now: u64) -> Value {
+        let row = self.rows[(number as usize).saturating_sub(1) % GROUPS];
+        if row == 0 {
+            return json!({ "action": "stopBeats" });
+        }
+        // Four steps to a beat.
+        let step = 15000.0 / self.bpm;
+        // From the bar that is playing, so the message stays small however long it has run.
+        let bar = step * 16.0;
+        let start_at = self.start_at + ((now.saturating_sub(self.start_at) as f64 / bar).floor() * bar).round() as u64;
+        let beats: Vec<u64> =
+            (0..(SEQUENCE_MS / step) as u32).filter(|i| row >> (i % 16) & 1 == 1).map(|i| (f64::from(i) * step).round() as u64).collect();
+        let on_ms = (step * 0.6).round().max(40.0);
+        json!({ "action": "schedule", "startAt": start_at, "beats": beats, "onMs": on_ms, "flashes": 1,
+            "beatMs": step.round(), "pattern": "all", "index": number })
+    }
+}
+
 #[derive(Default)]
 struct Room {
+    sequence: Option<Sequence>,
     seats: BTreeMap<String, Seat>,
     look: Look,
     next: u32,
@@ -145,8 +192,8 @@ impl Room {
             let n = self.next as usize;
             // Every pair differs for the first 256 phones.
             let name = format!("{} {}", FIRST[n % 16], SECOND[(n / 16 + n * 5) % 16]);
-            let phone = Phone { id: id.into(), number: self.next, name, online: false, video: false, no_video: false };
-            self.seats.insert(id.into(), Seat { phone, to: None, wanted: false, link: None, asked: Instant::now() });
+            let phone = Phone { id: id.into(), number: self.next, name, online: false, video: false, no_video: false, light: false };
+            self.seats.insert(id.into(), Seat { phone, to: None, wanted: false, sharp: false, link: None, asked: Instant::now() });
         }
         self.seats.get_mut(id)
     }
@@ -178,6 +225,14 @@ fn looks(look: &Look, number: u32) -> [Value; 3] {
         json!({ "action": "pattern", "pattern": look.pattern, "index": number }),
         json!({ "action": "color", "color": look.color }),
     ]
+}
+
+fn held_light(on: bool) -> Value {
+    json!({ "action": "light", "on": on })
+}
+
+fn quality(sharp: bool) -> Value {
+    json!({ "action": "quality", "quality": if sharp { "high" } else { "low" } })
 }
 
 fn now_ms() -> u64 {
@@ -328,6 +383,10 @@ async fn info(State(app): State<App>) -> Json<Value> {
             "color": look.color,
             "quality": "low",
         },
+        "qualities": {
+            "low": { "width": 640, "height": 480, "fps": 15, "bitrate": 1_200_000 },
+            "high": { "width": 1280, "height": 720, "fps": 24, "bitrate": 4_000_000 },
+        },
         "now": now_ms(),
     }))
 }
@@ -365,7 +424,7 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
     let (tx, rx) = mpsc::channel(64);
     {
         let mut room = lock(&app.room);
-        let look = room.look.clone();
+        let (look, sequence) = (room.look.clone(), room.sequence);
         let Some(seat) = room.seat(&id) else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
         let (number, name) = (seat.phone.number, seat.phone.name.clone());
         let hello = json!({ "id": id, "index": number, "name": name });
@@ -373,6 +432,12 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         let [light, pattern, color] = looks(&look, number);
         for m in [light, json!({ "action": "video", "on": seat.wanted }), pattern, color, json!({ "action": "mode", "mode": "show" })] {
             let _ = tx.try_send(command(m));
+        }
+        // After a reload or a drop, the phone picks up where its buttons say it is.
+        let _ = tx.try_send(command(held_light(seat.phone.light)));
+        let _ = tx.try_send(command(quality(seat.sharp)));
+        if let Some(sequence) = sequence {
+            let _ = tx.try_send(command(sequence.command(number, now_ms())));
         }
         seat.phone.online = true;
         seat.to = Some(tx.clone());
@@ -492,6 +557,30 @@ impl BeamServer {
         room.samples.retain(|s| !gone.contains(&s.id));
     }
 
+    /// Asks these phones for a full-screen picture, and the rest for a small one.
+    pub fn sharpen(&self, ids: &[String]) {
+        for (id, seat) in &mut lock(&self.room).seats {
+            let sharp = ids.contains(id);
+            if std::mem::replace(&mut seat.sharp, sharp) != sharp
+                && let Some(to) = &seat.to
+            {
+                let _ = to.try_send(command(quality(sharp)));
+            }
+        }
+    }
+
+    /// Holds a phone's light on or off; `None` means every phone.
+    pub fn set_light(&self, id: Option<&str>, on: bool) {
+        for (seat_id, seat) in &mut lock(&self.room).seats {
+            if id.is_none_or(|id| id == seat_id) {
+                seat.phone.light = on;
+                if let Some(to) = &seat.to {
+                    let _ = to.try_send(command(held_light(on)));
+                }
+            }
+        }
+    }
+
     /// The pictures that have arrived since the last call.
     pub fn take_video(&self) -> Vec<Sample> {
         lock(&self.room).samples.drain(..).collect()
@@ -523,6 +612,13 @@ impl BeamServer {
         for (i, _) in changed.iter().enumerate().filter(|(_, c)| **c) {
             room.tell(|n| looks(&look, n)[i].clone());
         }
+        // A new pattern would thin out the sequencer's steps on the phone, so give them again.
+        if changed[1]
+            && let Some(sequence) = room.sequence
+        {
+            let now = now_ms();
+            room.tell(|n| sequence.command(n, now));
+        }
     }
 
     /// Starts a steady beat on every connected phone, with 1.x's limits. Returns how many.
@@ -535,7 +631,8 @@ impl BeamServer {
         let beat_ms = step.round();
         let on_ms = (beat_ms * 0.25).round().clamp(30.0, 2500.0);
         let start_at = now_ms() + LEAD_MS;
-        let room = lock(&self.room);
+        let mut room = lock(&self.room);
+        room.sequence = None;
         let pattern = room.look.pattern.clone();
         room.tell(|n| {
             json!({ "action": "schedule", "startAt": start_at, "beats": beats, "onMs": on_ms, "flashes": flashes,
@@ -543,8 +640,26 @@ impl BeamServer {
         })
     }
 
+    /// Loops the sequencer's grid, or changes it while it plays without losing its place in the
+    /// bar. Returns when its first step is, in Unix milliseconds.
+    pub fn play_sequence(&self, bpm: f64, rows: &[u16]) -> u64 {
+        let mut room = lock(&self.room);
+        let now = now_ms();
+        let bpm = if bpm.is_finite() { bpm.clamp(40.0, 220.0) } else { 120.0 };
+        let rows = std::array::from_fn(|i| rows.get(i).copied().unwrap_or(0));
+        let sequence = match room.sequence {
+            Some(playing) => Sequence { rows, ..playing.retimed(bpm, now) },
+            None => Sequence { start_at: now + LEAD_MS, bpm, rows },
+        };
+        room.sequence = Some(sequence);
+        room.tell(|n| sequence.command(n, now));
+        sequence.start_at
+    }
+
     pub fn stop_show(&self) {
-        lock(&self.room).tell(|_| json!({ "action": "stopBeats" }));
+        let mut room = lock(&self.room);
+        room.sequence = None;
+        room.tell(|_| json!({ "action": "stopBeats" }));
     }
 
     /// One flash now.
@@ -560,5 +675,28 @@ impl BeamServer {
             seat.link = None;
         }
         while self.tasks.join_next().await.is_some() {}
+    }
+}
+
+#[cfg(test)]
+mod sequence_tests {
+    use super::*;
+
+    #[test]
+    fn each_group_gets_its_own_steps() {
+        let sequence = Sequence { start_at: 1000, bpm: 120.0, rows: [0b0101, 0, 0, 1 << 15] };
+        // 120 a minute is 125 ms a step, and a bar is two seconds.
+        let beats = |n| sequence.command(n, 0)["beats"].as_array().unwrap().iter().take(3).map(|v| v.as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(beats(1), [0, 250, 2000]);
+        assert_eq!(beats(4), [1875, 3875, 5875]);
+        assert_eq!(beats(5), beats(1));
+        assert_eq!(sequence.command(2, 0)["action"], "stopBeats");
+        // Eleven minutes in, it starts from the bar that is playing.
+        let late = sequence.command(1, 1000 + 660_500);
+        assert_eq!(late["startAt"], 1000 + 660_000);
+        assert_eq!(late["beats"][1], 250);
+        // A new tempo keeps the place: half way through the bar stays half way.
+        let faster = sequence.retimed(240.0, 1000 + 1000);
+        assert_eq!((faster.bpm, 2000 - faster.start_at), (240.0, 500));
     }
 }

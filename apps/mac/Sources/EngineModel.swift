@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import AVFoundation
 import Observation
 import UniformTypeIdentifiers
@@ -12,7 +13,16 @@ final class EngineModel {
     @ObservationIgnored private var outputWindow: NSWindow?
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
-    @ObservationIgnored private let phoneVideo = PhoneVideo()
+    /// The tempo both the beat show and the sequencer play at.
+    var bpm = 120.0 { didSet { if sequenceStart != nil { playSequence() } } }
+    /// The sequencer's rows, one per group of phones, sixteen steps each from bit 0.
+    var steps: [UInt16] = [0x1111, 0x4444, 0x5555, 0x8080] { didSet { if sequenceStart != nil { playSequence() } } }
+    /// When the sequence's first step lands on the phones; nil while it is stopped.
+    private(set) var sequenceStart: Date?
+    @ObservationIgnored private var ticks = 0
+    @ObservationIgnored let phoneVideo = PhoneVideo()
+    /// The scene that was on air before a phone took over.
+    private(set) var sceneBeforePhone = ""
     /// Keeps macOS from slowing the timers that move video when the app is out of sight.
     @ObservationIgnored private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                                                  reason: "Showing a live picture")
@@ -88,6 +98,12 @@ final class EngineModel {
                 if remote != self.remote { self.remote = remote }
                 let beam = engine.beamStatus()
                 if beam != self.beam { self.beam = beam }
+                // Phones are sent two minutes of the sequence, so send it again as it goes.
+                self.ticks += 1
+                if self.sequenceStart != nil, self.ticks % 30 == 0 { self.playSequence() }
+                self.phoneVideo.keep(Set(beam.phones.filter(\.video).map(\.id)))
+                // A closed window doesn't always say so, so look.
+                engine.beamPreview(on: NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue.hasPrefix(ShowControl.id) == true })
                 // CoreAudio can take most of a second to answer, which would freeze the video.
                 Task {
                     let outputs = await Task.detached { VideoPlayers.soundOutputs() }.value
@@ -192,6 +208,7 @@ final class EngineModel {
     }
 
     func setBeam(_ on: Bool) {
+        if !on { sequenceStart = nil }
         engine?.beamSetOn(on: on)
         beam = engine?.beamStatus()
     }
@@ -202,10 +219,20 @@ final class EngineModel {
     }
 
     func beamStart(_ bpm: Double, _ seconds: Double, _ flashes: Int) {
+        sequenceStart = nil
         engine?.beamStart(bpm: bpm, seconds: seconds, flashes: UInt32(flashes))
     }
 
-    func beamStop() { engine?.beamStop() }
+    func beamStop() {
+        sequenceStart = nil
+        engine?.beamStop()
+    }
+
+    func playSequence() {
+        // The engine says where the first step falls, so the grid's playhead matches the phones.
+        let start = engine?.beamSequence(bpm: bpm, rows: steps) ?? 0
+        sequenceStart = start == 0 ? nil : Date(timeIntervalSince1970: Double(start) / 1000)
+    }
 
     func beamFlash() { engine?.beamFlash() }
 
@@ -433,17 +460,77 @@ final class EngineModel {
 
     /// A box showing a phone's camera. The phone is asked for video while the box is in the show.
     func addPhoneBox(_ phone: BeamPhone) {
-        let source: String
-        if let have = show.sources.first(where: { $0.phone == phone.id }) {
-            source = have.id
-        } else {
-            makeRoomForSource()
-            source = "p" + String(UUID().uuidString.prefix(8))
-            send(["c": "source.add", "source": ["id": source, "name": phone.name, "kind": "phone", "phone": phone.id]])
-            guard problem.isEmpty else { return }
-        }
+        guard let source = phoneSource(phone) else { return }
         add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": phone.name, "type": "live", "source": source, "fit": "cover",
              "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
+    }
+
+    private func phoneSource(_ phone: BeamPhone) -> String? {
+        if let have = show.sources.first(where: { $0.phone == phone.id }) { return have.id }
+        makeRoomForSource()
+        let id = "p" + String(UUID().uuidString.prefix(8))
+        send(["c": "source.add", "source": ["id": id, "name": phone.name, "kind": "phone", "phone": phone.id]])
+        return problem.isEmpty ? id : nil
+    }
+
+    // MARK: Show control
+
+    static let phoneScene = "phonelive"
+
+    /// The phones whose cameras are on air.
+    var livePhones: Set<String> {
+        let drawn = Set(show.layers.filter(\.visible).compactMap(\.source))
+        return Set(show.sources.filter { drawn.contains($0.id) }.compactMap(\.phone))
+    }
+
+    /// Cuts the output to this phone's camera, full screen, in a scene kept for that.
+    func goLive(_ phone: BeamPhone, fill: Bool) {
+        guard let engine else { return }
+        // Cutting to a phone with no picture yet would put black on the output.
+        guard let picture = phoneVideo.latest[phone.id] else {
+            engine.beamPrefer(phone: phone.id)
+            beam = engine.beamStatus()
+            problem = "Getting \(phone.name)'s picture. Click again when it shows."
+            return
+        }
+        guard let source = phoneSource(phone) else { return }
+        if !show.scenes.contains(where: { $0.id == Self.phoneScene }) {
+            send(["c": "scene.new", "id": Self.phoneScene, "name": "Phone camera"])
+            guard problem.isEmpty else { return }
+        }
+        // The drawing is shared between scenes, so keep it off the camera.
+        for ink in show.scenes.first(where: { $0.id == Self.phoneScene })?.layers ?? [] where ink.type == "ink" && ink.visible {
+            send(["c": "layer.update", "id": ink.id, "visible": false, "scene": Self.phoneScene])
+        }
+        engine.videoFrame(source: source, buffer: picture)
+        send(["c": "background.set", "mode": "live", "source": source, "fit": fill ? "cover" : "contain", "scene": Self.phoneScene])
+        guard problem.isEmpty else { return }
+        if show.program != Self.phoneScene {
+            sceneBeforePhone = show.program
+            send(["c": "scene.go", "id": Self.phoneScene])
+        }
+        beam = engine.beamStatus()
+    }
+
+    /// Crops or uncrops the phone already on air.
+    func fillPhoneScene(_ fill: Bool) {
+        guard show.scenes.contains(where: { $0.id == Self.phoneScene && $0.layers.contains { $0.mode == "live" } }) else { return }
+        send(["c": "background.set", "fit": fill ? "cover" : "contain", "scene": Self.phoneScene])
+    }
+
+    /// The scene to go back to from a phone.
+    var backScene: ShowState.Scene? {
+        show.scenes.first { $0.id == sceneBeforePhone } ?? show.scenes.first { $0.id != Self.phoneScene }
+    }
+
+    func goBack() {
+        if let scene = backScene { send(["c": "scene.go", "id": scene.id]) }
+    }
+
+    /// An empty phone means all of them.
+    func setPhoneLight(_ phone: String, _ on: Bool) {
+        engine?.beamLight(phone: phone, on: on)
+        beam = engine?.beamStatus()
     }
 
     /// A new layer goes just under the drawing, which stays on top.
@@ -500,9 +587,16 @@ final class EngineModel {
         content.addSubview(words)
         NSLayoutConstraint.activate([
             words.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -40),
+            words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -90),
         ])
         outputNotice = words
+        let tools = NSHostingView(rootView: OutputTools(model: self))
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(tools)
+        NSLayoutConstraint.activate([
+            tools.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            tools.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+        ])
         window.contentView = content
         window.onEscape = { [weak self] in self?.fullScreen = false }
         window.setFrame(screen.frame, display: true)

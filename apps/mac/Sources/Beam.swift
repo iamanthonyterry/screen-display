@@ -4,11 +4,8 @@ import SwiftUI
 
 struct BeamControls: View {
     var model: EngineModel
-    @State private var bpm = 120.0
-    @State private var seconds = 30.0
-    @State private var flashes = 1
-    @State private var taps: [Date] = []
     @State private var showPhones = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         if let beam = model.beam {
@@ -19,6 +16,7 @@ struct BeamControls: View {
                 }
                 if beam.on {
                     Text(beam.url).textSelection(.enabled)
+                    Button("Open show control") { openWindow(id: ShowControl.id) }
                     Button("Put the join code on the canvas") { model.addJoinCode() }
                         .disabled(model.show.layers.contains { $0.type == "beamJoin" })
                     let online = beam.phones.filter(\.online).count
@@ -41,13 +39,23 @@ struct BeamControls: View {
                             }
                         }
                     }
-                    lights(beam)
+                    LightShow(model: model, beam: beam)
                 }
             }
         }
     }
 
-    @ViewBuilder private func lights(_ beam: BeamStatus) -> some View {
+}
+
+/// The beat controls, used in the side panel and in show control.
+struct LightShow: View {
+    var model: EngineModel
+    var beam: BeamStatus
+    @State private var seconds = 30.0
+    @State private var flashes = 1
+    @State private var taps: [Date] = []
+
+    var body: some View {
         Picker("Color", selection: look(beam, \.color)) {
             ForEach(["white", "warm", "red", "blue"], id: \.self) { Text($0.capitalized).tag($0) }
         }
@@ -55,14 +63,14 @@ struct BeamControls: View {
             ForEach(["all", "alternate", "rolling", "random"], id: \.self) { Text($0.capitalized).tag($0) }
         }
         Toggle("Flash screens, not lights", isOn: look(beam, \.screenOnly))
-        Stepper("\(Int(bpm)) beats a minute", value: $bpm, in: 40...220)
+        Stepper("\(Int(model.bpm)) beats a minute", value: Binding(get: { model.bpm }, set: { model.bpm = $0 }), in: 40...220)
         Button("Tap the tempo", action: tap)
         Stepper("For \(Int(seconds)) seconds", value: $seconds, in: 5...600, step: 5)
         Picker("Flashes a beat", selection: $flashes) {
             ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
         }
         HStack {
-            Button("Start") { model.beamStart(bpm, seconds, flashes) }
+            Button("Start") { model.beamStart(model.bpm, seconds, flashes) }
             Button("Stop") { model.beamStop() }
             Button("Flash") { model.beamFlash() }
         }
@@ -83,7 +91,7 @@ struct BeamControls: View {
         taps = Array((taps + [now]).suffix(6))
         if taps.count > 1 {
             let beat = now.timeIntervalSince(taps[0]) / Double(taps.count - 1)
-            bpm = min(220, max(40, (60 / beat).rounded()))
+            model.bpm = min(220, max(40, (60 / beat).rounded()))
         }
     }
 }

@@ -94,6 +94,11 @@ async fn signs_in_draws_and_follows_the_show() {
     send(&mut ws, json!({ "t": "cmd", "c": "undo" })).await;
     // The last line going empties the page.
     next(&mut ws, "clear").await;
+    // Redo from the page brings the line back to it, and it can be undone again.
+    send(&mut ws, json!({ "t": "cmd", "c": "redo" })).await;
+    next(&mut ws, "ss").await;
+    send(&mut ws, json!({ "t": "cmd", "c": "undo" })).await;
+    next(&mut ws, "clear").await;
     send(&mut ws, json!({ "t": "cmd", "c": "hide" })).await;
     assert_eq!(next(&mut ws, "hidden").await["v"], true);
 

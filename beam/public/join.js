@@ -121,6 +121,16 @@ function torchCapability() {
   return 'unknown';
 }
 
+// The host can hold the light on; a beat show takes over while it runs.
+let held = false;
+
+// A new or reconfigured camera track starts dark, whatever the pump last set.
+function relight() {
+  if (!track) return;
+  appliedLight = null;
+  setDesiredLight(wantLight);
+}
+
 // ---------- the light pump ----------
 // One place turns the light on and off, in order. If the beats come faster than
 // the phone can switch the camera light, the pump skips to the newest state.
@@ -212,6 +222,9 @@ function ensureTick() {
   if (!show.raf) show.raf = requestAnimationFrame(tickShow);
 }
 
+// Counts schedules and stops, so one still waiting on the clock can tell it is out of date.
+let asked = 0;
+
 function startShow(msg) {
   if (!started) return;
   const pulses = pulsesFrom(msg);
@@ -282,11 +295,12 @@ function flashNow({ at, onMs = 120 }) {
 }
 
 function stopShow() {
+  asked += 1;
   show.running = false;
   extraFlashes = [];
   if (show.raf) cancelAnimationFrame(show.raf);
   show.raf = 0;
-  setDesiredLight(false);
+  setDesiredLight(held);
 }
 
 function tickShow() {
@@ -295,7 +309,7 @@ function tickShow() {
   const nowServer = performance.now() + clock.offset;
 
   if (!show.running && extraFlashes.length === 0) {
-    setDesiredLight(false);
+    setDesiredLight(held);
     return;
   }
 
@@ -333,7 +347,7 @@ function tickShow() {
   if (show.running || extraFlashes.length) {
     show.raf = requestAnimationFrame(tickShow);
   } else {
-    setDesiredLight(false);
+    setDesiredLight(held);
   }
 }
 
@@ -527,6 +541,7 @@ async function flipCamera() {
   track = null;
   try {
     await openCamera();
+    relight();
     await sendOffer();
     report();
   } catch {
@@ -574,7 +589,9 @@ function listen() {
     const msg = JSON.parse(event.data);
     if (msg.action === 'schedule') {
       // Fresh clock sync first, so the beats line up. The lead-in covers this time.
+      const mine = ++asked;
       await syncClock(4);
+      if (mine !== asked) return;
       startShow(msg);
       report();
     }
@@ -626,8 +643,14 @@ function listen() {
     if (msg.action === 'quality') {
       conf.quality = msg.quality || 'low';
       await applyQuality();
+      // Changing the camera's size can put its light out.
+      relight();
     }
     if (msg.action === 'flip') await flipCamera();
+    if (msg.action === 'light') {
+      held = msg.on === true;
+      if (!show.running && !extraFlashes.length) setDesiredLight(held);
+    }
     if (msg.action === 'stopBeats') stopShow();
     if (msg.action === 'blinkLight') await blinkLight();
     if (msg.action === 'blinkScreen') await blinkScreen();
@@ -873,6 +896,7 @@ async function applySettings() {
         await testTorch();
         report();
       }
+      relight();
     } catch {
       /* camera stays closed until the host changes a setting */
     }

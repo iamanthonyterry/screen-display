@@ -49,11 +49,15 @@ pub struct BeamPhone {
     pub name: String,
     pub online: bool,
     pub no_video: bool,
+    /// Its camera is coming in now.
+    pub video: bool,
+    pub light: bool,
 }
 
 /// One H.264 picture from a phone, in Annex B form, for the source it belongs to.
 #[derive(uniffi::Record)]
 pub struct PhoneSample {
+    pub phone: String,
     pub source: String,
     pub keyframe: bool,
     pub data: Vec<u8>,
@@ -255,19 +259,45 @@ impl Engine {
         let phones = s
             .phones
             .into_iter()
-            .map(|p| BeamPhone { id: p.id, number: p.number, name: p.name, online: p.online, no_video: p.no_video })
+            .map(|p| BeamPhone {
+                id: p.id,
+                number: p.number,
+                name: p.name,
+                online: p.online,
+                no_video: p.no_video,
+                video: p.video,
+                light: p.light,
+            })
             .collect();
         let look = BeamLook { color: s.look.color, pattern: s.look.pattern, screen_only: s.look.screen_only };
         BeamStatus { on: s.on, url: s.url, error: s.error, phones, look }
     }
 
     pub fn phone_video(&self) -> Vec<PhoneSample> {
-        let named = |(source, s): (String, sd_net::beam::Sample)| PhoneSample { source, keyframe: s.keyframe, data: s.data.to_vec() };
+        let named = |(source, s): (String, sd_net::beam::Sample)| PhoneSample {
+            phone: s.id.clone(),
+            source,
+            keyframe: s.keyframe,
+            data: s.data.to_vec(),
+        };
         self.0.phone_video().into_iter().map(named).collect()
     }
 
-    pub fn phone_keyframe(&self, source: String) {
-        self.0.phone_keyframe(&source)
+    pub fn phone_keyframe(&self, phone: String) {
+        self.0.phone_keyframe(&phone)
+    }
+
+    pub fn beam_preview(&self, on: bool) {
+        self.0.beam_preview(on)
+    }
+
+    pub fn beam_prefer(&self, phone: String) {
+        self.0.beam_prefer(&phone)
+    }
+
+    /// An empty `phone` means all of them.
+    pub fn beam_light(&self, phone: String, on: bool) {
+        self.0.beam_light((!phone.is_empty()).then_some(phone.as_str()), on)
     }
 
     pub fn beam_set_look(&self, look: BeamLook) {
@@ -276,6 +306,10 @@ impl Engine {
 
     pub fn beam_start(&self, bpm: f64, seconds: f64, flashes: u32) {
         self.0.beam_start(bpm, seconds, flashes)
+    }
+
+    pub fn beam_sequence(&self, bpm: f64, rows: Vec<u16>) -> u64 {
+        self.0.beam_sequence(bpm, &rows)
     }
 
     pub fn beam_stop(&self) {
