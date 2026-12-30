@@ -7,7 +7,7 @@ struct ScreenDisplayApp: App {
     var body: some Scene {
         Window("Screen Display", id: "main") {
             ContentView(model: delegate.model)
-                .frame(minWidth: 800, minHeight: 520)
+                .frame(minWidth: 1000, minHeight: 600)
         }
     }
 }

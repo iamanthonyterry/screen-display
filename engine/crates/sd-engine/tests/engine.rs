@@ -14,3 +14,25 @@ fn draws_takes_commands_and_saves() {
     assert_eq!(sd_store::load(&dir).unwrap().1.pen, 4);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reads_the_pictures_the_show_names() {
+    let dir = std::env::temp_dir().join(format!("sd-engine-pictures-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(sd_engine::IMAGES)).unwrap();
+    image::RgbaImage::new(4, 4).save(dir.join(sd_engine::IMAGES).join("here.png")).unwrap();
+    let engine = sd_engine::Engine::start(dir.clone()).unwrap();
+    engine.command(r#"{"c":"background.set","mode":"image","file":"here.png"}"#).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(engine.stats().error, "");
+    // The shape the Mac app sends for a picture layer.
+    engine
+        .command(r#"{"c":"layer.add","layer":{"id":"pAB12CD34","name":"Logo","type":"image","file":"here.png","rect":{"x":480,"y":270,"w":960,"h":540}}}"#)
+        .unwrap();
+    assert!(format!("{:?}", engine.show()).contains("pAB12CD34"));
+    engine.command(r#"{"c":"background.set","mode":"image","file":"gone.png"}"#).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(engine.stats().error.starts_with("gone.png"), "{}", engine.stats().error);
+    engine.stop().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

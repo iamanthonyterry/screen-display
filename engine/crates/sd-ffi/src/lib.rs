@@ -71,10 +71,6 @@ impl Engine {
         self.0.detach(id)
     }
 
-    pub fn set_camera(&self, on: bool) {
-        self.0.set_camera(on)
-    }
-
     pub fn set_ndi(&self, on: bool) {
         self.0.set_ndi(on)
     }

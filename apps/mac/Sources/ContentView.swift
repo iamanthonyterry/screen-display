@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var model: EngineModel
+    @State private var inspector = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,22 +15,32 @@ struct ContentView: View {
                 Text(model.problem).foregroundStyle(.red).padding(4)
             }
         }
+        .inspector(isPresented: $inspector) {
+            Inspector(model: model).inspectorColumnWidth(min: 260, ideal: 300, max: 400)
+        }
         .toolbar {
-            Picker("Pen", selection: $model.pen) {
+            Picker("Pen", selection: Binding(get: { model.show.pen }, set: { model.send(["c": "pen.set", "pen": $0]) })) {
                 ForEach(EngineModel.pens.indices, id: \.self) { Text(EngineModel.pens[$0]).tag($0) }
             }
-            Slider(value: $model.size, in: 0.5...3) { Text("Size") }.frame(width: 120)
+            // Choosing a color also picks the custom pen.
+            ColorPicker("Pen color", selection: Binding(get: { Color(hex: model.show.customColor) },
+                                                        set: { model.send(["c": "pen.color", "color": $0.hex]) }),
+                        supportsOpacity: false)
+            Slider(value: Binding(get: { model.show.size }, set: { model.send(["c": "pen.size", "size": $0]) }), in: 0.5...3) {
+                Text("Size")
+            }
+            .frame(width: 120)
             Button("Undo", systemImage: "arrow.uturn.backward") { model.send(["c": "ink.undo"]) }
                 .keyboardShortcut("z")
             Button("Redo", systemImage: "arrow.uturn.forward") { model.send(["c": "ink.redo"]) }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
             Button("Clear", systemImage: "trash") { model.send(["c": "ink.clear"]) }
-            Button(model.hidden ? "Show drawing" : "Hide drawing", systemImage: model.hidden ? "eye.slash" : "eye") {
-                model.toggleHidden()
+            Button(model.show.ink.hidden ? "Show drawing" : "Hide drawing", systemImage: model.show.ink.hidden ? "eye.slash" : "eye") {
+                model.send(["c": "ink.toggle"])
             }
-            Toggle("Camera", systemImage: "camera", isOn: $model.camera)
             Toggle("NDI", systemImage: "antenna.radiowaves.left.and.right", isOn: $model.ndi)
-            Button("Full screen output", systemImage: "rectangle.inset.filled") { model.toggleOutput() }
+            Toggle("Full screen output", systemImage: "rectangle.inset.filled", isOn: $model.fullScreen)
+            Toggle("Controls", systemImage: "sidebar.right", isOn: $inspector)
         }
     }
 }

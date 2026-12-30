@@ -1,0 +1,139 @@
+import SwiftUI
+
+struct Inspector: View {
+    let model: EngineModel
+
+    var body: some View {
+        Form {
+            background
+            Section("Drawing area") {
+                Picker("Width", selection: command("area.set", "width", model.show.areaWidth)) {
+                    Text("Full").tag("full")
+                    Text("Half").tag("half")
+                    Text("Third").tag("third")
+                }
+                Picker("Side", selection: command("area.set", "side", model.show.areaSide)) {
+                    Text("Left").tag("left")
+                    Text("Center").tag("center")
+                    Text("Right").tag("right")
+                }
+                .disabled(model.show.areaWidth == "full")
+            }
+            layers
+            Section("Output") {
+                Picker("Screen", selection: Binding(get: { model.outputScreen }, set: { model.outputScreen = $0 })) {
+                    Text("Last display").tag("")
+                    ForEach(model.screens, id: \.self) { Text($0).tag($0) }
+                    if !model.outputScreen.isEmpty, !model.screens.contains(model.outputScreen) {
+                        Text("\(model.outputScreen) (unplugged)").tag(model.outputScreen)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func command(_ name: String, _ key: String, _ value: String) -> Binding<String> {
+        Binding(get: { value }, set: { model.send(["c": name, key: $0]) })
+    }
+
+    private var background: some View {
+        let bg = model.show.background
+        let mode = bg?.mode == "live" ? "camera" : bg?.mode ?? "blank"
+        return Section("Background") {
+            Picker("Show", selection: Binding(get: { mode }, set: { next in
+                switch next {
+                case "camera": model.useCamera(model.cameraName)
+                case "image": model.choosePictureBackground()
+                default: model.useColor("#000000")
+                }
+            })) {
+                Text("Color").tag("blank")
+                Text("Picture").tag("image")
+                Text("Camera").tag("camera")
+            }
+            if mode == "blank" {
+                ColorPicker("Color", selection: Binding(get: { Color(hex: bg?.color ?? "#000000") }, set: { model.useColor($0.hex) }),
+                            supportsOpacity: false)
+            } else {
+                if mode == "camera" {
+                    Picker("Camera", selection: Binding(get: { model.cameraName }, set: { model.useCamera($0) })) {
+                        ForEach(model.cameras, id: \.self) { Text($0).tag($0) }
+                    }
+                } else {
+                    Button("Choose picture…") { model.choosePictureBackground() }
+                }
+                Picker("Fit", selection: command("background.set", "fit", bg?.fit ?? "contain")) {
+                    Text("Fit").tag("contain")
+                    Text("Fill").tag("cover")
+                    Text("Crop").tag("crop")
+                    Text("Stretch").tag("fill")
+                }
+                if bg?.fit == "crop" {
+                    Picker("Keep", selection: command("background.set", "crop", bg?.crop ?? "center")) {
+                        ForEach(["left", "center", "right", "top", "bottom"], id: \.self) { Text($0.capitalized).tag($0) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var layers: some View {
+        let all = model.show.layers
+        return Section("Layers") {
+            // Top of the list is the front of the picture.
+            ForEach(Array(all.enumerated()).reversed(), id: \.element.id) { index, layer in
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text(layer.name).lineLimit(1)
+                        Spacer()
+                        toggle(layer, "visible", layer.visible, "eye", "eye.slash", "Show \(layer.name)")
+                        toggle(layer, "locked", layer.locked, "lock", "lock.open", "Lock \(layer.name)")
+                        if layer.type != "background" {
+                            Button("Move \(layer.name) forward", systemImage: "chevron.up") {
+                                model.send(["c": "layer.move", "id": layer.id, "index": index + 1])
+                            }
+                            .disabled(index == all.count - 1)
+                            Button("Move \(layer.name) back", systemImage: "chevron.down") {
+                                model.send(["c": "layer.move", "id": layer.id, "index": index - 1])
+                            }
+                            .disabled(index <= 1)
+                        }
+                        if layer.type == "image" {
+                            Button("Remove \(layer.name)", systemImage: "trash") {
+                                model.send(["c": "layer.remove", "id": layer.id])
+                            }
+                            .disabled(layer.locked)
+                        }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    Slider(value: Binding(get: { layer.opacity }, set: { model.send(["c": "layer.update", "id": layer.id, "opacity": $0]) }),
+                           in: 0...1) { Text("\(layer.name) opacity") }
+                        .labelsHidden()
+                        .disabled(layer.locked)
+                }
+            }
+            Button("Add picture…", systemImage: "plus") { model.addPictureLayer() }
+        }
+    }
+
+    private func toggle(_ layer: ShowState.Layer, _ key: String, _ on: Bool, _ onImage: String, _ offImage: String,
+                        _ label: String) -> some View {
+        Button(label, systemImage: on ? onImage : offImage) { model.send(["c": "layer.update", "id": layer.id, key: !on]) }
+            .accessibilityValue(on ? "On" : "Off")
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        self.init(.sRGB, red: Double(value >> 16 & 255) / 255, green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)
+    }
+
+    var hex: String {
+        guard let c = NSColor(self).usingColorSpace(.sRGB) else { return "#000000" }
+        let byte = { (v: CGFloat) in Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+    }
+}

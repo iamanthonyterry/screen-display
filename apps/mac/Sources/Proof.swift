@@ -9,9 +9,25 @@ enum Proof {
         guard let seconds = env["SD_PROOF"].flatMap(Int.init), let file = env["SD_PROOF_FILE"] else { return }
         Task {
             try? await Task.sleep(for: .seconds(1))
-            model.camera = true
+            model.useCamera(model.cameraName)
             model.ndi = true
             var lines: [String] = []
+            // What the inspector sends, to check the engine takes it and the show reads back.
+            model.send(["c": "layer.update", "id": "ink", "opacity": 0.9])
+            model.send(["c": "area.set", "width": "half", "side": "right"])
+            let edited = "area \(model.show.areaWidth) \(model.show.areaSide), layers \(model.show.layers.map { "\($0.type):\($0.opacity)" }), "
+                + "background \(model.show.background?.mode ?? "?"), problem [\(model.problem)]"
+            model.send(["c": "area.set", "width": "full"])
+            model.send(["c": "layer.update", "id": "ink", "opacity": 1])
+            lines.append(edited)
+            // A picture of the controls, without needing screen recording permission. The Metal
+            // surface itself stays blank in it.
+            try? await Task.sleep(for: .seconds(1))
+            if let view = NSApp.windows.first(where: { !($0 is OutputWindow) && $0.isVisible })?.contentView?.superview,
+               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: file + ".png"))
+            }
             @MainActor func record(_ label: String) {
                 guard let s = model.engine?.stats() else { return }
                 lines.append("\(label): windows \(s.windows), frames \(s.frames), late \(s.late), missed presents \(s.missedPresents), "
@@ -21,7 +37,7 @@ enum Proof {
                 // First half: the window alone. Second half: the full-screen output too.
                 if step == seconds * 5 {
                     record("window only")
-                    model.toggleOutput()
+                    model.fullScreen = true
                 }
                 let x = 200 + Double(step * 23 % 1500)
                 let y = 540 + 300 * sin(Double(step) / 4)
