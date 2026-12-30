@@ -70,6 +70,14 @@ struct QuadInstance {
     dest: [f32; 4],
     uv: [f32; 4],
     tint: [f32; 4],
+    /// x: 1 when the picture is straight (not premultiplied) alpha, as live video is.
+    opts: [f32; 4],
+}
+
+impl QuadInstance {
+    fn new(dest: [f32; 4], uv: [f32; 4], tint: [f32; 4]) -> Self {
+        QuadInstance { dest, uv, tint, opts: [0.0; 4] }
+    }
 }
 
 /// A picture the compositor can draw: a loaded image, the join code, the ink surface, a scene.
@@ -86,6 +94,7 @@ struct Tex {
 enum Src<'a> {
     White,
     Image(&'a str),
+    Live(&'a str),
     Join,
     Ink,
     Fade,
@@ -102,6 +111,14 @@ fn to_clip(r: Rect) -> [f32; 4] {
 
 type InkDraw = (std::ops::Range<u32>, i32, bool);
 
+/// The newest frame of a live source, on the GPU.
+struct LiveTex {
+    tex: Tex,
+    layout: sd_core::PixelLayout,
+    /// The frame number last uploaded, so the same frame is never uploaded twice.
+    number: u64,
+}
+
 pub struct Compositor {
     gpu: Arc<Gpu>,
     width: u32,
@@ -116,6 +133,7 @@ pub struct Compositor {
     nearest: wgpu::Sampler,
     white: Tex,
     images: HashMap<String, Tex>,
+    live: HashMap<String, LiveTex>,
     join: Option<(String, Tex)>,
     ink: Tex,
     ink_ms: wgpu::TextureView,
@@ -126,6 +144,20 @@ pub struct Compositor {
 }
 
 fn make_tex(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, w: u32, h: u32, label: &str, target: bool) -> Tex {
+    make_tex_as(d, layout, sampler, w, h, label, target, FORMAT)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_tex_as(
+    d: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    w: u32,
+    h: u32,
+    label: &str,
+    target: bool,
+    format: wgpu::TextureFormat,
+) -> Tex {
     let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
     if target {
         usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -136,7 +168,7 @@ fn make_tex(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sa
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
+        format,
         usage,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -226,7 +258,7 @@ impl Compositor {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<QuadInstance>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4],
                 })],
             },
             primitive: wgpu::PrimitiveState::default(),
@@ -367,6 +399,7 @@ impl Compositor {
             nearest,
             white,
             images: HashMap::new(),
+            live: HashMap::new(),
             join: None,
             ink,
             ink_ms,
@@ -410,6 +443,7 @@ impl Compositor {
         match src {
             Src::White => Some(&self.white),
             Src::Image(name) => self.images.get(name),
+            Src::Live(id) => self.live.get(id).map(|l| &l.tex),
             Src::Join => self.join.as_ref().map(|(_, t)| t),
             Src::Ink => Some(&self.ink),
             Src::Fade => Some(&self.fade),
@@ -439,6 +473,45 @@ impl Compositor {
 
     pub fn forget_image(&mut self, name: &str) {
         self.images.remove(name);
+    }
+
+    /// Hands the compositor the newest frame of a live source (`number` goes up by one each
+    /// frame, as [`sd_core::frame::LatestFrame`] counts). A frame already uploaded is skipped.
+    pub fn set_live_frame(&mut self, source: &str, number: u64, f: &sd_core::VideoFrame) {
+        let max = self.gpu.device.limits().max_texture_dimension_2d;
+        if f.width > max || f.height > max {
+            return;
+        }
+        let fits = self.live.get(source).is_some_and(|l| l.tex.w == f.width && l.tex.h == f.height && l.layout == f.layout);
+        if !fits {
+            let format = match f.layout {
+                sd_core::PixelLayout::Rgba => wgpu::TextureFormat::Rgba8Unorm,
+                sd_core::PixelLayout::Bgra => wgpu::TextureFormat::Bgra8Unorm,
+            };
+            let tex = make_tex_as(&self.gpu.device, &self.tex_layout, &self.linear, f.width, f.height, "live", false, format);
+            self.live.insert(source.to_string(), LiveTex { tex, layout: f.layout, number: 0 });
+        }
+        let l = self.live.get_mut(source).expect("made above");
+        if fits && l.number == number {
+            return;
+        }
+        l.number = number;
+        self.gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &l.tex.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &f.data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(f.stride), rows_per_image: Some(f.height) },
+            wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
+        );
+    }
+
+    /// Drops a live source's picture: its layers draw nothing until a new frame comes.
+    pub fn forget_live(&mut self, source: &str) {
+        self.live.remove(source);
     }
 
     /// Sets the address Beam's join code points at. Join layers draw nothing until it is set.
@@ -491,7 +564,7 @@ impl Compositor {
                 passes.push((out.view(), true, self.scene_quads(show, from, clean)));
                 passes.push((&self.fade.view, true, self.scene_quads(show, to, clean)));
                 // Premultiplied, so tinting every channel by p blends the "to" scene in by p.
-                let all = QuadInstance { dest: to_clip(Rect::FULL), uv: [0.0, 0.0, 1.0, 1.0], tint: [p, p, p, p] };
+                let all = QuadInstance::new(to_clip(Rect::FULL), [0.0, 0.0, 1.0, 1.0], [p, p, p, p]);
                 passes.push((out.view(), false, vec![QuadDraw { src: Src::Fade, inst: all }]));
             }
             (None, Some(scene)) => passes.push((out.view(), true, self.scene_quads(show, scene, clean))),
@@ -542,15 +615,24 @@ impl Compositor {
             let picture = |src: Src<'a>, fit_: Fit, crop: Crop| -> Option<QuadDraw<'a>> {
                 let t = self.tex(src)?;
                 let p = fit::fit(t.w as f32, t.h as f32, l.rect, fit_, crop);
-                (p.dest.w > 0.0 && p.dest.h > 0.0).then(|| QuadDraw { src, inst: QuadInstance { dest: to_clip(p.dest), uv: p.uv, tint } })
+                {
+                    let mut inst = QuadInstance::new(to_clip(p.dest), p.uv, tint);
+                    if matches!(src, Src::Live(_)) {
+                        inst.opts[0] = 1.0;
+                    }
+                    (p.dest.w > 0.0 && p.dest.h > 0.0).then_some(QuadDraw { src, inst })
+                }
             };
             let q = match &l.kind {
                 LayerKind::Background(Background::Blank { color }) => Some(QuadDraw {
                     src: Src::White,
-                    inst: QuadInstance { dest: to_clip(l.rect), uv: [0.0, 0.0, 1.0, 1.0], tint: color.with_alpha(o).premultiplied() },
+                    inst: QuadInstance::new(to_clip(l.rect), [0.0, 0.0, 1.0, 1.0], color.with_alpha(o).premultiplied()),
                 }),
                 LayerKind::Background(Background::Image { file, fit: f, crop }) => picture(Src::Image(file), *f, *crop),
                 LayerKind::Image { file, fit: f } => picture(Src::Image(file), *f, Crop::Center),
+                LayerKind::Background(Background::Live { source, fit: f, crop }) | LayerKind::Live { source, fit: f, crop } => {
+                    picture(Src::Live(source), *f, *crop)
+                }
                 LayerKind::BeamJoin { .. } => picture(Src::Join, Fit::Contain, Crop::Center),
                 LayerKind::Ink if clean || show.ink.hidden => None,
                 // The ink surface covers the whole frame; the layer's box is the drawing area,
@@ -558,7 +640,7 @@ impl Compositor {
                 LayerKind::Ink => {
                     let r = l.rect;
                     let uv = [r.x / FRAME_W, r.y / FRAME_H, (r.x + r.w) / FRAME_W, (r.y + r.h) / FRAME_H];
-                    Some(QuadDraw { src: Src::Ink, inst: QuadInstance { dest: to_clip(r), uv, tint } })
+                    Some(QuadDraw { src: Src::Ink, inst: QuadInstance::new(to_clip(r), uv, tint) })
                 }
             };
             out.extend(q);

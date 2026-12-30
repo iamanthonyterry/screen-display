@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::ink::{MAX_POINTS, MAX_STROKES};
 use crate::layer::{Background, Crop, Fit, Layer, LayerKind, Rect};
 use crate::pens::{self, CUSTOM, ERASER, PENS};
-use crate::show::{AreaSide, AreaWidth, MAX_LAYERS, MAX_SCENES, Scene, Show, Take, ViewMode};
+use crate::show::{AreaSide, AreaWidth, MAX_LAYERS, MAX_SCENES, MAX_SOURCES, Scene, Show, SourceDef, SourceKind, Take, ViewMode};
 use crate::{Point, Rgba, Stroke};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -88,9 +88,18 @@ pub enum Command {
         /// new: a picture in the settings folder, for `mode: "image"`
         #[serde(default)]
         file: Option<String>,
+        /// new: a source id, for `mode: "live"` (or `"camera"` to pick that camera)
+        #[serde(default)]
+        source: Option<String>,
         #[serde(default)]
         scene: Option<String>,
     },
+
+    // ---- new: live sources ----
+    #[serde(rename = "source.add")]
+    SourceAdd { source: SourceDef },
+    #[serde(rename = "source.remove")]
+    SourceRemove { id: String },
 
     // ---- new: layers ----
     #[serde(rename = "layer.add")]
@@ -287,12 +296,32 @@ impl Show {
                 }
                 Ok(changed_if(before != (self.area_width, self.area_side)))
             }
-            BackgroundSet { mode, color, fit, crop, file, scene } => {
+            BackgroundSet { mode, color, fit, crop, file, source, scene } => {
+                // A camera background needs a camera source: the one named, or the first one.
+                let live_source = match mode.as_deref() {
+                    Some("camera") => Some(
+                        self.sources
+                            .iter()
+                            .find(|s| matches!(s.kind, SourceKind::Camera { .. }) && source.as_ref().is_none_or(|id| *id == s.id))
+                            .map(|s| s.id.clone())
+                            .ok_or_else(|| bad("add a camera source first"))?,
+                    ),
+                    Some("live") => {
+                        let id = source.clone().ok_or_else(|| bad("give source for a live background"))?;
+                        self.source(&id).ok_or(CommandError::NotFound("source"))?;
+                        Some(id)
+                    }
+                    _ => None,
+                };
                 let target = scene.unwrap_or_else(|| self.edit_target().to_string());
                 let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
                 let bg = scene.background_mut().ok_or(CommandError::NotFound("background layer"))?;
                 let next = match mode.as_deref() {
-                    Some("camera") => return Err(CommandError::Unsupported("A camera background".into())),
+                    Some("camera") | Some("live") => Background::Live {
+                        source: live_source.expect("checked above"),
+                        fit: fit.unwrap_or_default(),
+                        crop: crop.unwrap_or_default(),
+                    },
                     Some("blank") => Background::Blank { color: color.unwrap_or(Rgba::BLACK) },
                     Some("image") => {
                         let file = file.ok_or_else(|| bad("give file for an image background"))?;
@@ -301,17 +330,48 @@ impl Show {
                         }
                         Background::Image { file, fit: fit.unwrap_or_default(), crop: crop.unwrap_or_default() }
                     }
-                    Some(_) => return Err(bad("mode must be blank or image")),
+                    Some(_) => return Err(bad("mode must be blank, image, camera or live")),
                     None => match bg.clone() {
                         Background::Blank { color: c } => Background::Blank { color: color.unwrap_or(c) },
                         Background::Image { file, fit: f, crop: cr } => {
                             Background::Image { file, fit: fit.unwrap_or(f), crop: crop.unwrap_or(cr) }
+                        }
+                        Background::Live { source: id, fit: f, crop: cr } => {
+                            Background::Live { source: id, fit: fit.unwrap_or(f), crop: crop.unwrap_or(cr) }
                         }
                     },
                 };
                 let changed = *bg != next;
                 *bg = next;
                 Ok(changed_if(changed))
+            }
+
+            SourceAdd { source } => {
+                if !valid_id(&source.id) {
+                    return Err(bad("source id must be 1 to 16 letters or digits"));
+                }
+                if self.source(&source.id).is_some() {
+                    return Err(bad("a source with that id is already in the show"));
+                }
+                if self.sources.len() >= MAX_SOURCES {
+                    return Err(CommandError::TooMany("sources"));
+                }
+                let name_ok = |n: &str| (1..=200).contains(&n.len());
+                match &source.kind {
+                    SourceKind::Camera { device } if !name_ok(device) => return Err(bad("give the camera's name")),
+                    SourceKind::Ndi { source: n } if !name_ok(n) => return Err(bad("give the NDI source's name")),
+                    _ => {}
+                }
+                let mut source = source;
+                source.name = source.name.chars().take(60).collect();
+                self.sources.push(source);
+                Ok(Changed)
+            }
+            SourceRemove { id } => {
+                let i = self.sources.iter().position(|s| s.id == id).ok_or(CommandError::NotFound("source"))?;
+                // Layers that used it stay, showing nothing, so the operator sees what is missing.
+                self.sources.remove(i);
+                Ok(Changed)
             }
 
             LayerAdd { layer, scene } => {
@@ -322,6 +382,11 @@ impl Show {
                 }
                 if !valid_id(&layer.id) {
                     return Err(bad("layer id must be 1 to 16 letters or digits"));
+                }
+                if let LayerKind::Live { source, .. } | LayerKind::Background(Background::Live { source, .. }) = &layer.kind
+                    && self.source(source).is_none()
+                {
+                    return Err(CommandError::NotFound("source"));
                 }
                 let target = scene.unwrap_or_else(|| self.edit_target().to_string());
                 let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;

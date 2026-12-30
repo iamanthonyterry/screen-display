@@ -9,12 +9,15 @@ struct Quad {
     @location(1) uv: vec4<f32>,
     // multiplies the texture (premultiplied), so it carries both a tint and the opacity
     @location(2) tint: vec4<f32>,
+    // x: 1 when the texture is straight alpha (live video) and must be premultiplied here
+    @location(3) opts: vec4<f32>,
 }
 
 struct QuadOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec4<f32>,
+    @location(2) straight: f32,
 }
 
 @group(0) @binding(0) var quad_tex: texture_2d<f32>;
@@ -32,12 +35,17 @@ fn quad_vs(@builtin(vertex_index) vi: u32, q: Quad) -> QuadOut {
     out.pos = vec4(q.dest.x + c.x * q.dest.z, q.dest.y - c.y * q.dest.w, 0.0, 1.0);
     out.uv = vec2(mix(q.uv.x, q.uv.z, c.x), mix(q.uv.y, q.uv.w, c.y));
     out.tint = q.tint;
+    out.straight = q.opts.x;
     return out;
 }
 
 @fragment
 fn quad_fs(in: QuadOut) -> @location(0) vec4<f32> {
-    return textureSample(quad_tex, quad_samp, in.uv) * in.tint;
+    var c = textureSample(quad_tex, quad_samp, in.uv);
+    if (in.straight > 0.5) {
+        c = vec4(c.rgb * c.a, c.a);
+    }
+    return c * in.tint;
 }
 
 // ---- ink: tessellated strokes, each drawn once per pixel with the stencil ----

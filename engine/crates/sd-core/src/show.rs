@@ -26,6 +26,29 @@ impl Scene {
     }
 }
 
+/// Where live video comes from. Layers and backgrounds name a source by its id, so a camera
+/// used in several scenes is opened once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SourceDef {
+    pub id: String,
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: SourceKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SourceKind {
+    /// A camera or capture card, by the name the system gives it.
+    Camera { device: String },
+    /// An NDI source on the network, by its full NDI name ("COMPUTER (Name)").
+    Ndi { source: String },
+    /// Moving bars and a frame counter, for testing without a camera.
+    TestPattern,
+}
+
+pub const MAX_SOURCES: usize = 16;
+
 /// The two ways to run a show, switched with one toggle (Thomas, 2026-12-30).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +104,8 @@ pub const MAX_LAYERS: usize = 32;
 pub struct Show {
     pub version: u32,
     pub scenes: Vec<Scene>,
+    #[serde(default)]
+    pub sources: Vec<SourceDef>,
     pub program: String,
     pub preview: String,
     pub view: ViewMode,
@@ -118,6 +143,7 @@ impl Show {
             program: scene.id.clone(),
             preview: scene.id.clone(),
             scenes: vec![scene],
+            sources: Vec::new(),
             view: ViewMode::LiveEdit,
             live: false,
             ink: Ink::default(),
@@ -132,6 +158,22 @@ impl Show {
 
     pub fn scene(&self, id: &str) -> Option<&Scene> {
         self.scenes.iter().find(|s| s.id == id)
+    }
+
+    pub fn source(&self, id: &str) -> Option<&SourceDef> {
+        self.sources.iter().find(|s| s.id == id)
+    }
+
+    /// The sources a scene draws, so only those are kept running.
+    pub fn sources_in(&self, scene: &str) -> Vec<&str> {
+        let Some(sc) = self.scene(scene) else { return Vec::new() };
+        sc.layers
+            .iter()
+            .filter_map(|l| match &l.kind {
+                LayerKind::Live { source, .. } | LayerKind::Background(Background::Live { source, .. }) => Some(source.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn scene_mut(&mut self, id: &str) -> Option<&mut Scene> {
@@ -176,6 +218,7 @@ impl Show {
     pub fn repaired(mut self) -> Self {
         self.version = SHOW_VERSION;
         self.scenes.truncate(MAX_SCENES);
+        self.sources.truncate(MAX_SOURCES);
         for s in &mut self.scenes {
             s.layers.truncate(MAX_LAYERS);
             for l in &mut s.layers {

@@ -1,6 +1,8 @@
 //! `sd-cli render <show.json> <out.png>` draws a show's scene on air to a picture.
 //! `sd-cli bench` runs the phase 0 speed test: a canvas with a picture, the join code and live
 //! drawing, fading between two scenes, out to two outputs read back every frame as for NDI.
+//! With `--live` it also draws a camera, an NDI source or a test pattern as picture in picture,
+//! and with `--ndi-out` it sends the outputs out as NDI sources.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,7 +20,10 @@ const USAGE: &str = "\
 usage:
   sd-cli render <show.json> <out.png> [--size 720|1080|2160] [--images <folder>] [--join-url <url>]
   sd-cli bench [--size 720|1080|2160] [--seconds 30] [--fps 30] [--outputs 1|2] [--format uyvy|rgba]
-               [--report <file.json>]
+               [--live pattern|camera[:name]|ndi:<source>] [--ndi-out] [--report <file.json>]
+  sd-cli cameras        Lists the cameras this computer can see.
+  sd-cli ndi-list [--seconds 3]
+                        Lists the NDI sources on the network.
   sd-cli serve [--port 8791] [--key ABCD-EFGH-JKMN] [--show <show.json>] [--no-bonjour]
                Runs the engine with no window and lets Canopy control it (protocol 1).";
 
@@ -35,6 +40,8 @@ fn main() -> ExitCode {
         "render" => render(rest),
         "bench" => bench(rest),
         "serve" => serve(rest),
+        "cameras" => list_cameras(),
+        "ndi-list" => ndi_list(rest),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -47,7 +54,7 @@ fn main() -> ExitCode {
 }
 
 /// Options that take no value.
-const FLAGS: &[&str] = &["no-bonjour"];
+const FLAGS: &[&str] = &["no-bonjour", "ndi-out"];
 
 /// `--name value` options, flags and plain arguments.
 fn parse(args: &[String]) -> Result<(Vec<String>, HashMap<String, String>), String> {
@@ -137,6 +144,70 @@ fn bench_picture(w: u32, h: u32) -> image::RgbaImage {
     })
 }
 
+fn list_cameras() -> Result<(), String> {
+    let list = sd_media::cameras();
+    if list.is_empty() {
+        println!("No cameras found (cameras work on the Mac and Windows).");
+    }
+    for c in list {
+        println!("{}: {}", c.index, c.name);
+    }
+    Ok(())
+}
+
+fn ndi_list(args: &[String]) -> Result<(), String> {
+    let (_, opts) = parse(args)?;
+    let secs = opts.get("seconds").map_or(Ok(3.0), |v| v.parse::<f64>().map_err(|_| "--seconds must be a number".to_string()))?;
+    let ndi = sd_ndi::Ndi::get().map_err(|e| e.to_string())?;
+    println!("NDI {} from {}", ndi.version(), ndi.path.display());
+    let list = ndi.sources(Duration::from_secs_f64(secs.clamp(0.5, 30.0)));
+    if list.is_empty() {
+        println!("No NDI sources found.");
+    }
+    for s in list {
+        println!("{s}");
+    }
+    Ok(())
+}
+
+/// A running live source for the speed test. The NDI receiver and the camera keep running until
+/// this is dropped.
+enum Live {
+    Media(sd_media::LiveSource),
+    Ndi(sd_ndi::Receiver),
+}
+
+impl Live {
+    fn start(spec: &str, w: u32, h: u32, fps: f64) -> Result<(Self, sd_core::SourceKind, String), String> {
+        let (kind, rest) = spec.split_once(':').unwrap_or((spec, ""));
+        match kind {
+            "pattern" => {
+                let s = sd_media::LiveSource::test_pattern(w, h, fps.round() as u32);
+                let d = s.description.clone();
+                Ok((Live::Media(s), sd_core::SourceKind::TestPattern, d))
+            }
+            "camera" => {
+                let s = sd_media::LiveSource::camera(rest, 1280, 720, fps.round() as u32).map_err(|e| e.to_string())?;
+                let d = s.description.clone();
+                Ok((Live::Media(s), sd_core::SourceKind::Camera { device: rest.into() }, d))
+            }
+            "ndi" if !rest.is_empty() => {
+                let ndi = sd_ndi::Ndi::get().map_err(|e| e.to_string())?;
+                let r = sd_ndi::Receiver::connect(ndi, rest, "Screen Display speed test").map_err(|e| e.to_string())?;
+                Ok((Live::Ndi(r), sd_core::SourceKind::Ndi { source: rest.into() }, format!("NDI {rest}")))
+            }
+            _ => Err("--live is pattern, camera, camera:<name> or ndi:<source name>".into()),
+        }
+    }
+
+    fn frames(&self) -> &sd_core::LatestFrame {
+        match self {
+            Live::Media(s) => s.frames(),
+            Live::Ndi(r) => r.frames(),
+        }
+    }
+}
+
 fn pct(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -171,6 +242,46 @@ fn bench(args: &[String]) -> Result<(), String> {
     c.load_image("bench.png", &bench_picture(1920, 1080));
     c.set_join_url("https://beam.example.org/join/SPEED-TEST");
     let mut show = bench_show();
+    let live = match opts.get("live") {
+        Some(spec) => {
+            let (live, kind, description) = Live::start(spec, 1280, 720, fps)?;
+            println!("Live picture in picture: {description}");
+            show.apply(Command::SourceAdd { source: sd_core::SourceDef { id: "live".into(), name: description, kind } })
+                .map_err(|e| e.to_string())?;
+            for scene in ["scene1", "join"] {
+                let layer = Layer::new(
+                    "pip",
+                    "Live",
+                    LayerKind::Live { source: "live".into(), fit: Fit::Contain, crop: Default::default() },
+                    Rect::new(1240.0, 60.0, 620.0, 349.0),
+                );
+                show.apply(Command::LayerAdd { layer, scene: Some(scene.into()) }).map_err(|e| e.to_string())?;
+            }
+            Some(live)
+        }
+        None => None,
+    };
+    let (mut live_seen, mut live_uploaded, mut live_age_ms) = (0u64, 0u64, Vec::new());
+    let senders: Vec<sd_ndi::Sender> = if opts.contains_key("ndi-out") {
+        let ndi = sd_ndi::Ndi::get().map_err(|e| e.to_string())?;
+        let names = ["Screen Display Program", "Screen Display Clean"];
+        (0..outputs).map(|i| sd_ndi::Sender::new(ndi.clone(), names[i]).map_err(|e| e.to_string())).collect::<Result<_, _>>()?
+    } else {
+        Vec::new()
+    };
+    let ndi_fps = fps.round() as u32;
+    let send = |i: usize, f: &sd_render::Frame<'_>| {
+        if let Some(s) = senders.get(i) {
+            s.send(sd_ndi::OutFrame {
+                width: f.width,
+                height: f.height,
+                uyvy: f.format == PixelFormat::Uyvy,
+                stride: f.stride,
+                data: f.bytes.to_vec(),
+                fps: ndi_fps,
+            });
+        }
+    };
     // Output 1 is Program with the drawing; output 2 is the clean feed without it.
     let mut outs: Vec<_> = (0..outputs).map(|_| c.output(format)).collect();
 
@@ -197,6 +308,7 @@ fn bench(args: &[String]) -> Result<(), String> {
                 out.collect(|f| {
                     received[i] += 1;
                     latency_ms[i].push(f.latency.as_secs_f64() * 1000.0);
+                    send(i, &f);
                 });
             }
             let now = Instant::now();
@@ -236,6 +348,14 @@ fn bench(args: &[String]) -> Result<(), String> {
             encode_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
             continue;
         }
+        if let Some((number, f)) = live.as_ref().and_then(|l| l.frames().get())
+            && number != live_seen
+        {
+            live_seen = number;
+            live_uploaded += 1;
+            live_age_ms.push(f.arrived.elapsed().as_secs_f64() * 1000.0);
+            c.set_live_frame("live", number, &f);
+        }
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         for (i, out) in outs.iter_mut().enumerate() {
             c.encode(&show, out, i == 1, &mut enc);
@@ -260,6 +380,7 @@ fn bench(args: &[String]) -> Result<(), String> {
         out.collect(|f| {
             received[i] += 1;
             latency_ms[i].push(f.latency.as_secs_f64() * 1000.0);
+            send(i, &f);
         });
     }
 
@@ -271,6 +392,24 @@ fn bench(args: &[String]) -> Result<(), String> {
         "frameWorkMs": { "p50": pct(&encode_ms, 0.5), "p99": pct(&encode_ms, 0.99), "max": encode_ms.last().copied().unwrap_or(0.0) },
         "outputs": [],
     });
+    if live.is_some() {
+        live_age_ms.sort_by(f64::total_cmp);
+        println!(
+            "Live: {live_uploaded} new frames drawn, newest frame was p50 {:.1} ms old when drawn, p99 {:.1} ms",
+            pct(&live_age_ms, 0.5),
+            pct(&live_age_ms, 0.99)
+        );
+        report["live"] =
+            json!({ "framesDrawn": live_uploaded, "ageMs": { "p50": pct(&live_age_ms, 0.5), "p99": pct(&live_age_ms, 0.99) } });
+    }
+    if !senders.is_empty() {
+        // Let the sender threads finish their last frame before counting.
+        std::thread::sleep(Duration::from_millis(200));
+        for (i, s) in senders.iter().enumerate() {
+            println!("NDI out {}: sent {}, dropped because the sender was busy {}", i + 1, s.sent(), s.dropped());
+            report["outputs"][i]["ndi"] = json!({ "sent": s.sent(), "dropped": s.dropped() });
+        }
+    }
     println!("\nFrames: {total}, late ticks: {late}, skipped because the GPU was behind: {skipped}");
     println!("Work per frame (CPU side): p50 {:.2} ms, p99 {:.2} ms", pct(&encode_ms, 0.5), pct(&encode_ms, 0.99));
     for (i, out) in outs.iter().enumerate() {

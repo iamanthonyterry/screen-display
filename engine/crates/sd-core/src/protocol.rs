@@ -113,6 +113,16 @@ pub fn canvas_status(show: &Show) -> Value {
             "mode": "image", "file": file, "color": "#000000", "fit": fit_name(fit),
             "crop": serde_json::to_value(crop).unwrap_or(Value::Null), "camera": "", "cameraLive": false
         }),
+        Some(Background::Live { source, fit, crop }) => {
+            let (mode, camera) = match show.source(&source).map(|s| &s.kind) {
+                Some(crate::SourceKind::Camera { device }) => ("camera", device.clone()),
+                _ => ("live", String::new()),
+            };
+            json!({
+                "mode": mode, "source": source, "color": "#000000", "fit": fit_name(fit),
+                "crop": serde_json::to_value(crop).unwrap_or(Value::Null), "camera": camera, "cameraLive": false
+            })
+        }
         None => json!({ "mode": "blank", "color": "#000000", "fit": "contain", "crop": "center", "camera": "", "cameraLive": false }),
     };
     let width = match show.area_width {

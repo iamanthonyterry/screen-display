@@ -205,3 +205,29 @@ fn uyvy_packs_white_and_black() {
     c.render(&s, &mut out, false);
     assert_eq!(&out.read_now(&g).unwrap()[..4], &[128, 16, 128, 16]);
 }
+
+#[test]
+fn live_frames_draw_as_background_and_picture_in_picture() {
+    let Some(g) = gpu() else { return };
+    let mut c = Compositor::new(g, W, H);
+    let mut s = Show::new();
+    run(&mut s, json!({"c": "source.add", "source": {"id": "cam", "name": "Camera", "kind": "camera", "device": "Test"}}));
+    run(&mut s, json!({"c": "source.add", "source": {"id": "ndi", "name": "Slides", "kind": "ndi", "source": "X (Slides)"}}));
+    run(&mut s, json!({"c": "background.set", "mode": "camera", "fit": "fill"}));
+    run(
+        &mut s,
+        json!({"c": "layer.add", "layer": {"id": "pip", "name": "Slides", "type": "live", "source": "ndi", "fit": "fill", "rect": {"x": 1200, "y": 60, "w": 640, "h": 360}}}),
+    );
+    // nothing has arrived yet: black, no crash
+    assert_eq!(shot(&mut c, &s, false).at(960.0, 540.0), [0, 0, 0, 255]);
+    // a blue camera frame, sent as BGRA the way cameras send it
+    let cam = sd_core::VideoFrame::new(64, 36, sd_core::PixelLayout::Bgra, 256, [255u8, 0, 0, 255].repeat(64 * 36)).unwrap();
+    c.set_live_frame("cam", 1, &cam);
+    // a red NDI frame at half transparency, straight alpha
+    let ndi = sd_core::VideoFrame::new(32, 18, sd_core::PixelLayout::Rgba, 128, [255u8, 0, 0, 128].repeat(32 * 18)).unwrap();
+    c.set_live_frame("ndi", 1, &ndi);
+    let p = shot(&mut c, &s, false);
+    assert_eq!(p.at(960.0, 540.0), [0, 0, 255, 255], "camera fills the background");
+    let mix = p.at(1500.0, 200.0);
+    assert!(near(mix, [128, 0, 127, 255], 3), "half red over blue: {mix:?}");
+}

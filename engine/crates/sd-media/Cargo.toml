@@ -1,0 +1,19 @@
+[package]
+name = "sd-media"
+description = "Live video sources for Screen Display: cameras on the Mac and Windows, and a test pattern"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["camera"]
+camera = ["dep:nokhwa"]
+
+[dependencies]
+sd-core.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+nokhwa = { version = "0.10", features = ["input-native"], optional = true }

@@ -7,6 +7,7 @@
 
 pub mod color;
 pub mod command;
+pub mod frame;
 pub mod ink;
 pub mod layer;
 pub mod pens;
@@ -15,10 +16,11 @@ pub mod show;
 
 pub use color::Rgba;
 pub use command::{Applied, Command, CommandError};
+pub use frame::{LatestFrame, PixelLayout, VideoFrame};
 pub use ink::{Ink, Point, Stroke};
 pub use layer::{Background, Fit, Layer, LayerKind, Rect};
 pub use pens::{PENS, Pen};
-pub use show::{Scene, Show, Take, ViewMode};
+pub use show::{Scene, Show, SourceDef, SourceKind, Take, ViewMode};
 
 /// The fixed frame every scene is laid out in. Outputs scale it to their own size, so a stroke
 /// drawn on a 1080p preview lands in the same place on a 4K output.

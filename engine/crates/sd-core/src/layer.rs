@@ -67,6 +67,14 @@ pub enum Background {
         #[serde(default)]
         crop: Crop,
     },
+    /// Live video from one of the show's sources (a camera or an NDI source), by its id.
+    Live {
+        source: String,
+        #[serde(default)]
+        fit: Fit,
+        #[serde(default)]
+        crop: Crop,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,6 +88,14 @@ pub enum LayerKind {
         file: String,
         #[serde(default)]
         fit: Fit,
+    },
+    /// Live video placed on the canvas, such as picture in picture.
+    Live {
+        source: String,
+        #[serde(default)]
+        fit: Fit,
+        #[serde(default)]
+        crop: Crop,
     },
     /// Beam's join code: a QR code for the join address, with a caption.
     BeamJoin {

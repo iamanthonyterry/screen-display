@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sd-core", "crates/sd-render", "crates/sd-net", "crates/sd-cli"]
+members = ["crates/sd-core", "crates/sd-render", "crates/sd-net", "crates/sd-ndi", "crates/sd-media", "crates/sd-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,8 @@ rust-version = "1.88"
 sd-core = { path = "crates/sd-core" }
 sd-render = { path = "crates/sd-render" }
 sd-net = { path = "crates/sd-net" }
+sd-ndi = { path = "crates/sd-ndi" }
+sd-media = { path = "crates/sd-media" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -32,3 +34,4 @@ getrandom = "0.4"
 mdns-sd = "0.23"
 gethostname = "1"
 tokio-tungstenite = "0.30"
+libloading = "0.9"

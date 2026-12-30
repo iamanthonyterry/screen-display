@@ -83,7 +83,7 @@ fn area_moves_the_drawing_area_in_every_scene() {
 fn background_blank_and_image() {
     let mut s = Show::new();
     assert_eq!(run(&mut s, json!({"c": "background.set", "mode": "blank", "color": "#0000ff"})), Ok(Applied::Changed));
-    assert!(matches!(run(&mut s, json!({"c": "background.set", "mode": "camera"})), Err(CommandError::Unsupported(_))));
+    assert!(run(&mut s, json!({"c": "background.set", "mode": "camera"})).is_err(), "no camera source yet");
     assert!(run(&mut s, json!({"c": "background.set", "mode": "image", "file": "../etc/passwd.png"})).is_err());
     run(&mut s, json!({"c": "background.set", "mode": "image", "file": "slide1.png", "fit": "cover"})).unwrap();
     let st = protocol::canvas_status(&s);
@@ -216,4 +216,34 @@ fn protocol_events_follow_changes() {
     let st = protocol::status(&s, &protocol::AppInfo { name: "Screen Display".into(), ..Default::default() }, json!([]));
     assert_eq!(st["protocol"], 1);
     assert_eq!(st["canvas"]["hidden"], true);
+}
+
+#[test]
+fn live_sources_feed_backgrounds_and_layers() {
+    let mut s = Show::new();
+    run(
+        &mut s,
+        json!({"c": "source.add", "source": {"id": "cam1", "name": "Stage camera", "kind": "camera", "device": "FaceTime HD Camera"}}),
+    )
+    .unwrap();
+    run(
+        &mut s,
+        json!({"c": "source.add", "source": {"id": "ndi1", "name": "ProPresenter", "kind": "ndi", "source": "MEDIA (ProPresenter)"}}),
+    )
+    .unwrap();
+    assert!(run(&mut s, json!({"c": "source.add", "source": {"id": "cam1", "name": "x", "kind": "testPattern"}})).is_err());
+    // protocol 1's camera background picks the camera
+    run(&mut s, json!({"c": "background.set", "mode": "camera", "fit": "cover"})).unwrap();
+    let st = protocol::canvas_status(&s);
+    assert_eq!(st["background"]["mode"], "camera");
+    assert_eq!(st["background"]["camera"], "FaceTime HD Camera");
+    assert_eq!(s.sources_in("scene1"), vec!["cam1"]);
+    // NDI picture in picture
+    run(&mut s, json!({"c": "layer.add", "layer": {"id": "pip", "name": "Slides", "type": "live", "source": "ndi1", "rect": {"x": 1200, "y": 60, "w": 640, "h": 360}}})).unwrap();
+    assert_eq!(s.sources_in("scene1"), vec!["cam1", "ndi1"]);
+    assert!(run(&mut s, json!({"c": "layer.add", "layer": {"id": "bad", "name": "x", "type": "live", "source": "nope", "rect": {"x": 0, "y": 0, "w": 100, "h": 100}}})).is_err());
+    run(&mut s, json!({"c": "background.set", "mode": "live", "source": "ndi1"})).unwrap();
+    assert_eq!(protocol::canvas_status(&s)["background"]["mode"], "live");
+    run(&mut s, json!({"c": "source.remove", "id": "ndi1"})).unwrap();
+    assert!(s.source("ndi1").is_none());
 }
