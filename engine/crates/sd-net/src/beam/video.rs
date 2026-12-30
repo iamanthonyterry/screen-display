@@ -23,7 +23,7 @@ pub struct Sample {
 }
 
 /// A link that has carried nothing for this long is over.
-const QUIET: Duration = Duration::from_secs(15);
+const QUIET: Duration = Duration::from_secs(5);
 
 /// Takes a phone's offer and returns our answer, the link and its socket. `None` for the answer's
 /// video when the phone has no H.264.

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{StatusCode, Uri, header};
@@ -43,6 +43,8 @@ const MAX_PHONES: usize = 1000;
 const LEAD_MS: u64 = 3000;
 /// Pictures waiting for the app, per phone: two seconds at 15 a second.
 const QUEUE: usize = 30;
+/// How often a phone whose video link is down is asked again, as 1.x does.
+const ASK_AGAIN: Duration = Duration::from_secs(8);
 
 const FIRST: [&str; 16] = [
     "Turbo", "Wobbly", "Cosmic", "Sneaky", "Jolly", "Fuzzy", "Zippy", "Mighty", "Sleepy", "Bouncy", "Dizzy", "Lucky", "Spicy", "Groovy",
@@ -87,6 +89,8 @@ pub struct Phone {
     pub number: u32,
     pub name: String,
     pub online: bool,
+    /// Its video link is up.
+    pub video: bool,
     /// Its camera can't be shown: it offers no H.264.
     pub no_video: bool,
 }
@@ -97,6 +101,14 @@ struct Seat {
     /// The host has its picture on the canvas.
     wanted: bool,
     link: Option<Link>,
+    /// When it was last asked for video.
+    asked: Instant,
+}
+
+impl Seat {
+    fn live(&self) -> bool {
+        self.link.as_ref().is_some_and(|l| !l.task.is_finished())
+    }
 }
 
 /// A phone's video connection; dropping it closes it.
@@ -133,8 +145,8 @@ impl Room {
             let n = self.next as usize;
             // Every pair differs for the first 256 phones.
             let name = format!("{} {}", FIRST[n % 16], SECOND[(n / 16 + n * 5) % 16]);
-            let phone = Phone { id: id.into(), number: self.next, name, online: false, no_video: false };
-            self.seats.insert(id.into(), Seat { phone, to: None, wanted: false, link: None });
+            let phone = Phone { id: id.into(), number: self.next, name, online: false, video: false, no_video: false };
+            self.seats.insert(id.into(), Seat { phone, to: None, wanted: false, link: None, asked: Instant::now() });
         }
         self.seats.get_mut(id)
     }
@@ -447,20 +459,28 @@ impl BeamServer {
 
     /// Every phone that has joined, in the order they came.
     pub fn phones(&self) -> Vec<Phone> {
-        let mut all: Vec<Phone> = lock(&self.room).seats.values().map(|s| s.phone.clone()).collect();
+        let mut all: Vec<Phone> = lock(&self.room).seats.values().map(|s| Phone { video: s.live(), ..s.phone.clone() }).collect();
         all.sort_by_key(|p| p.number);
         all
     }
 
-    /// Asks these phones for their video, and no others.
+    /// Asks these phones for their video, and no others. Called again and again, so that a phone
+    /// whose link has dropped is asked for a new one.
     pub fn want_video(&self, ids: &[String]) {
         let mut room = lock(&self.room);
         let mut gone = Vec::new();
         for (id, seat) in &mut room.seats {
             let wanted = ids.contains(id);
             if std::mem::replace(&mut seat.wanted, wanted) == wanted {
+                if wanted && !seat.live() && !seat.phone.no_video && seat.asked.elapsed() > ASK_AGAIN {
+                    seat.asked = Instant::now();
+                    if let Some(to) = &seat.to {
+                        let _ = to.try_send(command(json!({ "action": "reoffer" })));
+                    }
+                }
                 continue;
             }
+            seat.asked = Instant::now();
             if let Some(to) = &seat.to {
                 let _ = to.try_send(command(json!({ "action": "video", "on": wanted })));
             }

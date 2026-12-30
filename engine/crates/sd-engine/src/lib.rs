@@ -217,8 +217,8 @@ impl Engine {
         let wanted: Vec<String> = phones.iter().map(|(_, phone)| phone.clone()).take(MAX_PHONE_VIDEO).collect();
         self.beam.with(|s| s.want_video(&wanted));
         let status = self.beam.status();
-        // A phone that left mustn't stay on screen as a frozen picture.
-        let here = |phone: &str| status.phones.iter().any(|p| p.online && p.id == phone);
+        // A phone that left, or lost its link, mustn't stay on screen as a frozen picture.
+        let here = |phone: &str| status.phones.iter().any(|p| p.video && p.id == phone);
         let mut videos = self.videos.lock().unwrap_or_else(|e| e.into_inner());
         for (source, phone) in &phones {
             // Emptied, not removed: the drawing thread then lets go of the picture it holds.

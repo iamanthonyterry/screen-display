@@ -13,6 +13,9 @@ final class EngineModel {
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
     @ObservationIgnored private let phoneVideo = PhoneVideo()
+    /// Keeps macOS from slowing the timers that move video when the app is out of sight.
+    @ObservationIgnored private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                                                 reason: "Showing a live picture")
     @ObservationIgnored private(set) lazy var videos = VideoPlayers(folder: folder.appending(path: "media"))
     private(set) var ndiSources: [String] = []
     private(set) var lookingForNdi = false

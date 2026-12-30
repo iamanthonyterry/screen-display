@@ -204,6 +204,19 @@ async fn an_asked_phone_sends_its_camera() {
     assert_eq!(got.id, "cam");
     assert!(got.keyframe && got.data.starts_with(&[0, 0, 0, 1]));
 
+    // The phone's video stops but its page stays: the link ends and it is asked for a new one.
+    assert!(server.phones()[0].video);
+    let gone = std::time::Instant::now();
+    let mut chunk = [0; 4096];
+    while !seen.contains(r#""action":"reoffer""#) {
+        assert!(gone.elapsed() < Duration::from_secs(20), "never asked again");
+        server.want_video(&["cam".into()]);
+        if let Ok(n) = tokio::time::timeout(Duration::from_millis(500), events.read(&mut chunk)).await {
+            seen.push_str(&String::from_utf8_lossy(&chunk[..n.unwrap()]));
+        }
+    }
+    assert!(!server.phones()[0].video);
+
     // No longer wanted: told so, and nothing more is kept.
     server.want_video(&[]);
     until(&mut events, &mut seen, r#""action":"video","on":false"#).await;
