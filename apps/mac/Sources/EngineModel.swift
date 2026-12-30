@@ -19,6 +19,8 @@ final class EngineModel {
     private(set) var midi: MidiStatus?
     private(set) var remote: RemoteStatus?
     private(set) var cameras: [String] = []
+    /// The layer with a box on the canvas, to be moved and resized.
+    var placing: String?
     private(set) var options: Options?
     /// 1.x's few words after an action, gone again after a moment.
     private(set) var notice = "" { didSet { outputNotice?.stringValue = notice; outputNotice?.isHidden = notice.isEmpty } }
@@ -195,7 +197,7 @@ final class EngineModel {
 
     /// Drawing commands don't change anything the controls show, and reading the whole drawing
     /// back for every point would be wasted work.
-    func send(_ command: [String: Any]) {
+    func send(_ command: [String: Any], reread: Bool = true) {
         guard let engine, let data = try? JSONSerialization.data(withJSONObject: command) else { return }
         do {
             try engine.command(json: String(decoding: data, as: UTF8.self))
@@ -203,7 +205,7 @@ final class EngineModel {
         } catch {
             problem = error.localizedDescription
         }
-        if !["ink.begin", "ink.points", "ink.end"].contains(command["c"] as? String ?? "") {
+        if reread, !["ink.begin", "ink.points", "ink.end"].contains(command["c"] as? String ?? "") {
             refresh()
         }
     }
@@ -265,6 +267,25 @@ final class EngineModel {
         let id = "p" + UUID().uuidString.prefix(8)
         // Placed in the middle at half size; "contain" keeps its shape inside that box.
         add(["id": id, "name": picture.name, "type": "image", "file": picture.file, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
+    }
+
+    /// Moves a layer's box. While a drag goes on the show isn't read again.
+    func place(_ id: String, _ box: CGRect, done: Bool) {
+        send(["c": "layer.update", "id": id, "rect": ["x": box.minX, "y": box.minY, "w": box.width, "h": box.height]], reread: done)
+    }
+
+    /// The camera in a small box over everything but the drawing.
+    func addCameraBox() {
+        let name = cameraName
+        guard !name.isEmpty else {
+            problem = "No camera was found."
+            return
+        }
+        if !show.sources.contains(where: { $0.id == "cam" }) {
+            send(["c": "source.add", "source": ["id": "cam", "name": "Camera", "kind": "camera", "device": name]])
+        }
+        add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": "Camera box", "type": "live", "source": "cam", "fit": "cover",
+             "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
     }
 
     /// A new layer goes just under the drawing, which stays on top.

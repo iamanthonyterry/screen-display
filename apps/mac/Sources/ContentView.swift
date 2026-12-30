@@ -7,6 +7,11 @@ struct ContentView: View {
         VStack(spacing: 0) {
             Canvas(model: model)
                 .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay {
+                    if let layer = model.show.layers.first(where: { $0.id == model.placing && !$0.locked }) {
+                        Placer(model: model, layer: layer).id(layer.id)
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
                 .accessibilityLabel("Writing surface")

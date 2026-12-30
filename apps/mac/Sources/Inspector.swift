@@ -50,6 +50,29 @@ struct Inspector: View {
         .formStyle(.grouped)
     }
 
+    private func position(_ layer: ShowState.Layer) -> some View {
+        HStack {
+            Toggle("Move on canvas", isOn: Binding(get: { model.placing == layer.id }, set: { model.placing = $0 ? layer.id : nil }))
+                .toggleStyle(.button)
+                .accessibilityLabel("Move \(layer.name) on canvas")
+            Menu("Put it…") {
+                ForEach(Self.spots, id: \.0) { name, box in Button(name) { model.place(layer.id, box, done: true) } }
+            }
+            .accessibilityLabel("Put \(layer.name)")
+        }
+        .disabled(layer.locked)
+    }
+
+    private static let spots: [(String, CGRect)] = [
+        ("Full screen", CGRect(x: 0, y: 0, width: 1920, height: 1080)),
+        ("Middle", CGRect(x: 480, y: 270, width: 960, height: 540)),
+        ("Top left", CGRect(x: 48, y: 52, width: 640, height: 360)),
+        ("Top right", CGRect(x: 1232, y: 52, width: 640, height: 360)),
+        ("Bottom left", CGRect(x: 48, y: 668, width: 640, height: 360)),
+        ("Bottom right", CGRect(x: 1232, y: 668, width: 640, height: 360)),
+        ("Lower third", CGRect(x: 160, y: 780, width: 1600, height: 200)),
+    ]
+
     private func ndi(_ options: Options) -> some View {
         let base = options.ndiName.isEmpty ? "Screen Display" : options.ndiName
         return Section("NDI") {
@@ -148,6 +171,9 @@ struct Inspector: View {
                            in: 0...1) { Text("\(layer.name) opacity") }
                         .labelsHidden()
                         .disabled(layer.locked)
+                    if !["background", "ink"].contains(layer.type) {
+                        position(layer)
+                    }
                     if ["text", "clock", "timer"].contains(layer.type) {
                         // A button, since a DisclosureGroup ignores VoiceOver's press here.
                         Button(editing == layer.id ? "Done with \(layer.name)" : "Edit \(layer.name)") {
@@ -158,6 +184,7 @@ struct Inspector: View {
                 }
             }
             Button("Add picture…", systemImage: "plus") { model.addPictureLayer() }
+            Button("Add camera box", systemImage: "video") { model.addCameraBox() }
             HStack {
                 Button("Add text") { model.addWords("text") }
                 Button("Add clock") { model.addWords("clock") }

@@ -3,6 +3,10 @@ import Foundation
 /// The parts of the engine's show the interface draws, decoded from its JSON.
 struct ShowState: Decodable {
     struct Ink: Decodable { var hidden = false }
+    struct Box: Decodable {
+        var x, y, w, h: Double
+        var cg: CGRect { CGRect(x: x, y: y, width: w, height: h) }
+    }
     struct Layer: Decodable, Identifiable {
         var id: String
         var name: String
@@ -12,6 +16,7 @@ struct ShowState: Decodable {
         var file: String?
         var fit: String?
         var crop: String?
+        var rect: Box
         var opacity: Double
         var visible: Bool
         var locked: Bool

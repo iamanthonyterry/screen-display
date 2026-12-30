@@ -7,6 +7,11 @@ enum Proof {
     static func startIfAsked(_ model: EngineModel) {
         let env = ProcessInfo.processInfo.environment
         guard let seconds = env["SD_PROOF"].flatMap(Int.init), let file = env["SD_PROOF_FILE"] else { return }
+        // A box dragged near a third lands on it, and can't leave the frame or vanish.
+        let box = CGRect(x: 100, y: 100, width: 640, height: 360)
+        precondition(Placement.move(box, by: CGSize(width: 530, height: 0)).minX == 640)
+        precondition(Placement.move(box, by: CGSize(width: 9000, height: 0)).maxX == 1920)
+        precondition(Placement.resize(box, by: CGSize(width: -9000, height: -9000)).size == CGSize(width: 80, height: 45))
         Task {
             try? await Task.sleep(for: .seconds(1))
             model.useCamera(model.cameraName)
