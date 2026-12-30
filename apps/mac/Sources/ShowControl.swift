@@ -19,6 +19,7 @@ struct ShowControl: View {
                         Button("Back to \(model.backScene?.name ?? "the scene")") { model.goBack() }
                             .disabled(model.show.program != EngineModel.phoneScene || model.backScene == nil)
                         Toggle("Crop phones to fill the screen", isOn: $fill)
+                            .onChange(of: fill) { model.fillPhoneScene(fill) }
                         Toggle("Full screen on the other display", isOn: Binding(get: { model.fullScreen }, set: { model.fullScreen = $0 }))
                         if !model.message.isEmpty { Text(model.message).foregroundStyle(.red) }
                     }
@@ -63,12 +64,16 @@ struct ShowControl: View {
         }
     }
 
+    /// More have joined than can send video at once.
+    private var crowded: Bool { (model.beam?.phones.filter(\.online).count ?? 0) > 8 }
+
     private func tile(_ phone: BeamPhone, live: Bool) -> some View {
         VStack(spacing: 6) {
             // The button lies over the picture: inside a button's label the picture isn't drawn.
             ZStack {
                 Color.black
-                Text(phone.noVideo ? "No H.264 video" : "Connecting…").foregroundStyle(.gray)
+                Text(phone.noVideo ? "No H.264 video" : crowded && !phone.video ? "Click to preview" : "Connecting…")
+                    .foregroundStyle(.gray)
                 PhonePicture(model: model, phone: phone.id)
             }
             .aspectRatio(16 / 9, contentMode: .fit)
@@ -99,10 +104,13 @@ struct ShowControl: View {
 /// The output's own picture, drawn by the engine into one more window.
 private struct Program: NSViewRepresentable {
     let model: EngineModel
+    // A new number each time, so a closing window's view can't take the new one with it.
+    @MainActor private static var next: UInt32 = 1000
 
     func makeNSView(context: Context) -> NSView {
         guard let engine = model.engine else { return NSView() }
-        return MetalView(engine: engine, id: 2, takesKeys: false)
+        Self.next += 1
+        return MetalView(engine: engine, id: Self.next, takesKeys: false)
     }
 
     func updateNSView(_ view: NSView, context: Context) {}

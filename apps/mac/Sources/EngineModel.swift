@@ -90,7 +90,7 @@ final class EngineModel {
                 if remote != self.remote { self.remote = remote }
                 let beam = engine.beamStatus()
                 if beam != self.beam { self.beam = beam }
-                self.phoneVideo.keep(Set(beam.phones.filter(\.online).map(\.id)))
+                self.phoneVideo.keep(Set(beam.phones.filter(\.video).map(\.id)))
                 // A closed window doesn't always say so, so look.
                 engine.beamPreview(on: NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue.hasPrefix(ShowControl.id) == true })
                 // CoreAudio can take most of a second to answer, which would freeze the video.
@@ -466,13 +466,19 @@ final class EngineModel {
         guard let engine else { return }
         // Cutting to a phone with no picture yet would put black on the output.
         guard let picture = phoneVideo.latest[phone.id] else {
-            problem = "Still waiting for \(phone.name)'s picture"
+            engine.beamPrefer(phone: phone.id)
+            beam = engine.beamStatus()
+            problem = "Getting \(phone.name)'s picture. Click again when it shows."
             return
         }
         guard let source = phoneSource(phone) else { return }
         if !show.scenes.contains(where: { $0.id == Self.phoneScene }) {
             send(["c": "scene.new", "id": Self.phoneScene, "name": "Phone camera"])
             guard problem.isEmpty else { return }
+        }
+        // The drawing is shared between scenes, so keep it off the camera.
+        for ink in show.scenes.first(where: { $0.id == Self.phoneScene })?.layers ?? [] where ink.type == "ink" && ink.visible {
+            send(["c": "layer.update", "id": ink.id, "visible": false, "scene": Self.phoneScene])
         }
         engine.videoFrame(source: source, buffer: picture)
         send(["c": "background.set", "mode": "live", "source": source, "fit": fill ? "cover" : "contain", "scene": Self.phoneScene])
@@ -482,6 +488,12 @@ final class EngineModel {
             send(["c": "scene.go", "id": Self.phoneScene])
         }
         beam = engine.beamStatus()
+    }
+
+    /// Crops or uncrops the phone already on air.
+    func fillPhoneScene(_ fill: Bool) {
+        guard show.scenes.contains(where: { $0.id == Self.phoneScene && $0.layers.contains { $0.mode == "live" } }) else { return }
+        send(["c": "background.set", "fit": fill ? "cover" : "contain", "scene": Self.phoneScene])
     }
 
     /// The scene to go back to from a phone.

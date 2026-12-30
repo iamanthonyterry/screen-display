@@ -49,6 +49,8 @@ pub struct BeamPhone {
     pub name: String,
     pub online: bool,
     pub no_video: bool,
+    /// Its camera is coming in now.
+    pub video: bool,
     pub light: bool,
 }
 
@@ -257,7 +259,15 @@ impl Engine {
         let phones = s
             .phones
             .into_iter()
-            .map(|p| BeamPhone { id: p.id, number: p.number, name: p.name, online: p.online, no_video: p.no_video, light: p.light })
+            .map(|p| BeamPhone {
+                id: p.id,
+                number: p.number,
+                name: p.name,
+                online: p.online,
+                no_video: p.no_video,
+                video: p.video,
+                light: p.light,
+            })
             .collect();
         let look = BeamLook { color: s.look.color, pattern: s.look.pattern, screen_only: s.look.screen_only };
         BeamStatus { on: s.on, url: s.url, error: s.error, phones, look }
@@ -279,6 +289,10 @@ impl Engine {
 
     pub fn beam_preview(&self, on: bool) {
         self.0.beam_preview(on)
+    }
+
+    pub fn beam_prefer(&self, phone: String) {
+        self.0.beam_prefer(&phone)
     }
 
     /// An empty `phone` means all of them.

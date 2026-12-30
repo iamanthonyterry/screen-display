@@ -21,10 +21,14 @@ final class PhoneVideo {
         CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
     }
 
-    /// Forgets phones that are gone, so their last picture isn't shown as if it were live.
+    /// Forgets phones that aren't sending, so their last picture isn't shown as if it were live.
     func keep(_ phones: Set<String>) {
         decoders = decoders.filter { phones.contains($0.key) }
         latest = latest.filter { phones.contains($0.key) }
+        // A tile whose phone stopped sending goes blank rather than holding an old picture.
+        for case let view as NSView in previews.keyEnumerator() where !phones.contains(previews.object(forKey: view) as String? ?? "") {
+            view.layer?.contents = nil
+        }
     }
 
     /// Call once a frame.

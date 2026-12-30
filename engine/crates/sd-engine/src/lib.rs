@@ -69,6 +69,8 @@ pub struct Engine {
     videos: Videos,
     beam: beam::Beam,
     previewing: AtomicBool,
+    /// Phones the host asked to see, newest first, ahead of the other previews.
+    preferred: Mutex<Vec<String>>,
 }
 
 impl Engine {
@@ -104,6 +106,7 @@ impl Engine {
             videos,
             beam,
             previewing: AtomicBool::new(false),
+            preferred: Mutex::default(),
         };
         engine.send_ndi_setup();
         Ok(engine)
@@ -228,7 +231,9 @@ impl Engine {
         }
         // Only phones that are on the canvas, or being previewed, send video; the rest leave the Wi-Fi alone.
         let online: Vec<String> = self.beam.status().phones.into_iter().filter(|p| p.online && !p.no_video).map(|p| p.id).collect();
-        let (wanted, live) = wanted_phones(&self.hub.show().clone(), &online, self.previewing.load(Ordering::Relaxed));
+        let preview = self.previewing.load(Ordering::Relaxed);
+        let first = self.preferred.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (wanted, live) = wanted_phones(&self.hub.show().clone(), &online, preview, &first);
         self.beam.with(|s| {
             s.want_video(&wanted);
             s.sharpen(&live);
@@ -284,6 +289,14 @@ impl Engine {
     /// While on, every phone sends its camera, for the show control view.
     pub fn beam_preview(&self, on: bool) {
         self.previewing.store(on, Ordering::Relaxed);
+    }
+
+    /// Gives a phone one of the preview places, for when more have joined than can send video.
+    pub fn beam_prefer(&self, phone: &str) {
+        let mut preferred = self.preferred.lock().unwrap_or_else(|e| e.into_inner());
+        preferred.retain(|p| p != phone);
+        preferred.insert(0, phone.to_string());
+        preferred.truncate(MAX_PHONE_VIDEO);
     }
 
     pub fn beam_light(&self, phone: Option<&str>, on: bool) {
@@ -695,7 +708,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
 
 /// The phones to ask for video, most needed first, and which of them are on air. The limit drops
 /// previews before it drops a phone that is on the canvas.
-fn wanted_phones(show: &sd_core::Show, online: &[String], preview: bool) -> (Vec<String>, Vec<String>) {
+fn wanted_phones(show: &sd_core::Show, online: &[String], preview: bool, first: &[String]) -> (Vec<String>, Vec<String>) {
     let drawn = |scene: &str| -> Vec<String> {
         let phone = |id: &str| match &show.sources.iter().find(|s| s.id == id)?.kind {
             SourceKind::Phone { phone } => Some(phone.clone()),
@@ -705,7 +718,7 @@ fn wanted_phones(show: &sd_core::Show, online: &[String], preview: bool) -> (Vec
     };
     let live = drawn(&show.program);
     let mut wanted = Vec::new();
-    let previews = online.iter().filter(|_| preview).cloned();
+    let previews = first.iter().chain(online).filter(|_| preview).cloned();
     for phone in live.iter().cloned().chain(show.scenes.iter().flat_map(|s| drawn(&s.id))).chain(previews) {
         // A saved box for a phone that has gone mustn't take a place from one that is here.
         if online.contains(&phone) && !wanted.contains(&phone) {
@@ -731,11 +744,14 @@ mod phone_tests {
         }
         let mut online: Vec<String> = (0..20).map(|n| format!("phone{n}")).collect();
         online.push("zed".into());
-        let (wanted, on_air) = wanted_phones(&show, &online, true);
+        let (wanted, on_air) = wanted_phones(&show, &online, true, &[]);
         assert_eq!((wanted.len(), wanted[0].as_str()), (MAX_PHONE_VIDEO, "zed"));
         assert_eq!(on_air, ["zed"]);
+        // A phone past the limit gets a place when asked for, behind the one on air.
+        assert!(!wanted.contains(&"phone19".to_string()));
+        assert_eq!(wanted_phones(&show, &online, true, &["phone19".into()]).0[..2], ["zed", "phone19"]);
         // Once it has gone, its saved box holds no place.
         online.pop();
-        assert!(!wanted_phones(&show, &online, true).0.contains(&"zed".to_string()));
+        assert!(!wanted_phones(&show, &online, true, &[]).0.contains(&"zed".to_string()));
     }
 }
