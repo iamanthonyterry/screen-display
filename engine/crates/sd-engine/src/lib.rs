@@ -44,6 +44,7 @@ enum Msg {
     Attach { id: u32, layer: usize, width: u32, height: u32 },
     Resize { id: u32, width: u32, height: u32 },
     Detach { id: u32, done: SyncSender<()> },
+    Watch { id: u32, scene: String },
     Syphon(bool),
     Ndi(bool),
     NdiSetup { name: String, clean: bool },
@@ -115,6 +116,11 @@ impl Engine {
     /// `layer` must point to a `CAMetalLayer` that stays alive until [`Engine::detach`] returns.
     pub unsafe fn attach(&self, id: u32, layer: usize, width: u32, height: u32) {
         let _ = self.tx.send(Msg::Attach { id, layer, width, height });
+    }
+
+    /// Window `id` shows this scene, on screen or not, a few times a second: a multiview tile.
+    pub fn watch(&self, id: u32, scene: &str) {
+        let _ = self.tx.send(Msg::Watch { id, scene: scene.to_string() });
     }
 
     pub fn resize(&self, id: u32, width: u32, height: u32) {
@@ -258,15 +264,29 @@ fn pictures(show: &Show) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The cameras the screen needs, as (source id, device); no device for the test pattern. A fade
-/// still draws the scene it is leaving.
-fn wanted_cameras(show: &Show) -> HashMap<String, Option<String>> {
+/// The NDI sources on the network, after two seconds of looking. Empty without the NDI runtime.
+pub fn ndi_sources() -> Vec<String> {
+    sd_ndi::Ndi::get().map(|n| n.sources(Duration::from_secs(2))).unwrap_or_default()
+}
+
+/// Where a live picture comes from.
+#[derive(Clone, PartialEq)]
+enum Feed {
+    /// A camera by name, or the test pattern.
+    Camera(Option<String>),
+    Ndi(String),
+}
+
+/// The cameras and NDI sources on screen, by source id. A fade still draws the scene it is
+/// leaving, and a multiview tile draws a scene that isn't on air.
+fn wanted_cameras<'a>(show: &'a Show, watched: impl Iterator<Item = &'a String>) -> HashMap<String, Feed> {
     let scenes = [Some(&show.program), show.take.as_ref().map(|t| &t.from)];
-    let used = scenes.into_iter().flatten().flat_map(|scene| show.sources_in(scene));
+    let used = scenes.into_iter().flatten().chain(watched).flat_map(|scene| show.sources_in(scene));
     used.filter_map(|id| match &show.source(id)?.kind {
-        SourceKind::Camera { device } => Some((id.to_string(), Some(device.clone()))),
-        SourceKind::TestPattern => Some((id.to_string(), None)),
-        _ => None,
+        SourceKind::Camera { device } => Some((id.to_string(), Feed::Camera(Some(device.clone())))),
+        SourceKind::TestPattern => Some((id.to_string(), Feed::Camera(None))),
+        SourceKind::Ndi { source } => Some((id.to_string(), Feed::Ndi(source.clone()))),
+        SourceKind::Video { .. } => None,
     })
     .collect()
 }
@@ -274,30 +294,49 @@ fn wanted_cameras(show: &Show) -> HashMap<String, Option<String>> {
 /// The newest frame of each video the app is playing.
 type Videos = Arc<Mutex<HashMap<String, LatestFrame>>>;
 
-type Opening = Receiver<Result<sd_media::LiveSource, String>>;
+type Opening = Receiver<Result<Live, String>>;
 
-/// One camera. It can take seconds to open (or wait on a permission question), so it opens on a
-/// thread of its own.
+enum Live {
+    Camera(sd_media::LiveSource),
+    Ndi(sd_ndi::Receiver),
+}
+
+impl Live {
+    fn frames(&self) -> Option<(u64, VideoFrame)> {
+        match self {
+            Live::Camera(s) => s.frames().get(),
+            Live::Ndi(r) => r.frames().get(),
+        }
+    }
+}
+
+/// One camera or NDI source. It can take seconds to open (or wait on a permission question), so
+/// it opens on a thread of its own.
 struct Camera {
-    device: Option<String>,
-    source: Option<sd_media::LiveSource>,
+    from: Feed,
+    source: Option<Live>,
     opening: Option<Opening>,
     error: String,
     seen: u64,
 }
 
 impl Camera {
-    fn open(device: Option<String>) -> Self {
+    fn open(from: Feed) -> Self {
         let (tx, rx) = channel();
-        let wanted = device.clone();
+        let wanted = from.clone();
         std::thread::spawn(move || {
             let source = match wanted {
-                Some(device) => sd_media::LiveSource::camera(&device, 1280, 720, FPS),
-                None => Ok(sd_media::LiveSource::test_pattern(1280, 720, FPS)),
+                Feed::Camera(Some(device)) => {
+                    sd_media::LiveSource::camera(&device, 1280, 720, FPS).map(Live::Camera).map_err(|e| e.to_string())
+                }
+                Feed::Camera(None) => Ok(Live::Camera(sd_media::LiveSource::test_pattern(1280, 720, FPS))),
+                Feed::Ndi(name) => {
+                    sd_ndi::Ndi::get().and_then(|n| sd_ndi::Receiver::connect(n, &name, NDI_NAME)).map(Live::Ndi).map_err(|e| e.to_string())
+                }
             };
-            let _ = tx.send(source.map_err(|e| e.to_string()));
+            let _ = tx.send(source);
         });
-        Camera { device, source: None, opening: Some(rx), error: String::new(), seen: 0 }
+        Camera { from, source: None, opening: Some(rx), error: String::new(), seen: 0 }
     }
 
     /// Closing can wait up to a second on a stuck camera, so it is not done on the engine's thread.
@@ -331,6 +370,9 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut due = Instant::now();
     // What is under the drawing, read back only while a web remote is watching.
     let mut under: Option<Output> = None;
+    // Multiview: which scene each tile window shows, and the picture they are drawn with.
+    let mut watched: HashMap<u32, String> = HashMap::new();
+    let mut tile: Option<Output> = None;
     let jpegs = remote::encoder(hub.clone());
     loop {
         let mut restart_ndi = false;
@@ -342,6 +384,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                     }
                     Err(e) => other_error = e,
                 },
+                Msg::Watch { id, scene } => _ = watched.insert(id, scene),
                 Msg::Resize { id, width, height } => {
                     if let Some(w) = windows.get_mut(&id) {
                         (w.config.width, w.config.height) = (width.max(1), height.max(1));
@@ -350,6 +393,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                 }
                 Msg::Detach { id, done } => {
                     windows.remove(&id);
+                    watched.remove(&id);
                     let _ = done.send(());
                 }
                 Msg::Syphon(false) => {
@@ -424,17 +468,17 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
         }
 
         // A camera that failed is not retried until the show asks for something else.
-        let wanted = wanted_cameras(&show);
+        let wanted = wanted_cameras(&show, watched.values());
         cameras.retain(|id, camera| {
-            let keep = wanted.get(id) == Some(&camera.device);
+            let keep = wanted.get(id) == Some(&camera.from);
             if !keep {
                 c.forget_live(id);
                 camera.close();
             }
             keep
         });
-        for (id, device) in wanted {
-            let camera = cameras.entry(id).or_insert_with(|| Camera::open(device));
+        for (id, from) in wanted {
+            let camera = cameras.entry(id).or_insert_with(|| Camera::open(from));
             if let Some(result) = camera.opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
                 camera.opening = None;
                 match result {
@@ -444,7 +488,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
             }
         }
         for (id, camera) in &mut cameras {
-            if let Some((number, frame)) = camera.source.as_ref().and_then(|l| l.frames().get())
+            if let Some((number, frame)) = camera.source.as_ref().and_then(|l| l.frames())
                 && number != camera.seen
             {
                 camera.seen = number;
@@ -496,9 +540,22 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
         } else if under.take().is_some() || !sd_net::has_picture(&show) {
             hub.put_picture(None);
         }
-        for w in windows.values() {
+        for (_, w) in windows.iter().filter(|(id, _)| !watched.contains_key(id)) {
             if !present(&gpu, w, &program) {
                 s.missed_presents += 1;
+            }
+        }
+        // One tile a frame, in turn, so the outputs don't wait for a row of them.
+        let mut tiles: Vec<_> = watched.iter().filter_map(|(id, scene)| Some((windows.get(id)?, scene, *id))).collect();
+        tiles.sort_by_key(|t| t.2);
+        if !tiles.is_empty() {
+            let (w, scene, _) = tiles[s.frames as usize % tiles.len()];
+            if show.scene(scene).is_some() {
+                let mut other = show.clone();
+                (other.program, other.take) = (scene.clone(), None);
+                let out = tile.get_or_insert_with(|| c.output(PixelFormat::Rgba));
+                c.render(&other, out, false);
+                present(&gpu, w, out);
             }
         }
         s.error = [

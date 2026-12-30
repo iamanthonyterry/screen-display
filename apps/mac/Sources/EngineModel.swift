@@ -13,6 +13,8 @@ final class EngineModel {
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
     @ObservationIgnored private(set) lazy var videos = VideoPlayers(folder: folder.appending(path: "media"))
+    private(set) var ndiSources: [String] = []
+    private(set) var lookingForNdi = false
     private(set) var soundOutputs = VideoPlayers.soundOutputs()
     /// Where video sound goes; empty is the Mac's own choice.
     var soundOutput = UserDefaults.standard.string(forKey: "soundOutput") ?? "" {
@@ -307,6 +309,35 @@ final class EngineModel {
     func addVideoLayer() {
         guard let video = importVideo() else { return }
         add(["id": video.id, "name": video.name, "type": "live", "source": video.id, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
+    }
+
+    func findNdi() {
+        guard let engine, !lookingForNdi else { return }
+        lookingForNdi = true
+        Task {
+            let found = await Task.detached { engine.ndiSources() }.value
+            ndiSources = found
+            lookingForNdi = false
+        }
+    }
+
+    /// The show's source for an NDI name, adding one if there is none.
+    private func ndiSource(_ name: String) -> String? {
+        if let have = show.sources.first(where: { $0.source == name }) { return have.id }
+        let id = "n" + String(UUID().uuidString.prefix(8))
+        send(["c": "source.add", "source": ["id": id, "name": name, "kind": "ndi", "source": name]])
+        return problem.isEmpty ? id : nil
+    }
+
+    func useNdi(_ name: String) {
+        guard let id = ndiSource(name) else { return }
+        send(["c": "background.set", "mode": "live", "source": id, "fit": show.background?.fit ?? "cover"])
+    }
+
+    func addNdiBox(_ name: String) {
+        guard let source = ndiSource(name) else { return }
+        add(["id": "d" + String(UUID().uuidString.prefix(8)), "name": name, "type": "live", "source": source,
+             "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
     }
 
     func choosePictureBackground() {

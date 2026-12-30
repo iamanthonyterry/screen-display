@@ -122,6 +122,16 @@ impl Engine {
         }
     }
 
+    /// Window `id` shows this scene a few times a second: a multiview tile.
+    pub fn watch(&self, id: u32, scene: String) {
+        self.0.watch(id, &scene)
+    }
+
+    /// The NDI sources on the network. Takes two seconds, so call it off the main thread.
+    pub fn ndi_sources(&self) -> Vec<String> {
+        sd_engine::ndi_sources()
+    }
+
     pub fn set_syphon(&self, on: bool) {
         self.0.set_syphon(on)
     }

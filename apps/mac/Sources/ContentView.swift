@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var model: EngineModel
+    @AppStorage("multiview") private var multiview = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +26,7 @@ struct ContentView: View {
                 .onChange(of: model.notice) { _, text in
                     if !text.isEmpty { AccessibilityNotification.Announcement(text).post() }
                 }
+            if multiview { Multiview(model: model).frame(height: 148) }
             if !model.message.isEmpty {
                 Text(model.message).foregroundStyle(.red).padding(4)
             }

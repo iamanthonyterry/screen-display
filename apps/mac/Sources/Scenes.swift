@@ -5,6 +5,7 @@ struct Scenes: View {
     let model: EngineModel
     @AppStorage("fade") private var fade = 500
     @State private var name = ""
+    @AppStorage("multiview") private var multiview = false
 
     var body: some View {
         Section("Scenes") {
@@ -29,6 +30,7 @@ struct Scenes: View {
                 Text("Fade").tag(500)
                 Text("Slow fade").tag(1500)
             }
+            Toggle("Show multiview", isOn: $multiview)
             HStack {
                 Button("New scene") { add(from: nil) }
                 Button("Copy this scene") { add(from: model.show.program) }

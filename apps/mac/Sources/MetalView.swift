@@ -9,8 +9,10 @@ final class MetalView: NSView {
     private var attached = false
     var onStroke: (([String: Any]) -> Void)?
     private var taps = TripleTap()
+    private let takesKeys: Bool
 
-    init(engine: Engine, id: UInt32) {
+    init(engine: Engine, id: UInt32, takesKeys: Bool = true) {
+        self.takesKeys = takesKeys
         self.engine = engine
         self.id = id
         super.init(frame: .zero)
@@ -29,10 +31,11 @@ final class MetalView: NSView {
     }
 
     // The canvas holds the keyboard, or a text field in the controls would swallow 1.x's shortcuts.
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { takesKeys }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        guard takesKeys else { return }
         // After SwiftUI has chosen a field of its own.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

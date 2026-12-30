@@ -27,6 +27,7 @@ struct Inspector: View {
                 .disabled(model.show.areaWidth == "full")
             }
             layers
+            network
             video
             midi
             remote
@@ -50,6 +51,19 @@ struct Inspector: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var network: some View {
+        Section("NDI on the network") {
+            Button(model.lookingForNdi ? "Looking…" : "Look for sources") { model.findNdi() }
+                .disabled(model.lookingForNdi)
+            ForEach(model.ndiSources, id: \.self) { name in
+                LabeledContent(name) {
+                    Button("Background") { model.useNdi(name) }.accessibilityLabel("Use \(name) as the background")
+                    Button("Box") { model.addNdiBox(name) }.accessibilityLabel("Add \(name) in a box")
+                }
+            }
+        }
     }
 
     private var video: some View {
@@ -120,7 +134,8 @@ struct Inspector: View {
     private var background: some View {
         let bg = model.show.background
         let video = model.show.playing[bg?.source ?? ""] != nil
-        let mode = bg?.mode == "live" ? (video ? "video" : "camera") : bg?.mode ?? "blank"
+        let ndi = model.show.sources.first { $0.id == bg?.source }?.kind == "ndi"
+        let mode = bg?.mode == "live" ? (video ? "video" : ndi ? "ndi" : "camera") : bg?.mode ?? "blank"
         return Section("Background") {
             Picker("Show", selection: Binding(get: { mode }, set: { next in
                 switch next {
@@ -134,6 +149,7 @@ struct Inspector: View {
                 Text("Picture").tag("image")
                 Text("Camera").tag("camera")
                 Text("Video").tag("video")
+                if mode == "ndi" { Text("NDI").tag("ndi") }
             }
             if mode == "blank" {
                 ColorPicker("Color", selection: Binding(get: { Color(hex: bg?.color ?? "#000000") }, set: { model.useColor($0.hex) }),
@@ -143,6 +159,8 @@ struct Inspector: View {
                     Picker("Camera", selection: Binding(get: { model.cameraName }, set: { model.useCamera($0) })) {
                         ForEach(model.cameras, id: \.self) { Text($0).tag($0) }
                     }
+                } else if mode == "ndi" {
+                    LabeledContent("Source", value: model.show.sources.first { $0.id == bg?.source }?.name ?? "")
                 } else if mode == "video" {
                     Button("Choose video…") { model.chooseVideoBackground() }
                 } else {

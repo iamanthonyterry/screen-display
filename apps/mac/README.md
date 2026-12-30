@@ -5,7 +5,7 @@
 
 Needs Xcode, XcodeGen and Rust. Syphon needs its framework: `pnpm install --frozen-lockfile --ignore-scripts`
 then `pnpm run setup` in the repository root fetch it, or point `SYPHON_FRAMEWORK` at a copy; without it the app builds and Syphon says it is missing. A first slice: a writing surface over black or the camera, pens,
-picture, text, clock, timer and camera-box layers placed by dragging on the canvas, a layer list, scenes changed by cut or fade, looping videos with sound on a chosen device, full-screen output on a chosen display, NDI (your own source names, and an optional clean feed without the drawing), Syphon, MIDI, on-screen notices, 1.x's single-key shortcuts
+picture, text, clock, timer and camera-box layers placed by dragging on the canvas, a layer list, scenes changed by cut or fade, looping videos with sound on a chosen device, NDI sources as backgrounds or boxes, a multiview of the scenes, full-screen output on a chosen display, NDI (your own source names, and an optional clean feed without the drawing), Syphon, MIDI, on-screen notices, 1.x's single-key shortcuts
 and triple-tap clear, and 1.x's web remote for drawing from a phone or iPad, with the camera and pictures under the drawing
 (sent as JPEG frames; 10 Mbit/s a device on the moving test pattern, and a real camera will need more). It saves to `screen-display-engine-dev` in Application Support, not the
 released app's folder, and is signed for this computer only.
