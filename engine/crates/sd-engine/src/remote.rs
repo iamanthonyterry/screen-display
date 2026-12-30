@@ -61,7 +61,7 @@ pub struct Status {
 /// The page's tools, by 1.x's ids.
 const TOOLS: [&str; 8] = ["custom", "size", "undo", "clear", "hide", "penOnly", "fullscreen", "hideBar"];
 
-/// What can be set up about notices and the web remote.
+/// What can be set up about notices, NDI and the web remote.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     /// Whether the app shows its on-screen notices.
@@ -70,6 +70,8 @@ pub struct Options {
     pub notes_side: String,
     pub web_pens: Vec<usize>,
     pub web_tools: Vec<String>,
+    pub ndi_name: String,
+    pub ndi_clean: bool,
 }
 
 #[derive(Default)]
@@ -138,6 +140,8 @@ impl Remote {
         let s = lock(&self.map.settings);
         Options {
             notify: s.notify,
+            ndi_name: s.ndi_name.clone(),
+            ndi_clean: s.ndi_clean,
             port: s.remote_port,
             notes_side: s.notes_side.clone(),
             web_pens: s.web_pens.clone().unwrap_or_else(|| (0..PENS.len()).collect()),
@@ -151,6 +155,8 @@ impl Remote {
         let port = if next.port >= 1024 { next.port } else { before };
         self.map.change(|s| {
             s.notify = next.notify;
+            s.ndi_name = next.ndi_name.chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string();
+            s.ndi_clean = next.ndi_clean;
             s.remote_port = port;
             if ["left", "right", "top", "bottom"].contains(&next.notes_side.as_str()) {
                 s.notes_side = next.notes_side;

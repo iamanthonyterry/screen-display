@@ -75,3 +75,18 @@ fn a_new_port_moves_the_web_remote_and_bad_settings_are_ignored() {
     engine.stop().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn ndi_names_are_cleaned_and_kept() {
+    let dir = std::env::temp_dir().join(format!("sd-engine-ndi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let engine = sd_engine::Engine::start(dir.clone()).unwrap();
+    let mut options = engine.options();
+    (options.ndi_name, options.ndi_clean) = ("  Main\nHall ".into(), true);
+    engine.set_options(options);
+    engine.stop().unwrap();
+    drop(engine);
+    let again = sd_engine::Engine::start(dir.clone()).unwrap().options();
+    assert_eq!((again.ndi_name.as_str(), again.ndi_clean), ("MainHall", true));
+    std::fs::remove_dir_all(dir).unwrap();
+}

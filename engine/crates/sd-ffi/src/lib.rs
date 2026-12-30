@@ -64,6 +64,8 @@ pub struct Options {
     pub notes_side: String,
     pub web_pens: Vec<u32>,
     pub web_tools: Vec<String>,
+    pub ndi_name: String,
+    pub ndi_clean: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -156,7 +158,15 @@ impl Engine {
     pub fn options(&self) -> Options {
         let o = self.0.options();
         let web_pens = o.web_pens.into_iter().map(|p| p as u32).collect();
-        Options { notify: o.notify, port: o.port, notes_side: o.notes_side, web_pens, web_tools: o.web_tools }
+        Options {
+            notify: o.notify,
+            port: o.port,
+            notes_side: o.notes_side,
+            web_pens,
+            web_tools: o.web_tools,
+            ndi_name: o.ndi_name,
+            ndi_clean: o.ndi_clean,
+        }
     }
 
     pub fn set_options(&self, options: Options) {
@@ -168,6 +178,8 @@ impl Engine {
             notes_side: o.notes_side,
             web_pens,
             web_tools: o.web_tools,
+            ndi_name: o.ndi_name,
+            ndi_clean: o.ndi_clean,
         })
     }
 

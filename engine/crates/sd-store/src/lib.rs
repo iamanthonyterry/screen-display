@@ -66,6 +66,10 @@ pub struct Settings {
     /// Canopy pairing key, empty until one is made.
     pub control_key: String,
     pub ndi_size: String,
+    /// What the NDI source names start with; empty for "Screen Display".
+    pub ndi_name: String,
+    /// Whether a second NDI source carries the picture without the drawing.
+    pub ndi_clean: bool,
     pub remote_on: bool,
     pub remote_port: u16,
     pub remote_pin: Option<PinHash>,
@@ -86,6 +90,8 @@ impl Default for Settings {
             control_port: 8791,
             control_key: String::new(),
             ndi_size: "1080".into(),
+            ndi_name: String::new(),
+            ndi_clean: false,
             remote_on: false,
             remote_port: 8787,
             remote_pin: None,

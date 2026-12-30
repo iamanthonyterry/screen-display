@@ -21,7 +21,8 @@ const HEIGHT: u32 = 1080;
 const FPS: u32 = 30;
 /// Where pictures used by the show are kept, inside the data folder.
 pub const IMAGES: &str = "images";
-const NDI_NAME: &str = "Screen Display Program";
+/// What the NDI source names start with when none is set.
+const NDI_NAME: &str = "Screen Display";
 const SYPHON_NAME: &str = "Screen Display Program";
 
 #[derive(Clone, Debug, Default)]
@@ -45,6 +46,7 @@ enum Msg {
     Detach { id: u32, done: SyncSender<()> },
     Syphon(bool),
     Ndi(bool),
+    NdiSetup { name: String, clean: bool },
     Stop,
 }
 
@@ -75,7 +77,9 @@ impl Engine {
         let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
-        Ok(Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote })
+        let engine = Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote };
+        engine.send_ndi_setup();
+        Ok(engine)
     }
 
     /// A command as JSON, in the protocol 1 shape: `{"c":"pen.set","pen":2}`.
@@ -150,6 +154,12 @@ impl Engine {
 
     pub fn set_options(&self, options: remote::Options) {
         self.remote.set_options(options);
+        self.send_ndi_setup();
+    }
+
+    fn send_ndi_setup(&self) {
+        let o = self.remote.options();
+        let _ = self.tx.send(Msg::NdiSetup { name: o.ndi_name, clean: o.ndi_clean });
     }
 
     pub fn remote_status(&self) -> remote::Status {
@@ -249,7 +259,9 @@ type Opening = Receiver<Result<sd_media::LiveSource, String>>;
 fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path) {
     let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
     let mut program = c.output(PixelFormat::None);
-    let mut ndi: Option<(sd_ndi::Sender, Output)> = None;
+    // One sender for Program and, if asked for, one for the clean feed (true).
+    let mut ndi: Vec<(sd_ndi::Sender, Output, bool)> = Vec::new();
+    let (mut ndi_on, mut ndi_setup) = (false, (String::new(), false));
     let mut syphon: Option<sd_share::Server> = None;
     // The camera follows the show: it is open while the scene on air uses it.
     let mut wanted: Option<(String, Option<String>)> = None;
@@ -274,6 +286,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut under: Option<Output> = None;
     let jpegs = remote::encoder(hub.clone());
     loop {
+        let mut restart_ndi = false;
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 Msg::Attach { id, layer, width, height } => match open_window(&gpu, layer, width, height) {
@@ -304,19 +317,37 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                     Err(e) => syphon_error = e,
                 },
                 Msg::Syphon(true) => {}
-                Msg::Ndi(false) => {
-                    ndi = None;
-                    ndi_error.clear();
+                Msg::Ndi(on) if on != ndi_on || (on && ndi.is_empty()) => {
+                    ndi_on = on;
+                    restart_ndi = true;
                 }
-                Msg::Ndi(true) if ndi.is_none() => match sd_ndi::Ndi::get().and_then(|n| sd_ndi::Sender::new(n, NDI_NAME)) {
-                    Ok(sender) => {
-                        ndi = Some((sender, c.output(PixelFormat::Uyvy)));
-                        ndi_error.clear();
+                Msg::Ndi(_) => {}
+                Msg::NdiSetup { name, clean } => {
+                    if ndi_setup != (name.clone(), clean) {
+                        ndi_setup = (name, clean);
+                        restart_ndi = true;
                     }
-                    Err(e) => ndi_error = e.to_string(),
-                },
-                Msg::Ndi(true) => {}
+                }
                 Msg::Stop => return,
+            }
+        }
+
+        if restart_ndi {
+            // The old sources go first: a name can't be taken twice.
+            ndi.clear();
+            ndi_error.clear();
+            if ndi_on {
+                let base = if ndi_setup.0.is_empty() { NDI_NAME } else { &ndi_setup.0 };
+                for (suffix, clean) in [("Program", false), ("Clean", true)] {
+                    if clean && !ndi_setup.1 {
+                        continue;
+                    }
+                    let name = format!("{base} {suffix}");
+                    match sd_ndi::Ndi::get().and_then(|n| sd_ndi::Sender::new(n, &name)) {
+                        Ok(sender) => ndi.push((sender, c.output(PixelFormat::Uyvy), clean)),
+                        Err(e) => ndi_error = e.to_string(),
+                    }
+                }
             }
         }
 
@@ -390,8 +421,9 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
         if let Some(server) = &syphon {
             server.publish(&gpu.queue, program.texture());
         }
-        if let Some((sender, out)) = &mut ndi {
-            c.render(&show, out, false);
+        let (mut sent, mut dropped) = (0, 0);
+        for (sender, out, clean) in &mut ndi {
+            c.render(&show, out, *clean);
             let _ = gpu.device.poll(sd_render::wgpu_poll());
             out.collect(|f| {
                 sender.send(sd_ndi::OutFrame {
@@ -403,7 +435,11 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                     fps: FPS,
                 });
             });
-            (s.ndi_sent, s.ndi_dropped) = (sender.sent(), sender.dropped() + out.dropped());
+            sent += sender.sent();
+            dropped += sender.dropped() + out.dropped();
+        }
+        if !ndi.is_empty() {
+            (s.ndi_sent, s.ndi_dropped) = (sent, dropped);
         }
         if hub.picture_wanted() && sd_net::has_picture(&show) {
             let out = under.get_or_insert_with(|| c.output(PixelFormat::Rgba));

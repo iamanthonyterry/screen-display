@@ -6,6 +6,7 @@ struct Inspector: View {
     @State private var showNotes = false
     @State private var showPage = false
     @State private var newPin = ""
+    @State private var ndiName = ""
 
     var body: some View {
         Form {
@@ -32,6 +33,9 @@ struct Inspector: View {
                     Toggle("Show notification text", isOn: Binding(get: { options.notify }, set: { on in model.setOptions { $0.notify = on } }))
                 }
             }
+            if let options = model.options {
+                ndi(options)
+            }
             Section("Output") {
                 Picker("Screen", selection: Binding(get: { model.outputScreen }, set: { model.outputScreen = $0 })) {
                     Text("Last display").tag("")
@@ -43,6 +47,25 @@ struct Inspector: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func ndi(_ options: Options) -> some View {
+        let base = options.ndiName.isEmpty ? "Screen Display" : options.ndiName
+        return Section("NDI") {
+            HStack {
+                TextField("Name", text: $ndiName, prompt: Text(base)).onSubmit(setNdiName)
+                Button("Set", action: setNdiName).accessibilityLabel("Set NDI name")
+            }
+            Toggle("Clean feed without the drawing", isOn: Binding(get: { options.ndiClean }, set: { on in model.setOptions { $0.ndiClean = on } }))
+            LabeledContent("Sources", value: options.ndiClean ? "\(base) Program, \(base) Clean" : "\(base) Program")
+        }
+        .onAppear { ndiName = options.ndiName }
+    }
+
+    /// Empty goes back to "Screen Display".
+    private func setNdiName() {
+        model.setOptions { $0.ndiName = ndiName }
+        ndiName = model.options?.ndiName ?? ""
     }
 
     private func command(_ name: String, _ key: String, _ value: String) -> Binding<String> {
