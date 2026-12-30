@@ -112,7 +112,14 @@ impl Drop for LiveSource {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            // A camera that stops sending leaves its thread waiting for good, so don't wait with it.
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while !t.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
         }
     }
 }
@@ -178,5 +185,18 @@ mod tests {
         if list.is_empty() {
             assert!(LiveSource::camera("", 1280, 720, 30).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_stuck_source_returns() {
+        let src = LiveSource::spawn(String::new(), "stuck", |_, _| std::thread::sleep(Duration::from_secs(60)));
+        let start = Instant::now();
+        drop(src);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

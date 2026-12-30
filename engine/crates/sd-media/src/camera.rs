@@ -9,7 +9,8 @@ use sd_core::{PixelLayout, VideoFrame};
 
 use crate::{CameraInfo, LiveSource, MediaError};
 
-fn ensure_permission() {
+/// Without access macOS opens the camera and then never delivers a frame.
+fn ensure_permission() -> bool {
     #[cfg(target_os = "macos")]
     {
         if !nokhwa::nokhwa_check() {
@@ -17,9 +18,10 @@ fn ensure_permission() {
             nokhwa::nokhwa_initialize(move |ok| {
                 let _ = tx.send(ok);
             });
-            let _ = rx.recv_timeout(std::time::Duration::from_secs(30));
+            return rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap_or(false);
         }
     }
+    true
 }
 
 pub fn list() -> Vec<CameraInfo> {
@@ -52,13 +54,27 @@ fn pick(device: &str) -> Result<CameraIndex, MediaError> {
 }
 
 pub fn open(device: &str, width: u32, height: u32, fps: u32) -> Result<LiveSource, MediaError> {
+    if !ensure_permission() {
+        return Err(MediaError::Camera("no permission to use the camera (System Settings, Privacy & Security, Camera)".into()));
+    }
     let index = pick(device)?;
-    let want = CameraFormat::new(Resolution::new(width, height), FrameFormat::MJPEG, fps);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<String, MediaError>>();
     let src = LiveSource::spawn(String::new(), "camera", move |frames, stop| {
         // The camera is opened on its own thread: its handles aren't meant to move between threads.
-        let request = RequestedFormat::new::<RgbAFormat>(RequestedFormatType::Closest(want));
-        let mut cam = match nokhwa::Camera::new(index, request).and_then(|mut c| c.open_stream().map(|_| c)) {
+        // Mac cameras mostly offer only uncompressed formats, so try each before giving up.
+        let open = |request| {
+            let format = RequestedFormat::new::<RgbAFormat>(request);
+            nokhwa::Camera::new(index.clone(), format).and_then(|mut c| c.open_stream().map(|_| c))
+        };
+        let closest = |f| RequestedFormatType::Closest(CameraFormat::new(Resolution::new(width, height), f, fps));
+        let mut opened = open(closest(FrameFormat::MJPEG));
+        for request in [closest(FrameFormat::NV12), closest(FrameFormat::YUYV), RequestedFormatType::None] {
+            if opened.is_ok() {
+                break;
+            }
+            opened = open(request);
+        }
+        let mut cam = match opened {
             Ok(c) => c,
             Err(e) => {
                 let _ = ready_tx.send(Err(MediaError::Camera(e.to_string())));

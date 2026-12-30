@@ -402,14 +402,6 @@ fn bench(args: &[String]) -> Result<(), String> {
         report["live"] =
             json!({ "framesDrawn": live_uploaded, "ageMs": { "p50": pct(&live_age_ms, 0.5), "p99": pct(&live_age_ms, 0.99) } });
     }
-    if !senders.is_empty() {
-        // Let the sender threads finish their last frame before counting.
-        std::thread::sleep(Duration::from_millis(200));
-        for (i, s) in senders.iter().enumerate() {
-            println!("NDI out {}: sent {}, dropped because the sender was busy {}", i + 1, s.sent(), s.dropped());
-            report["outputs"][i]["ndi"] = json!({ "sent": s.sent(), "dropped": s.dropped() });
-        }
-    }
     println!("\nFrames: {total}, late ticks: {late}, skipped because the GPU was behind: {skipped}");
     println!("Work per frame (CPU side): p50 {:.2} ms, p99 {:.2} ms", pct(&encode_ms, 0.5), pct(&encode_ms, 0.99));
     for (i, out) in outs.iter().enumerate() {
@@ -428,6 +420,14 @@ fn bench(args: &[String]) -> Result<(), String> {
             "name": name, "received": received[i], "dropped": out.dropped(),
             "latencyMs": { "p50": pct(l, 0.5), "p99": pct(l, 0.99), "max": l.last().copied().unwrap_or(0.0) },
         }));
+    }
+    if !senders.is_empty() {
+        // Let the sender threads finish their last frame before counting.
+        std::thread::sleep(Duration::from_millis(200));
+        for (i, s) in senders.iter().enumerate() {
+            println!("NDI out {}: sent {}, dropped because the sender was busy {}", i + 1, s.sent(), s.dropped());
+            report["outputs"][i]["ndi"] = json!({ "sent": s.sent(), "dropped": s.dropped() });
+        }
     }
     if let Some(path) = opts.get("report") {
         std::fs::write(path, serde_json::to_string_pretty(&report).unwrap()).map_err(|e| format!("{path}: {e}"))?;
