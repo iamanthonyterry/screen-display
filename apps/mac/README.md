@@ -9,4 +9,4 @@ released app's folder, and is signed for this computer only.
 
 Unattended check (turns on camera, NDI and full screen, then quits):
 
-    open -n -W --env SD_PROOF=60 --env SD_PROOF_FILE=/tmp/proof.txt build/Build/Products/Release/ScreenDisplay.app
+    open -n -W --env SD_DATA=/tmp/sd-proof --env SD_PROOF=60 --env SD_PROOF_FILE=/tmp/proof.txt build/Build/Products/Release/ScreenDisplay.app

@@ -11,8 +11,8 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
                 .accessibilityLabel("Writing surface")
-            if !model.problem.isEmpty {
-                Text(model.problem).foregroundStyle(.red).padding(4)
+            if !model.message.isEmpty {
+                Text(model.message).foregroundStyle(.red).padding(4)
             }
         }
         .inspector(isPresented: $inspector) {

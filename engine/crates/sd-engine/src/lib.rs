@@ -191,6 +191,10 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let (picture_tx, picture_rx) = channel();
     let mut asked: HashSet<String> = HashSet::new();
     let mut windows: HashMap<u32, Window> = HashMap::new();
+    // Reported only while they still apply: the camera or picture they are about is in use.
+    let mut camera_error = String::new();
+    let mut bad_pictures: HashMap<String, String> = HashMap::new();
+    let mut other_error = String::new();
     let mut s = Stats::default();
     let period = Duration::from_secs(1) / FPS;
     let mut due = Instant::now();
@@ -202,7 +206,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                     Ok(w) => {
                         windows.insert(id, w);
                     }
-                    Err(e) => s.error = e,
+                    Err(e) => other_error = e,
                 },
                 Msg::Resize { id, width, height } => {
                     if let Some(w) = windows.get_mut(&id) {
@@ -217,7 +221,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                 Msg::Ndi(false) => ndi = None,
                 Msg::Ndi(true) if ndi.is_none() => match sd_ndi::Ndi::get().and_then(|n| sd_ndi::Sender::new(n, NDI_NAME)) {
                     Ok(sender) => ndi = Some((sender, c.output(PixelFormat::Uyvy))),
-                    Err(e) => s.error = e.to_string(),
+                    Err(e) => other_error = e.to_string(),
                 },
                 Msg::Ndi(true) => {}
                 Msg::Stop => return,
@@ -244,8 +248,8 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
         while let Ok((file, result)) = picture_rx.try_recv() {
             match result {
                 Ok(picture) if c.load_image(&file, &picture) => {}
-                Ok(_) => s.error = format!("{file} is too large to draw"),
-                Err(e) => s.error = format!("{file} could not be read: {e}"),
+                Ok(_) => _ = bad_pictures.insert(file.clone(), format!("{file} is too large to draw")),
+                Err(e) => _ = bad_pictures.insert(file.clone(), format!("{file} could not be read: {e}")),
             }
         }
 
@@ -256,7 +260,12 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                 c.forget_live(id);
             }
             wanted = now_wanted;
-            (camera, seen) = (None, 0);
+            // Closing can wait up to a second on a stuck camera, so it is not done here.
+            if let Some(old) = camera.take() {
+                std::thread::spawn(move || drop(old));
+            }
+            seen = 0;
+            camera_error.clear();
             opening = wanted.clone().map(|(_, device)| {
                 let (tx, rx) = channel();
                 std::thread::spawn(move || {
@@ -269,7 +278,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
             opening = None;
             match result {
                 Ok(source) => camera = Some(source),
-                Err(e) => s.error = e,
+                Err(e) => camera_error = e,
             }
         }
         if let Some((number, frame)) = camera.as_ref().and_then(|l| l.frames().get())
@@ -302,6 +311,11 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                 s.missed_presents += 1;
             }
         }
+        s.error = [camera_error.as_str(), pictures(&show).find_map(|f| bad_pictures.get(f)).map_or("", String::as_str), &other_error]
+            .into_iter()
+            .find(|e| !e.is_empty())
+            .unwrap_or_default()
+            .to_string();
         s.frames += 1;
         s.windows = windows.len() as u32;
         stats.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&s);

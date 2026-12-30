@@ -33,6 +33,15 @@ fn reads_the_pictures_the_show_names() {
     engine.command(r#"{"c":"background.set","mode":"image","file":"gone.png"}"#).unwrap();
     std::thread::sleep(Duration::from_millis(400));
     assert!(engine.stats().error.starts_with("gone.png"), "{}", engine.stats().error);
+    // Fit and Keep are sent on their own, and the error goes once nothing names the picture.
+    engine.command(r#"{"c":"background.set","fit":"crop"}"#).unwrap();
+    engine.command(r#"{"c":"background.set","crop":"left"}"#).unwrap();
+    engine.command(r##"{"c":"background.set","mode":"blank","color":"#102030"}"##).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(engine.stats().error, "");
+    // Moving a picture layer back under the drawing and forward again.
+    engine.command(r#"{"c":"layer.move","id":"pAB12CD34","index":1}"#).unwrap();
+    engine.command(r#"{"c":"layer.move","id":"pAB12CD34","index":2}"#).unwrap();
     engine.stop().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

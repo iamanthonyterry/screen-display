@@ -10,9 +10,12 @@ final class EngineModel {
 
     @ObservationIgnored private(set) var engine: Engine?
     @ObservationIgnored private var outputWindow: NSWindow?
-    @ObservationIgnored private let folder = URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
+    @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
+        ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
     private(set) var show = ShowState()
     private(set) var problem = ""
+    /// What the engine could not do (camera, picture, NDI), asked for once a second.
+    private(set) var engineProblem = ""
     private(set) var cameras: [String] = []
     private(set) var screens = NSScreen.screens.map(\.localizedName)
 
@@ -34,6 +37,12 @@ final class EngineModel {
             problem = error.localizedDescription
         }
         findCameras()
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let error = self.engine?.stats().error, error != self.engineProblem else { return }
+                self.engineProblem = error
+            }
+        }
         for name in [NSApplication.didChangeScreenParametersNotification, AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.devicesChanged() }
@@ -78,6 +87,12 @@ final class EngineModel {
     }
 
     // MARK: Background
+
+    var message: String {
+        if !problem.isEmpty { return problem }
+        if engineProblem.hasPrefix("the camera") { return engineProblem + ". To try again, choose Color, then Camera." }
+        return engineProblem
+    }
 
     func useColor(_ hex: String) {
         send(["c": "background.set", "mode": "blank", "color": hex])
