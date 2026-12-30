@@ -41,6 +41,9 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub info: wgpu::AdapterInfo,
+    /// Kept so windows can be given surfaces on the same device.
+    pub instance: wgpu::Instance,
+    pub adapter: wgpu::Adapter,
 }
 
 impl Gpu {
@@ -60,7 +63,7 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| RenderError::Device(e.to_string()))?;
-        Ok(Arc::new(Gpu { device, queue, info: adapter.get_info() }))
+        Ok(Arc::new(Gpu { device, queue, info: adapter.get_info(), instance, adapter }))
     }
 }
 

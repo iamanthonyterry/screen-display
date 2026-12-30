@@ -1,0 +1,85 @@
+//! What the native apps can do: start the engine, send it commands, read its state and give it
+//! windows to draw into. Nothing else crosses.
+
+use std::sync::Arc;
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum EngineError {
+    #[error("{0}")]
+    Failed(String),
+}
+
+#[derive(uniffi::Record)]
+pub struct Stats {
+    pub frames: u64,
+    pub late: u64,
+    pub missed_presents: u64,
+    pub windows: u32,
+    pub ndi_sent: u64,
+    pub ndi_dropped: u64,
+    pub camera_frames: u64,
+    pub error: String,
+}
+
+#[derive(uniffi::Object)]
+pub struct Engine(sd_engine::Engine);
+
+#[uniffi::export]
+impl Engine {
+    #[uniffi::constructor]
+    pub fn new(data_dir: String) -> Result<Arc<Self>, EngineError> {
+        sd_engine::Engine::start(data_dir.into()).map(|e| Arc::new(Engine(e))).map_err(EngineError::Failed)
+    }
+
+    pub fn command(&self, json: String) -> Result<(), EngineError> {
+        self.0.command(&json).map_err(EngineError::Failed)
+    }
+
+    /// The whole show as JSON, in the shape `show.json` is saved in.
+    pub fn show_json(&self) -> String {
+        serde_json::to_string(&self.0.show()).unwrap_or_default()
+    }
+
+    pub fn stats(&self) -> Stats {
+        let s = self.0.stats();
+        Stats {
+            frames: s.frames,
+            late: s.late,
+            missed_presents: s.missed_presents,
+            windows: s.windows,
+            ndi_sent: s.ndi_sent,
+            ndi_dropped: s.ndi_dropped,
+            camera_frames: s.camera_frames,
+            error: s.error,
+        }
+    }
+
+    /// `layer` is the address of a `CAMetalLayer`, which must stay alive until `detach` returns.
+    pub fn attach(&self, id: u32, layer: u64, width: u32, height: u32) {
+        // Safety: the app keeps the layer until `detach` returns, as said above.
+        unsafe { self.0.attach(id, layer as usize, width, height) }
+    }
+
+    pub fn resize(&self, id: u32, width: u32, height: u32) {
+        self.0.resize(id, width, height)
+    }
+
+    pub fn detach(&self, id: u32) {
+        self.0.detach(id)
+    }
+
+    pub fn set_camera(&self, on: bool) {
+        self.0.set_camera(on)
+    }
+
+    pub fn set_ndi(&self, on: bool) {
+        self.0.set_ndi(on)
+    }
+
+    pub fn stop(&self) -> Result<(), EngineError> {
+        self.0.stop().map_err(EngineError::Failed)
+    }
+}

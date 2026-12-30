@@ -1,0 +1,21 @@
+[package]
+name = "sd-engine"
+description = "The running engine: one thread that draws the show to windows and NDI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sd-core.workspace = true
+sd-render.workspace = true
+sd-net.workspace = true
+sd-ndi.workspace = true
+sd-media = { workspace = true, features = ["camera"] }
+sd-store.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+sd-store.workspace = true

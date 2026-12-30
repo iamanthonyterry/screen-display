@@ -1,0 +1,21 @@
+[package]
+name = "sd-ffi"
+description = "The one surface the native apps see"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+sd-engine.workspace = true
+uniffi = { workspace = true, features = ["cli"] }
+thiserror.workspace = true
+serde_json.workspace = true

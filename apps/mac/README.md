@@ -1,0 +1,12 @@
+# Screen Display for Mac (2.0, in progress)
+
+    ./build.sh
+    open build/Build/Products/Release/ScreenDisplay.app
+
+Needs Xcode, XcodeGen and Rust. A first slice: a writing surface over black or the camera, pens,
+full-screen output and NDI. It saves to `screen-display-engine-dev` in Application Support, not the
+released app's folder, and is signed for this computer only.
+
+Unattended check (turns on camera, NDI and full screen, then quits):
+
+    open -n -W --env SD_PROOF=60 --env SD_PROOF_FILE=/tmp/proof.txt build/Build/Products/Release/ScreenDisplay.app

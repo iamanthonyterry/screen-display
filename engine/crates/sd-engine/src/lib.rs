@@ -1,0 +1,282 @@
+//! The running engine. One thread owns the GPU and draws the show on air 30 times a second to the
+//! windows the app attached and to NDI. The app only sends commands and reads state, so nothing
+//! its interface does can hold a frame back.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use sd_core::{Command, Show};
+use sd_net::Hub;
+use sd_render::{Compositor, Gpu, Output, PixelFormat};
+use sd_store::Settings;
+
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
+const FPS: u32 = 30;
+const NDI_NAME: &str = "Screen Display Program";
+
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub frames: u64,
+    /// Frames that started more than a frame late.
+    pub late: u64,
+    /// Window pictures that could not be shown (hidden, covered or busy).
+    pub missed_presents: u64,
+    pub windows: u32,
+    pub ndi_sent: u64,
+    pub ndi_dropped: u64,
+    pub camera_frames: u64,
+    /// The last thing that went wrong, empty when nothing has.
+    pub error: String,
+}
+
+enum Msg {
+    Attach { id: u32, layer: usize, width: u32, height: u32 },
+    Resize { id: u32, width: u32, height: u32 },
+    Detach { id: u32, done: SyncSender<()> },
+    Camera(bool),
+    Ndi(bool),
+    Stop,
+}
+
+pub struct Engine {
+    hub: Hub,
+    tx: Sender<Msg>,
+    stats: Arc<Mutex<Stats>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+    dir: PathBuf,
+    settings: Settings,
+}
+
+impl Engine {
+    /// Loads the saved show from `dir` and starts drawing.
+    pub fn start(dir: PathBuf) -> Result<Self, String> {
+        let (settings, show) = sd_store::load(&dir).map_err(|e| e.to_string())?;
+        let hub = Hub::new(show);
+        let stats = Arc::new(Mutex::new(Stats::default()));
+        let (tx, rx) = channel();
+        let gpu = Gpu::headless().map_err(|e| e.to_string())?;
+        let thread = {
+            let (hub, stats) = (hub.clone(), stats.clone());
+            std::thread::Builder::new().name("engine".into()).spawn(move || run(gpu, hub, stats, rx)).map_err(|e| e.to_string())?
+        };
+        Ok(Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, settings })
+    }
+
+    /// A command as JSON, in the protocol 1 shape: `{"c":"pen.set","pen":2}`.
+    pub fn command(&self, json: &str) -> Result<(), String> {
+        let cmd: Command = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        self.hub.apply(cmd).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    pub fn show(&self) -> Show {
+        self.hub.show().clone()
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.stats.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Draws into a window from now on.
+    ///
+    /// # Safety
+    /// `layer` must point to a `CAMetalLayer` that stays alive until [`Engine::detach`] returns.
+    pub unsafe fn attach(&self, id: u32, layer: usize, width: u32, height: u32) {
+        let _ = self.tx.send(Msg::Attach { id, layer, width, height });
+    }
+
+    pub fn resize(&self, id: u32, width: u32, height: u32) {
+        let _ = self.tx.send(Msg::Resize { id, width, height });
+    }
+
+    /// Returns once the engine has let go of the window.
+    pub fn detach(&self, id: u32) {
+        let (done, wait) = sync_channel(1);
+        if self.tx.send(Msg::Detach { id, done }).is_ok() {
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+        }
+    }
+
+    pub fn set_camera(&self, on: bool) {
+        let _ = self.tx.send(Msg::Camera(on));
+    }
+
+    pub fn set_ndi(&self, on: bool) {
+        let _ = self.tx.send(Msg::Ndi(on));
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        sd_store::save_settings(&self.dir, &self.settings).map_err(|e| e.to_string())?;
+        sd_store::save_show(&self.dir, &self.show()).map_err(|e| e.to_string())
+    }
+
+    pub fn stop(&self) -> Result<(), String> {
+        let _ = self.tx.send(Msg::Stop);
+        if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = t.join();
+        }
+        self.save()
+    }
+}
+
+struct Window {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    blitter: wgpu::util::TextureBlitter,
+}
+
+fn open_window(gpu: &Gpu, layer: usize, width: u32, height: u32) -> Result<Window, String> {
+    // Safety: the caller of `attach` keeps the layer alive until `detach` returns.
+    let surface = unsafe { gpu.instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer as *mut c_void)) }
+        .map_err(|e| e.to_string())?;
+    let mut config = surface.get_default_config(&gpu.adapter, width.max(1), height.max(1)).ok_or("this window can't be drawn into")?;
+    // No sRGB curve: the show's colors are already the ones to put on screen.
+    config.format = wgpu::TextureFormat::Bgra8Unorm;
+    config.present_mode = wgpu::PresentMode::Fifo;
+    surface.configure(&gpu.device, &config);
+    Ok(Window { surface, config, blitter: wgpu::util::TextureBlitter::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm) })
+}
+
+/// Draws the program picture into a window. False when the window could not take a frame.
+fn present(gpu: &Gpu, w: &Window, program: &Output) -> bool {
+    use wgpu::CurrentSurfaceTexture as S;
+    let frame = match w.surface.get_current_texture() {
+        S::Success(f) | S::Suboptimal(f) => f,
+        S::Outdated | S::Lost => {
+            w.surface.configure(&gpu.device, &w.config);
+            return false;
+        }
+        _ => return false,
+    };
+    let view = frame.texture.create_view(&Default::default());
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    w.blitter.copy(&gpu.device, &mut enc, program.view(), &view);
+    gpu.queue.submit([enc.finish()]);
+    gpu.queue.present(frame);
+    true
+}
+
+fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>) {
+    let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
+    let mut program = c.output(PixelFormat::None);
+    let mut ndi: Option<(sd_ndi::Sender, Output)> = None;
+    let mut camera: Option<sd_media::LiveSource> = None;
+    let mut windows: HashMap<u32, Window> = HashMap::new();
+    let mut s = Stats::default();
+    let period = Duration::from_secs(1) / FPS;
+    let mut due = Instant::now();
+    let mut seen = 0;
+    // A camera can take seconds to open (or wait on a permission question), so it opens on a
+    // thread of its own and the outputs keep running meanwhile.
+    let mut opening: Option<Receiver<Result<sd_media::LiveSource, String>>> = None;
+    loop {
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                Msg::Attach { id, layer, width, height } => match open_window(&gpu, layer, width, height) {
+                    Ok(w) => {
+                        windows.insert(id, w);
+                    }
+                    Err(e) => s.error = e,
+                },
+                Msg::Resize { id, width, height } => {
+                    if let Some(w) = windows.get_mut(&id) {
+                        (w.config.width, w.config.height) = (width.max(1), height.max(1));
+                        w.surface.configure(&gpu.device, &w.config);
+                    }
+                }
+                Msg::Detach { id, done } => {
+                    windows.remove(&id);
+                    let _ = done.send(());
+                }
+                Msg::Camera(false) => {
+                    (camera, opening) = (None, None);
+                    c.forget_live("cam");
+                }
+                Msg::Camera(true) if camera.is_none() && opening.is_none() => {
+                    let (tx, rx) = channel();
+                    opening = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(sd_media::LiveSource::camera("", 1280, 720, FPS).map_err(|e| e.to_string()));
+                    });
+                }
+                Msg::Camera(true) => {}
+                Msg::Ndi(false) => ndi = None,
+                Msg::Ndi(true) if ndi.is_none() => match sd_ndi::Ndi::get().and_then(|n| sd_ndi::Sender::new(n, NDI_NAME)) {
+                    Ok(sender) => ndi = Some((sender, c.output(PixelFormat::Uyvy))),
+                    Err(e) => s.error = e.to_string(),
+                },
+                Msg::Ndi(true) => {}
+                Msg::Stop => return,
+            }
+        }
+
+        if let Some(result) = opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            opening = None;
+            match result {
+                Ok(source) => {
+                    camera = Some(source);
+                    seen = 0;
+                    show_camera(&hub);
+                }
+                Err(e) => s.error = e,
+            }
+        }
+
+        let now = Instant::now();
+        if now > due + period {
+            s.late += 1;
+            due = now;
+        }
+        hub.tick(1000 / FPS);
+        if let Some((number, frame)) = camera.as_ref().and_then(|l| l.frames().get())
+            && number != seen
+        {
+            seen = number;
+            s.camera_frames += 1;
+            c.set_live_frame("cam", number, &frame);
+        }
+        let show = hub.show().clone();
+        c.render(&show, &mut program, false);
+        if let Some((sender, out)) = &mut ndi {
+            c.render(&show, out, false);
+            let _ = gpu.device.poll(sd_render::wgpu_poll());
+            out.collect(|f| {
+                sender.send(sd_ndi::OutFrame {
+                    width: f.width,
+                    height: f.height,
+                    uyvy: true,
+                    stride: f.stride,
+                    data: f.bytes.to_vec(),
+                    fps: FPS,
+                });
+            });
+            (s.ndi_sent, s.ndi_dropped) = (sender.sent(), sender.dropped() + out.dropped());
+        }
+        for w in windows.values() {
+            if !present(&gpu, w, &program) {
+                s.missed_presents += 1;
+            }
+        }
+        s.frames += 1;
+        s.windows = windows.len() as u32;
+        stats.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&s);
+
+        due += period;
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// Puts the camera behind the drawing, adding it to the show the first time.
+fn show_camera(hub: &Hub) {
+    let add = Command::SourceAdd {
+        source: sd_core::SourceDef { id: "cam".into(), name: "Camera".into(), kind: sd_core::SourceKind::Camera { device: "0".into() } },
+    };
+    // Already there from an earlier run is fine.
+    let _ = hub.apply(add);
+    let _ = serde_json::from_str(r#"{"c":"background.set","mode":"camera","source":"cam","fit":"cover"}"#).map(|cmd| hub.apply(cmd));
+}
