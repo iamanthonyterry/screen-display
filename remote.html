@@ -242,6 +242,24 @@ function noteCmd(cmd, val) {
 }
 for (const b of [noteBold, noteHl]) b.addEventListener('mousedown', e => e.preventDefault());
 noteBold.onclick = () => noteCmd('bold');
+
+// Notes sent from the host (Canopy). Each send has its own v: a page takes it once, so its own edits after
+// that are kept when it reconnects. They arrive as plain text.
+function applyPushedNotes(n) {
+  if (!n || typeof n.text !== 'string' || !n.v || store.get('pushedNotesV', 0) === n.v) return;
+  store.set('pushedNotesV', n.v);
+  notesEl.textContent = n.text;
+  noteRange = null;
+  syncNoteEmpty();
+  saveNotes();
+}
+function applyPushedNoteSize(size) {
+  if (!NOTE_SIZES.includes(size) || size === noteSize) return;
+  noteSize = size;
+  noteSizeEl.value = String(noteSize);
+  store.set('notesSize', noteSize);
+  applyNoteSize();
+}
 noteHl.onclick = () => {
   restoreNoteRange();
   noteCmd('hiliteColor', noteHighlighted() ? 'transparent' : 'rgba(255,230,0,.4)');
@@ -589,6 +607,8 @@ function onState(m) {
     if (s.open) active.set(s.id, o); else strokes.push(o);
   }
   applyBg(); setHidden(m.hidden); if (m.notesSide) applyNotesSide(m.notesSide); if (m.web) applyWeb(m.web); applySplit(); layout();
+  if (m.notes) applyPushedNotes(m.notes);
+  if (m.noteSize) applyPushedNoteSize(m.noteSize);
 }
 
 function onMessage(m) {
@@ -612,6 +632,8 @@ function onMessage(m) {
     case 'bg': bg = { mode: m.mode, color: m.color, fit: m.fit, crop: m.crop }; applyBg(); break;
     case 'hidden': setHidden(m.v); break;
     case 'notesSide': applyNotesSide(m.side); break;
+    case 'notes': applyPushedNotes(m); break;
+    case 'noteSize': applyPushedNoteSize(m.size); break;
     case 'web': applyWeb(m); break;
     case 'ss': strokeStart(m); break;
     case 'sp': strokePoints(m); break;

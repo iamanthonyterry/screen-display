@@ -40,10 +40,29 @@ const ACTIONS = [
 
 // ---------- state ----------
 const $ = id => document.getElementById(id);
+// Every saved setting is also copied to the settings export that 2.0 imports (settings-export.js).
+// Notes pushed to the remote stay out of it.
+function exportCanvasSettings() {
+  if (!window.settingsExport) return;
+  const raw = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('sd.') || key.startsWith('sd.pushed')) continue;
+      try { raw[key.slice(3)] = JSON.parse(localStorage.getItem(key)); } catch { /* unreadable values stay out */ }
+    }
+  } catch { return; }
+  window.settingsExport.canvas(raw);
+}
+let exportQueued = false;
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sd.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('sd.' + k, JSON.stringify(v)); } catch {} },
+  set(k, v) {
+    try { localStorage.setItem('sd.' + k, JSON.stringify(v)); } catch {}
+    if (!exportQueued) { exportQueued = true; queueMicrotask(() => { exportQueued = false; exportCanvasSettings(); }); }
+  },
 };
+queueMicrotask(exportCanvasSettings);
 
 let penIndex = store.get('pen', 0);
 let sizeMul = store.get('size', 1);
@@ -204,6 +223,7 @@ function clearInk() {
   cctx.clearRect(0, 0, committed.width, committed.height);
   lctx.clearRect(0, 0, live.width, live.height);
   rmtSend({ t: 'clear' });
+  controlEvent('ink.cleared');
   toast('Cleared');
 }
 function undo() {
@@ -406,6 +426,10 @@ const rmt = {
     return Array.isArray(v) ? WEB_TOOLS.map(t => t.id).filter(id => v.includes(id)) : WEB_TOOLS.map(t => t.id);
   })(),
   ws: null, token: null, retry: null, viewers: new Set(), peers: new Map(), urls: [],
+  // Notes Canopy sent to the remote pages. v changes with each send, so a page that joins later takes
+  // them once and keeps its own edits after that.
+  notes: (() => { const n = store.get('pushedNotes', null); return n && typeof n.text === 'string' && n.v ? n : null; })(),
+  noteSize: store.get('pushedNoteSize', null),
 };
 const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
 if (!/^\d{4,8}$/.test(rmt.pin)) { rmt.pin = newPin(); store.set('remotePin', rmt.pin); }
@@ -430,6 +454,7 @@ function rmtState() {
   const enc = (s, open) => ({ ...rmtStrokeHead(s), p: rmtFlat(s.pts), open });
   return {
     t: 'state', view: { w: areaW, h: areaH }, area: rmtArea(), bg: rmtBg(), hidden, notesSide: rmt.notesSide, web: rmtWeb(),
+    ...(rmt.notes ? { notes: rmt.notes } : {}), ...(rmt.noteSize ? { noteSize: rmt.noteSize } : {}),
     strokes: [...strokes.map(s => enc(s, 0)), ...[...active.values()].map(s => enc(s, 1))],
   };
 }
@@ -878,10 +903,156 @@ if (navigator.requestMIDIAccess) {
   $('midiStatus').textContent = '(not supported — use Chrome or Edge)';
 }
 
+// ---------- Canopy control ----------
+// Canopy sends commands through the app (control-server.js). Each is answered with ok, already (it was
+// so already) or an error, and what Canopy shows is reported whenever it changes.
+const AREA_WIDTH_VALUES = { full: '1', half: '0.5', third: '0.3333333' };
+const areaWidthName = () => areaFrac >= 1 ? 'full' : areaFrac >= 0.5 ? 'half' : 'third';
+const penInfo = (p, i) => ({ index: i, name: p.name, color: p.color, eraser: Boolean(p.eraser), custom: Boolean(p.custom) });
+
+function controlEvent(name, detail) {
+  if (window.canvasControl) window.canvasControl.event(name, detail);
+}
+
+function controlState() {
+  const cam = $('camSelect').selectedOptions[0];
+  return {
+    hidden,
+    pen: penInfo(PENS[penIndex], penIndex),
+    pens: PENS.map(penInfo),
+    size: sizeMul,
+    strokes: strokes.length,
+    area: { width: areaWidthName(), side: areaSide },
+    background: {
+      mode: bgMode, color: $('bgColor').value, fit: $('fitSelect').value, crop: $('cropSelect').value,
+      camera: bgMode === 'camera' && cam && cam.value ? cam.textContent : '', cameraLive: Boolean(stream),
+    },
+    remote: {
+      on: rmt.on, running: Boolean(rmt.ws), viewers: rmt.viewers.size, urls: [...rmt.urls], notesSide: rmt.notesSide,
+      noteSize: rmt.noteSize || null, notesSent: Boolean(rmt.notes && rmt.notes.text),
+    },
+  };
+}
+
+let controlSent = '';
+function controlReport() {
+  if (!window.canvasControl) return;
+  const st = controlState();
+  const sig = JSON.stringify(st);
+  if (sig === controlSent) return;
+  controlSent = sig;
+  window.canvasControl.report(st);
+}
+
+function controlPen(cmd) {
+  if (cmd.name !== undefined) {
+    const i = PENS.findIndex(p => p.name.toLowerCase() === cmd.name.toLowerCase());
+    return i < 0 ? -1 : i;
+  }
+  return cmd.pen < PENS.length ? cmd.pen : -1;
+}
+
+const done = () => ({ ok: true });
+const same = () => ({ ok: true, already: true });
+
+function runControl(cmd) {
+  switch (cmd.c) {
+    case 'pen.set': {
+      const i = controlPen(cmd);
+      if (i < 0) return { ok: false, error: cmd.name !== undefined ? `No pen named ${cmd.name}` : `Pens are 0 to ${PENS.length - 1}` };
+      if (i === penIndex) return same();
+      setPen(i); return done();
+    }
+    case 'pen.next': setPen(penIndex + 1); return done();
+    case 'pen.prev': setPen(penIndex - 1); return done();
+    case 'pen.eraser':
+      if (penIndex === ERASER) return same();
+      setPen(ERASER); return done();
+    case 'pen.color':
+      if (penIndex === CUSTOM && PENS[CUSTOM].color.toLowerCase() === cmd.color) return same();
+      setCustomColor(cmd.color); return done();
+    case 'pen.size':
+      if (sizeMul === cmd.size) return same();
+      sizeMul = cmd.size; store.set('size', sizeMul); $('size').value = sizeMul;
+      toast('Size: ' + sizeMul); return done();
+    case 'ink.undo':
+      if (!strokes.length) return same();
+      undo(); return done();
+    case 'ink.clear':
+      if (!strokes.length && !active.size) return same();
+      clearInk(); return done();
+    case 'ink.hide':
+      if (hidden) return same();
+      setHidden(true); return done();
+    case 'ink.show':
+      if (!hidden) return same();
+      setHidden(false); return done();
+    case 'ink.toggle': setHidden(!hidden); return done();
+    case 'area.set': {
+      const w = cmd.width ? AREA_WIDTH_VALUES[cmd.width] : $('areaWidth').value;
+      const side = cmd.side || areaSide;
+      if (w === $('areaWidth').value && side === areaSide) return same();
+      $('areaWidth').value = w; $('areaSide').value = side;
+      applyArea(); return done();
+    }
+    case 'background.set': {
+      let changed = false;
+      if ((cmd.mode && cmd.mode !== bgMode) || (cmd.color && cmd.color !== $('bgColor').value.toLowerCase())) {
+        if (cmd.mode) $('bgMode').value = cmd.mode;
+        if (cmd.color) $('bgColor').value = cmd.color;
+        applyBackground(); changed = true;
+      }
+      if ((cmd.fit && cmd.fit !== $('fitSelect').value) || (cmd.crop && cmd.crop !== $('cropSelect').value)) {
+        if (cmd.fit) $('fitSelect').value = cmd.fit;
+        if (cmd.crop) $('cropSelect').value = cmd.crop;
+        applyFit(); changed = true;
+      }
+      return changed ? done() : same();
+    }
+    case 'notes.set':
+    case 'notes.clear': {
+      const text = cmd.c === 'notes.clear' ? '' : cmd.text;
+      rmt.notes = { v: Date.now(), text };
+      store.set('pushedNotes', rmt.notes);
+      rmtSend({ t: 'notes', ...rmt.notes });
+      toast(text ? 'Notes sent to the remote' : 'Remote notes cleared');
+      return done();
+    }
+    case 'notes.size':
+      if (rmt.noteSize === cmd.size) return same();
+      rmt.noteSize = cmd.size;
+      store.set('pushedNoteSize', rmt.noteSize);
+      rmtSend({ t: 'noteSize', size: rmt.noteSize });
+      return done();
+    case 'notes.side':
+      if (rmt.notesSide === cmd.side) return same();
+      $('notesSide').value = cmd.side;
+      $('notesSide').onchange({ target: $('notesSide') });
+      return done();
+    case 'remote.set':
+      if (rmt.on === cmd.on) return same();
+      setRemote({ on: cmd.on }); return done();
+  }
+  return { ok: false, error: 'Unknown command' };
+}
+
+if (window.canvasControl) {
+  window.canvasControl.onCommand((id, cmd) => {
+    let r;
+    try { r = cmd && typeof cmd === 'object' ? runControl(cmd) : { ok: false, error: 'Not a command' }; }
+    catch (e) { r = { ok: false, error: (e && e.message) || 'Failed' }; }
+    window.canvasControl.result(id, r);
+    controlReport();
+  });
+  setInterval(controlReport, 500);
+}
+
 // ---------- init ----------
 applyBackground();
 rmtApply();
 renderPens();
 renderMap();
 resize();
+controlReport();
+if (window.canvasControl) window.canvasControl.ready();
 

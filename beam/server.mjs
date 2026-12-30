@@ -1088,6 +1088,8 @@ async function handle(req, res, scheme) {
       qualities: QUALITIES,
       locked: Boolean(hostAuth.hash),
       host: isHost(req),
+      // Only the host sees how many phones are connected (Canopy reads it through the app).
+      ...(isHost(req) ? { phones: [...CLIENTS.values()].filter((entry) => entry.res).length } : {}),
       now: Date.now(),
     });
   }

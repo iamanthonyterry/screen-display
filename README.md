@@ -44,8 +44,15 @@ GitHub Actions runs the tests, builds both apps, and publishes the release only 
 | `home.*` | Home page |
 | `canvas.*`, `output.html` | Canvas and the picture it sends out |
 | `remote-server.js`, `remote.html` | Canvas web remote (port 8787) |
+| `control-server.js`, `control-protocol.js` | Canopy control (port 8791), described in `docs/canopy-control.md` |
 | `ndi.js`, `syphon.js` | Video outputs |
 | `beam/server.mjs`, `beam/public/` | Beam server (ports 8080 and 8443) and its pages |
 | `scripts/` | Setup, local start and packaging |
 
 Settings are stored in the `screen-display` app data folder. Keep that name, or updates will lose them.
+
+## Getting ready for 2.0
+
+- **Settings export:** the app writes its Canvas and home page settings to `settings-export.json` in its settings folder whenever they change (Canvas settings after Canvas has been opened once). The native 2.0 app imports this file. Notes sent to the remote are left out, and the remote PIN is kept only as a salted hash.
+- **Updates:** only 1.x updates are downloaded. A newer major release, or a newest release without 1.x update files, counts as no update.
+- **2.0 note:** `update-notice.json` on the main branch controls a note on the home page. It shows only when `"show"` is `true`, and its link may only open this repo's releases page.
