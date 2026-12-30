@@ -77,11 +77,6 @@ impl Remote {
         self.map.change(|s| s.remote_pin = Some(hash));
         *lock(&self.pin) = pin;
         lock(&self.live).error.clear();
-        // Devices signed in with the old PIN are dropped, as in 1.x.
-        if lock(&self.live).server.is_some() {
-            self.close();
-            self.open();
-        }
     }
 
     fn open(&self) {
