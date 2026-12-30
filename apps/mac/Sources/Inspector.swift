@@ -188,7 +188,16 @@ struct Inspector: View {
             ForEach(Array(all.enumerated()).reversed(), id: \.element.id) { index, layer in
                 VStack(alignment: .leading) {
                     HStack {
-                        Text(layer.name).lineLimit(1)
+                        // Drag a name onto another layer to take its place; the arrows do the same without a pointer.
+                        Group {
+                            if layer.type == "background" {
+                                Text(layer.name)
+                            } else {
+                                Label(layer.name, systemImage: "line.3.horizontal").labelStyle(.titleAndIcon)
+                                    .draggable(layer.id)
+                            }
+                        }
+                        .lineLimit(1)
                         Spacer()
                         toggle(layer, "visible", layer.visible, "eye", "eye.slash", "Show \(layer.name)")
                         toggle(layer, "locked", layer.locked, "lock", "lock.open", "Lock \(layer.name)")
@@ -225,6 +234,12 @@ struct Inspector: View {
                         }
                         if editing == layer.id { LayerEditor(model: model, layer: layer).id(layer.id) }
                     }
+                }
+                .dropDestination(for: String.self) { ids, _ in
+                    // The background stays at the bottom.
+                    guard let id = ids.first, id != layer.id, all.contains(where: { $0.id == id }) else { return false }
+                    model.send(["c": "layer.move", "id": id, "index": max(index, 1)])
+                    return true
                 }
             }
             Button("Add picture…", systemImage: "plus") { model.addPictureLayer() }

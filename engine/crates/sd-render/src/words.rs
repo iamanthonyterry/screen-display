@@ -1,4 +1,5 @@
-//! Text, clock and timer layers, drawn on the CPU into pictures with the system's fonts.
+//! Text, clock and timer layers, drawn on the CPU into pictures. Titles are set in Fraunces
+//! (SIL Open Font License, in `../fonts`); clocks, timers and missing letters use system fonts.
 
 use chrono::{DateTime, Local, Timelike};
 use cosmic_text::{Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
@@ -7,6 +8,8 @@ use sd_core::layer::{Layer, LayerKind, timer_words};
 
 /// Everything a layer's picture depends on.
 pub struct Look {
+    /// A text layer, as against a clock or timer, whose digits stay in the system's font.
+    title: bool,
     words: String,
     color: [u8; 4],
     fill: Option<[u8; 4]>,
@@ -42,6 +45,7 @@ impl Look {
             _ => return None,
         };
         Some(Look {
+            title: matches!(layer.kind, LayerKind::Text { .. }),
             words,
             color: bytes(*color),
             fill: fill.map(bytes),
@@ -52,8 +56,8 @@ impl Look {
     }
 
     pub fn key(&self) -> String {
-        let Look { words, color, fill, size, width, height } = self;
-        format!("text:{color:?}{fill:?}{size}:{width}x{height}:{words}")
+        let Look { title, words, color, fill, size, width, height } = self;
+        format!("text:{title}{color:?}{fill:?}{size}:{width}x{height}:{words}")
     }
 }
 
@@ -70,13 +74,18 @@ impl Words {
 
     /// The words, centred in the layer's box; what doesn't fit is cut off.
     pub fn draw(&mut self, look: &Look) -> image::RgbaImage {
-        let fonts = self.fonts.get_or_insert_with(FontSystem::new);
+        let fonts = self.fonts.get_or_insert_with(|| {
+            let mut fonts = FontSystem::new();
+            fonts.db_mut().load_font_data(include_bytes!("../fonts/Fraunces-Bold.ttf").to_vec());
+            fonts
+        });
         let background = look.fill.unwrap_or([0; 4]);
         let mut picture = image::RgbaImage::from_pixel(look.width, look.height, image::Rgba(background));
         let line = look.size * 1.2;
         let mut buffer = Buffer::new(fonts, Metrics::new(look.size, line));
         buffer.set_size(Some(look.width as f32), None);
-        let attrs = Attrs::new().family(Family::SansSerif).weight(Weight::BOLD);
+        let family = if look.title { Family::Name("Fraunces") } else { Family::SansSerif };
+        let attrs = Attrs::new().family(family).weight(Weight::BOLD);
         buffer.set_text(&look.words, &attrs, Shaping::Advanced, Some(Align::Center));
         buffer.shape_until_scroll(fonts, false);
         let top = ((look.height as f32 - buffer.layout_runs().count() as f32 * line) / 2.0).max(0.0) as i32;
@@ -117,5 +126,17 @@ mod tests {
         let picture = Words::new().draw(&Look::of(&layer, Local::now()).unwrap());
         assert_eq!(picture.get_pixel(0, 0).0, [0, 0, 0, 255]);
         assert!(picture.pixels().filter(|p| p[0] > 200).count() > 500, "no letters were drawn");
+    }
+
+    #[test]
+    fn titles_are_set_in_the_bundled_fraunces() {
+        let mut words = Words::new();
+        words.draw(&Look::of(&Layer::new("t", "Text", title("a"), Rect::FULL), Local::now()).unwrap());
+        let fonts = words.fonts.expect("loaded by the first draw");
+        assert!(fonts.db().faces().any(|f| f.families.iter().any(|(name, _)| name == "Fraunces")), "the family name changed");
+    }
+
+    fn title(text: &str) -> LayerKind {
+        LayerKind::Text { text: text.into(), color: Rgba::WHITE, size: 80.0, fill: None }
     }
 }

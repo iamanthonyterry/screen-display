@@ -6,7 +6,12 @@ targets:
   ScreenDisplay:
     type: application
     platform: macOS
-    sources: [Sources, Generated]
+    sources:
+      - Sources
+      - Generated
+      # The licence of the title font built into the engine has to travel with the app.
+      - path: ../../engine/crates/sd-render/fonts/Fraunces-OFL.txt
+        buildPhase: resources
     info:
       path: Info.plist
       properties:
