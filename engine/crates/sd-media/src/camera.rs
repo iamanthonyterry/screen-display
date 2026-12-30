@@ -89,7 +89,11 @@ pub fn open(device: &str, width: u32, height: u32, fps: u32) -> Result<LiveSourc
         let _ = cam.stop_stream();
     });
     match ready_rx.recv_timeout(std::time::Duration::from_secs(10)) {
-        Ok(Ok(description)) => Ok(LiveSource { description, ..src }),
+        Ok(Ok(description)) => {
+            let mut src = src;
+            src.description = description;
+            Ok(src)
+        }
         Ok(Err(e)) => Err(e),
         Err(_) => Err(MediaError::Camera("the camera didn't answer".into())),
     }
