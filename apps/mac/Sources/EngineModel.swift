@@ -12,6 +12,15 @@ final class EngineModel {
     @ObservationIgnored private var outputWindow: NSWindow?
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
+    @ObservationIgnored private(set) lazy var videos = VideoPlayers(folder: folder.appending(path: "media"))
+    private(set) var soundOutputs = VideoPlayers.soundOutputs()
+    /// Where video sound goes; empty is the Mac's own choice.
+    var soundOutput = UserDefaults.standard.string(forKey: "soundOutput") ?? "" {
+        didSet {
+            UserDefaults.standard.set(soundOutput, forKey: "soundOutput")
+            videos.setSound(soundOutput)
+        }
+    }
     private(set) var show = ShowState()
     private(set) var problem = ""
     /// What the engine could not do (camera, picture, NDI), asked for once a second.
@@ -57,6 +66,13 @@ final class EngineModel {
             return used ? nil : event
         }
         findCameras()
+        // In the common run loop modes, so video doesn't stop while a slider or menu is held.
+        RunLoop.main.add(Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let engine = self.engine else { return }
+                self.videos.send(to: engine)
+            }
+        }, forMode: .common)
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let engine = self.engine else { return }
@@ -190,6 +206,7 @@ final class EngineModel {
         guard let json = engine?.showJson() else { return }
         do {
             show = try JSONDecoder().decode(ShowState.self, from: Data(json.utf8))
+            videos.show(show.playing, sound: soundOutput)
         } catch {
             problem = "The show could not be read: \(error.localizedDescription)"
         }
@@ -255,6 +272,41 @@ final class EngineModel {
             return nil
         }
         return (file, url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// Copies a chosen video into the settings folder and makes a source of it. Returns its id.
+    private func importVideo() -> (id: String, name: String)? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType(filenameExtension: "m4v") ?? .mpeg4Movie]
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let id = "m" + String(UUID().uuidString.prefix(8))
+        let file = "\(id).\(url.pathExtension.lowercased())"
+        let media = folder.appending(path: "media")
+        do {
+            try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: media.appending(path: file))
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+        // A show holds 16 sources, so videos no scene uses any more make room.
+        let used = Set(show.scenes.flatMap(\.layers).compactMap(\.source))
+        for old in show.sources where old.file != nil && !used.contains(old.id) {
+            send(["c": "source.remove", "id": old.id])
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        send(["c": "source.add", "source": ["id": id, "name": name, "kind": "video", "file": file]])
+        return problem.isEmpty ? (id, name) : nil
+    }
+
+    func chooseVideoBackground() {
+        guard let video = importVideo() else { return }
+        send(["c": "background.set", "mode": "live", "source": video.id, "fit": "cover"])
+    }
+
+    func addVideoLayer() {
+        guard let video = importVideo() else { return }
+        add(["id": video.id, "name": video.name, "type": "live", "source": video.id, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
     }
 
     func choosePictureBackground() {

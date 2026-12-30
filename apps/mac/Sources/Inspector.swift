@@ -27,6 +27,7 @@ struct Inspector: View {
                 .disabled(model.show.areaWidth == "full")
             }
             layers
+            video
             midi
             remote
             if let options = model.options {
@@ -49,6 +50,25 @@ struct Inspector: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var video: some View {
+        Section("Video") {
+            ForEach(model.show.playing.keys.sorted(), id: \.self) { id in
+                let name = model.show.sources.first { $0.id == id }?.name ?? "Video"
+                LabeledContent(name) {
+                    Button("Play or pause \(name)", systemImage: "playpause.fill") { model.videos.playOrPause(id) }.labelStyle(.iconOnly)
+                    Button("Restart \(name)", systemImage: "backward.end.fill") { model.videos.restart(id) }.labelStyle(.iconOnly)
+                }
+            }
+            Picker("Sound plays on", selection: Binding(get: { model.soundOutput }, set: { model.soundOutput = $0 })) {
+                Text("This Mac's choice").tag("")
+                ForEach(model.soundOutputs, id: \.id) { Text($0.name).tag($0.id) }
+                if !model.soundOutput.isEmpty, !model.soundOutputs.contains(where: { $0.id == model.soundOutput }) {
+                    Text("A device that is unplugged").tag(model.soundOutput)
+                }
+            }
+        }
     }
 
     private func position(_ layer: ShowState.Layer) -> some View {
@@ -99,18 +119,21 @@ struct Inspector: View {
 
     private var background: some View {
         let bg = model.show.background
-        let mode = bg?.mode == "live" ? "camera" : bg?.mode ?? "blank"
+        let video = model.show.playing[bg?.source ?? ""] != nil
+        let mode = bg?.mode == "live" ? (video ? "video" : "camera") : bg?.mode ?? "blank"
         return Section("Background") {
             Picker("Show", selection: Binding(get: { mode }, set: { next in
                 switch next {
                 case "camera": model.useCamera(model.cameraName)
                 case "image": model.choosePictureBackground()
+                case "video": model.chooseVideoBackground()
                 default: model.useColor("#000000")
                 }
             })) {
                 Text("Color").tag("blank")
                 Text("Picture").tag("image")
                 Text("Camera").tag("camera")
+                Text("Video").tag("video")
             }
             if mode == "blank" {
                 ColorPicker("Color", selection: Binding(get: { Color(hex: bg?.color ?? "#000000") }, set: { model.useColor($0.hex) }),
@@ -120,6 +143,8 @@ struct Inspector: View {
                     Picker("Camera", selection: Binding(get: { model.cameraName }, set: { model.useCamera($0) })) {
                         ForEach(model.cameras, id: \.self) { Text($0).tag($0) }
                     }
+                } else if mode == "video" {
+                    Button("Choose video…") { model.chooseVideoBackground() }
                 } else {
                     Button("Choose picture…") { model.choosePictureBackground() }
                 }
@@ -186,6 +211,7 @@ struct Inspector: View {
             }
             Button("Add picture…", systemImage: "plus") { model.addPictureLayer() }
             Button("Add camera box", systemImage: "video") { model.addCameraBox() }
+            Button("Add video…", systemImage: "film") { model.addVideoLayer() }
             HStack {
                 Button("Add text") { model.addWords("text") }
                 Button("Add clock") { model.addWords("clock") }

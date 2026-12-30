@@ -12,6 +12,7 @@ struct ShowState: Decodable {
         var name: String
         var type: String
         var mode: String?
+        var source: String?
         var color: String?
         var file: String?
         var fit: String?
@@ -38,7 +39,7 @@ struct ShowState: Decodable {
         }
     }
     struct Scene: Decodable, Identifiable { var id: String; var name: String; var layers: [Layer] }
-    struct Source: Decodable { var id: String; var device: String? }
+    struct Source: Decodable { var id: String; var name: String; var device: String?; var file: String? }
 
     var pen = 0
     var size = 1.0
@@ -51,5 +52,13 @@ struct ShowState: Decodable {
     var sources: [Source] = []
 
     var layers: [Layer] { scenes.first { $0.id == program }?.layers ?? [] }
+    /// The video files among the sources the scene on screen draws, as source id to file.
+    var playing: [String: String] {
+        var files: [String: String] = [:]
+        for layer in layers {
+            if let source = sources.first(where: { $0.id == layer.source }), let file = source.file { files[source.id] = file }
+        }
+        return files
+    }
     var background: Layer? { layers.first { $0.type == "background" } }
 }

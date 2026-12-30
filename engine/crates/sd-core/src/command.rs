@@ -406,6 +406,9 @@ impl Show {
                 match &source.kind {
                     SourceKind::Camera { device } if !name_ok(device) => return Err(bad("give the camera's name")),
                     SourceKind::Ndi { source: n } if !name_ok(n) => return Err(bad("give the NDI source's name")),
+                    SourceKind::Video { file } if !plain_name(file, &["mp4", "mov", "m4v"]) => {
+                        return Err(bad("file must be a video name in the settings folder"));
+                    }
                     _ => {}
                 }
                 let mut source = source;
@@ -725,10 +728,14 @@ fn valid_id(id: &str) -> bool {
 
 /// A picture kept in the settings folder: a plain name, never a path.
 fn valid_file(f: &str) -> bool {
+    plain_name(f, &["png", "jpg", "jpeg"])
+}
+
+fn plain_name(f: &str, kinds: &[&str]) -> bool {
     let Some((stem, ext)) = f.rsplit_once('.') else { return false };
     (1..=32).contains(&stem.len())
         && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        && ["png", "jpg", "jpeg"].contains(&ext.to_ascii_lowercase().as_str())
+        && kinds.contains(&ext.to_ascii_lowercase().as_str())
 }
 
 #[cfg(test)]
@@ -751,6 +758,15 @@ mod layer_content_tests {
         assert!(!run(&mut show, &format!(r#"{{"c":"scene.remove","id":"{first}"}}"#)));
         show.tick(600);
         assert!(run(&mut show, &format!(r#"{{"c":"scene.remove","id":"{first}"}}"#)));
+    }
+
+    #[test]
+    fn a_video_source_names_a_video_in_the_folder() {
+        let mut show = Show::default();
+        let add = |file: &str| format!(r#"{{"c":"source.add","source":{{"id":"v1","name":"v","kind":"video","file":"{file}"}}}}"#);
+        assert!(!run(&mut show, &add("../a.mp4")));
+        assert!(!run(&mut show, &add("a.png")));
+        assert!(run(&mut show, &add("a.MOV")));
     }
 
     #[test]

@@ -115,6 +115,13 @@ impl Engine {
         self.0.detach(id)
     }
 
+    /// A frame of a video the app is playing: rows of blue, green, red, alpha.
+    pub fn video_frame(&self, source: String, width: u32, height: u32, stride: u32, data: Vec<u8>) {
+        if let Some(frame) = sd_core::VideoFrame::new(width, height, sd_core::PixelLayout::Bgra, stride, data) {
+            self.0.video_frame(&source, frame);
+        }
+    }
+
     pub fn set_syphon(&self, on: bool) {
         self.0.set_syphon(on)
     }

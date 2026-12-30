@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use sd_core::layer::{Background, LayerKind};
-use sd_core::{Command, Show, SourceKind};
+use sd_core::{Command, LatestFrame, Show, SourceKind, VideoFrame};
 use sd_net::Hub;
 use sd_render::{Compositor, Gpu, Output, PixelFormat};
 const WIDTH: u32 = 1920;
@@ -59,6 +59,7 @@ pub struct Engine {
     midi: Arc<midi::Map>,
     listener: Mutex<Option<midi::Listener>>,
     remote: remote::Remote,
+    videos: Videos,
 }
 
 impl Engine {
@@ -69,15 +70,19 @@ impl Engine {
         let stats = Arc::new(Mutex::new(Stats::default()));
         let (tx, rx) = channel();
         let gpu = Gpu::headless().map_err(|e| e.to_string())?;
+        let videos = Videos::default();
         let thread = {
-            let (hub, stats) = (hub.clone(), stats.clone());
+            let (hub, stats, videos) = (hub.clone(), stats.clone(), videos.clone());
             let images = dir.join(IMAGES);
-            std::thread::Builder::new().name("engine".into()).spawn(move || run(gpu, hub, stats, rx, &images)).map_err(|e| e.to_string())?
+            std::thread::Builder::new()
+                .name("engine".into())
+                .spawn(move || run(gpu, hub, stats, rx, &images, &videos))
+                .map_err(|e| e.to_string())?
         };
         let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
-        let engine = Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote };
+        let engine = Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote, videos };
         engine.send_ndi_setup();
         Ok(engine)
     }
@@ -86,6 +91,14 @@ impl Engine {
     pub fn command(&self, json: &str) -> Result<(), String> {
         let cmd: Command = serde_json::from_str(json).map_err(|e| e.to_string())?;
         self.hub.apply(cmd).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// A frame of a video source the app is playing. Only the newest one is kept.
+    pub fn video_frame(&self, source: &str, frame: VideoFrame) {
+        let known = matches!(self.hub.show().source(source).map(|s| &s.kind), Some(SourceKind::Video { .. }));
+        if known {
+            self.videos.lock().unwrap_or_else(|e| e.into_inner()).entry(source.to_string()).or_default().put(frame);
+        }
     }
 
     pub fn show(&self) -> Show {
@@ -258,6 +271,9 @@ fn wanted_cameras(show: &Show) -> HashMap<String, Option<String>> {
     .collect()
 }
 
+/// The newest frame of each video the app is playing.
+type Videos = Arc<Mutex<HashMap<String, LatestFrame>>>;
+
 type Opening = Receiver<Result<sd_media::LiveSource, String>>;
 
 /// One camera. It can take seconds to open (or wait on a permission question), so it opens on a
@@ -292,7 +308,7 @@ impl Camera {
     }
 }
 
-fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path) {
+fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path, videos: &Videos) {
     let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
     let mut program = c.output(PixelFormat::None);
     // One sender for Program and, if asked for, one for the clean feed (true).
@@ -436,6 +452,14 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                 c.set_live_frame(id, number, &frame);
             }
         }
+        videos.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, frames| {
+            let keep = show.source(id).is_some();
+            match frames.get() {
+                Some((number, frame)) if keep => c.set_live_frame(id, number, &frame),
+                _ => c.forget_live(id),
+            }
+            keep
+        });
         c.render(&show, &mut program, false);
         if let Some(server) = &syphon {
             server.publish(&gpu.queue, program.texture());

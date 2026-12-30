@@ -43,6 +43,8 @@ pub enum SourceKind {
     Camera { device: String },
     /// An NDI source on the network, by its full NDI name ("COMPUTER (Name)").
     Ndi { source: String },
+    /// A video file kept in the settings folder. The app plays it and hands over its frames.
+    Video { file: String },
     /// Moving bars and a frame counter, for testing without a camera.
     TestPattern,
 }

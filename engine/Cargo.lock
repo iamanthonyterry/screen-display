@@ -2630,6 +2630,7 @@ dependencies = [
 name = "sd-ffi"
 version = "0.1.0"
 dependencies = [
+ "sd-core",
  "sd-engine",
  "serde_json",
  "thiserror",
