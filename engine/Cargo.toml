@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = ["crates/sd-core", "crates/sd-render", "crates/sd-net", "crates/sd-ndi", "crates/sd-share", "crates/sd-media", "crates/sd-store", "crates/sd-engine", "crates/sd-ffi", "crates/sd-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+rust-version = "1.88"
+
+[workspace.dependencies]
+sd-core = { path = "crates/sd-core" }
+sd-render = { path = "crates/sd-render" }
+sd-net = { path = "crates/sd-net" }
+sd-ndi = { path = "crates/sd-ndi" }
+sd-share = { path = "crates/sd-share" }
+sd-media = { path = "crates/sd-media" }
+sd-store = { path = "crates/sd-store" }
+sd-engine = { path = "crates/sd-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+wgpu = "31"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+lyon = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+qrcode = { version = "0.15", default-features = false }
+cosmic-text = "0.19"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hmac = "0.13"
+sha2 = "0.11"
+hex = "0.4"
+getrandom = "0.4"
+mdns-sd = "0.23"
+gethostname = "1"
+tokio-tungstenite = "0.30"
+libloading = "0.9"
+scrypt = { version = "0.11", default-features = false }
+uniffi = "0.33"

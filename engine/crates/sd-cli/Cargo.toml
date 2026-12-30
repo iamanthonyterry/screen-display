@@ -1,0 +1,24 @@
+[package]
+name = "sd-cli"
+description = "Runs the Screen Display engine with no window: draw a show to a file, or run the speed test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "sd-cli"
+path = "src/main.rs"
+
+[dependencies]
+sd-core.workspace = true
+sd-render.workspace = true
+serde_json.workspace = true
+image.workspace = true
+sd-net.workspace = true
+sd-ndi.workspace = true
+sd-media.workspace = true
+sd-store.workspace = true
+tokio.workspace = true
+gethostname.workspace = true

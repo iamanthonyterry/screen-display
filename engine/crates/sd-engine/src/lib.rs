@@ -1,0 +1,665 @@
+//! The running engine. One thread owns the GPU and draws the show on air 30 times a second to the
+//! windows the app attached and to NDI. The app only sends commands and reads state, so nothing
+//! its interface does can hold a frame back.
+
+pub mod beam;
+pub mod midi;
+pub mod remote;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use sd_core::layer::{Background, LayerKind};
+use sd_core::{Command, LatestFrame, Show, SourceKind, VideoFrame};
+use sd_net::Hub;
+use sd_render::{Compositor, Gpu, Output, PixelFormat};
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
+const FPS: u32 = 30;
+/// Where pictures used by the show are kept, inside the data folder.
+pub const IMAGES: &str = "images";
+/// What the NDI source names start with when none is set.
+const NDI_NAME: &str = "Screen Display";
+const SYPHON_NAME: &str = "Screen Display Program";
+
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub frames: u64,
+    /// Frames that started more than a frame late.
+    pub late: u64,
+    /// Window pictures that could not be shown (hidden, covered or busy).
+    pub missed_presents: u64,
+    pub windows: u32,
+    pub ndi_sent: u64,
+    pub ndi_dropped: u64,
+    pub camera_frames: u64,
+    /// The last thing that went wrong, empty when nothing has.
+    pub error: String,
+}
+
+/// More than this and the Wi-Fi and the decoder are the limit, not the canvas.
+const MAX_PHONE_VIDEO: usize = 8;
+
+enum Msg {
+    Attach { id: u32, layer: usize, width: u32, height: u32 },
+    Resize { id: u32, width: u32, height: u32 },
+    Detach { id: u32, done: SyncSender<()> },
+    Watch { id: u32, scene: String },
+    Syphon(bool),
+    Ndi(bool),
+    NdiSetup { name: String, clean: bool },
+    Join(String),
+    Stop,
+}
+
+pub struct Engine {
+    hub: Hub,
+    tx: Sender<Msg>,
+    stats: Arc<Mutex<Stats>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+    dir: PathBuf,
+    midi: Arc<midi::Map>,
+    listener: Mutex<Option<midi::Listener>>,
+    remote: remote::Remote,
+    videos: Videos,
+    beam: beam::Beam,
+}
+
+impl Engine {
+    /// Loads the saved show from `dir` and starts drawing.
+    pub fn start(dir: PathBuf) -> Result<Self, String> {
+        let (settings, show) = sd_store::load(&dir).map_err(|e| e.to_string())?;
+        let hub = Hub::new(show);
+        let stats = Arc::new(Mutex::new(Stats::default()));
+        let (tx, rx) = channel();
+        let gpu = Gpu::headless().map_err(|e| e.to_string())?;
+        let videos = Videos::default();
+        let thread = {
+            let (hub, stats, videos) = (hub.clone(), stats.clone(), videos.clone());
+            let images = dir.join(IMAGES);
+            std::thread::Builder::new()
+                .name("engine".into())
+                .spawn(move || run(gpu, hub, stats, rx, &images, &videos))
+                .map_err(|e| e.to_string())?
+        };
+        let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
+        let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
+        let remote = remote::Remote::new(hub.clone(), midi.clone())?;
+        let beam = beam::Beam::new(&dir)?;
+        let engine = Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote, videos, beam };
+        engine.send_ndi_setup();
+        Ok(engine)
+    }
+
+    /// A command as JSON, in the protocol 1 shape: `{"c":"pen.set","pen":2}`.
+    pub fn command(&self, json: &str) -> Result<(), String> {
+        let cmd: Command = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        self.hub.apply(cmd).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// A frame of a video source the app is playing. Only the newest one is kept.
+    pub fn video_frame(&self, source: &str, frame: VideoFrame) {
+        let known = matches!(self.hub.show().source(source).map(|s| &s.kind), Some(SourceKind::Video { .. } | SourceKind::Phone { .. }));
+        if known {
+            self.videos.lock().unwrap_or_else(|e| e.into_inner()).entry(source.to_string()).or_default().put(frame);
+        }
+    }
+
+    pub fn show(&self) -> Show {
+        self.hub.show().clone()
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.stats.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Draws into a window from now on.
+    ///
+    /// # Safety
+    /// `layer` must point to a `CAMetalLayer` that stays alive until [`Engine::detach`] returns.
+    pub unsafe fn attach(&self, id: u32, layer: usize, width: u32, height: u32) {
+        let _ = self.tx.send(Msg::Attach { id, layer, width, height });
+    }
+
+    /// Window `id` shows this scene, on screen or not, a few times a second: a multiview tile.
+    pub fn watch(&self, id: u32, scene: &str) {
+        let _ = self.tx.send(Msg::Watch { id, scene: scene.to_string() });
+    }
+
+    pub fn resize(&self, id: u32, width: u32, height: u32) {
+        let _ = self.tx.send(Msg::Resize { id, width, height });
+    }
+
+    /// Returns once the engine has let go of the window.
+    pub fn detach(&self, id: u32) {
+        let (done, wait) = sync_channel(1);
+        if self.tx.send(Msg::Detach { id, done }).is_ok() {
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+        }
+    }
+
+    /// Shares the program picture with other apps on this Mac.
+    pub fn set_syphon(&self, on: bool) {
+        let _ = self.tx.send(Msg::Syphon(on));
+    }
+
+    pub fn set_ndi(&self, on: bool) {
+        let _ = self.tx.send(Msg::Ndi(on));
+    }
+
+    pub fn midi_status(&self) -> midi::Status {
+        self.midi.status()
+    }
+
+    /// The next note played is bound to `action`; an empty name stops waiting.
+    pub fn midi_learn(&self, action: &str) {
+        self.midi.learn(action);
+    }
+
+    pub fn midi_unbind(&self, action: &str) {
+        self.midi.bind(action, None);
+    }
+
+    /// Listens to the input with this name only; empty means all.
+    pub fn midi_select(&self, input: &str) {
+        self.midi.select(input);
+    }
+
+    /// The last on-screen notice, numbered so a new one can be told from the one before.
+    pub fn notice(&self) -> (u64, String) {
+        self.hub.notice()
+    }
+
+    pub fn options(&self) -> remote::Options {
+        self.remote.options()
+    }
+
+    pub fn set_options(&self, options: remote::Options) {
+        self.remote.set_options(options);
+        self.send_ndi_setup();
+    }
+
+    fn send_ndi_setup(&self) {
+        let o = self.remote.options();
+        let _ = self.tx.send(Msg::NdiSetup { name: o.ndi_name, clean: o.ndi_clean });
+    }
+
+    pub fn remote_status(&self) -> remote::Status {
+        self.remote.status()
+    }
+
+    /// Serves the web remote, or stops serving it; remembered for next time.
+    pub fn remote_set_on(&self, on: bool) {
+        self.remote.set_on(on);
+    }
+
+    /// Takes a PIN of 4 to 8 digits; empty makes a new one.
+    pub fn remote_set_pin(&self, pin: &str) {
+        self.remote.set_pin(pin);
+    }
+
+    /// Lets phones join, or stops; the join code on the canvas follows.
+    pub fn beam_set_on(&self, on: bool) {
+        let url = self.beam.set_on(on);
+        let _ = self.tx.send(Msg::Join(url));
+    }
+
+    pub fn beam_status(&self) -> beam::Status {
+        if self.beam.moved() {
+            self.beam_set_on(true);
+        }
+        // Only phones the show has a place for send video, so the rest leave the Wi-Fi alone.
+        let phones = self.phone_sources();
+        let wanted: Vec<String> = phones.iter().map(|(_, phone)| phone.clone()).take(MAX_PHONE_VIDEO).collect();
+        self.beam.with(|s| s.want_video(&wanted));
+        let status = self.beam.status();
+        // A phone that left, or lost its link, mustn't stay on screen as a frozen picture.
+        let here = |phone: &str| status.phones.iter().any(|p| p.video && p.id == phone);
+        let mut videos = self.videos.lock().unwrap_or_else(|e| e.into_inner());
+        for (source, phone) in &phones {
+            // Emptied, not removed: the drawing thread then lets go of the picture it holds.
+            if !here(phone)
+                && let Some(frames) = videos.get_mut(source)
+            {
+                *frames = LatestFrame::default();
+            }
+        }
+        status
+    }
+
+    /// The show's phone sources that some scene draws, as (source id, phone id).
+    fn phone_sources(&self) -> Vec<(String, String)> {
+        let show = self.hub.show().clone();
+        let used: Vec<&str> = show.scenes.iter().flat_map(|scene| show.sources_in(&scene.id)).collect();
+        let phone = |s: &sd_core::SourceDef| match &s.kind {
+            SourceKind::Phone { phone } if used.contains(&s.id.as_str()) => Some((s.id.clone(), phone.clone())),
+            _ => None,
+        };
+        show.sources.iter().filter_map(phone).collect()
+    }
+
+    /// The phones' pictures since the last call, as H.264 for the app to decode, by source id.
+    pub fn phone_video(&self) -> Vec<(String, sd_net::beam::Sample)> {
+        let mut samples = Vec::new();
+        self.beam.with(|s| samples = s.take_video());
+        if samples.is_empty() {
+            return Vec::new();
+        }
+        let sources = self.phone_sources();
+        let named = |sample: sd_net::beam::Sample| sources.iter().find(|(_, p)| *p == sample.id).map(|(id, _)| (id.clone(), sample));
+        samples.into_iter().filter_map(named).collect()
+    }
+
+    /// Asks the phone behind a source for a whole picture.
+    pub fn phone_keyframe(&self, source: &str) {
+        if let Some((_, phone)) = self.phone_sources().into_iter().find(|(id, _)| id == source) {
+            self.beam.with(|s| s.keyframe(&phone));
+        }
+    }
+
+    pub fn beam_set_look(&self, look: sd_net::beam::Look) {
+        self.beam.set_look(look);
+    }
+
+    pub fn beam_start(&self, bpm: f64, seconds: f64, flashes: u32) {
+        self.beam.with(|s| _ = s.start_show(bpm, seconds, flashes));
+    }
+
+    pub fn beam_stop(&self) {
+        self.beam.with(|s| s.stop_show());
+    }
+
+    pub fn beam_flash(&self) {
+        self.beam.with(|s| s.flash());
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        sd_store::save_settings(&self.dir, &self.midi.settings.lock().unwrap_or_else(|e| e.into_inner())).map_err(|e| e.to_string())?;
+        sd_store::save_show(&self.dir, &self.show()).map_err(|e| e.to_string())
+    }
+
+    pub fn stop(&self) -> Result<(), String> {
+        self.remote.close();
+        self.beam.set_on(false);
+        drop(self.listener.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let _ = self.tx.send(Msg::Stop);
+        if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = t.join();
+        }
+        self.save()
+    }
+}
+
+struct Window {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    blitter: wgpu::util::TextureBlitter,
+}
+
+#[cfg(target_vendor = "apple")]
+fn open_window(gpu: &Gpu, layer: usize, width: u32, height: u32) -> Result<Window, String> {
+    // Safety: the caller of `attach` keeps the layer alive until `detach` returns.
+    let surface =
+        unsafe { gpu.instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer as *mut std::ffi::c_void)) }
+            .map_err(|e| e.to_string())?;
+    let mut config = surface.get_default_config(&gpu.adapter, width.max(1), height.max(1)).ok_or("this window can't be drawn into")?;
+    // No sRGB curve: the show's colors are already the ones to put on screen.
+    config.format = wgpu::TextureFormat::Bgra8Unorm;
+    config.present_mode = wgpu::PresentMode::Fifo;
+    surface.configure(&gpu.device, &config);
+    Ok(Window { surface, config, blitter: wgpu::util::TextureBlitter::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm) })
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn open_window(_: &Gpu, _: usize, _: u32, _: u32) -> Result<Window, String> {
+    // The Windows app will attach its own kind of surface.
+    Err("windows can't be drawn into on this system yet".into())
+}
+
+/// Draws the program picture into a window. False when the window could not take a frame.
+fn present(gpu: &Gpu, w: &Window, program: &Output) -> bool {
+    use wgpu::CurrentSurfaceTexture as S;
+    let frame = match w.surface.get_current_texture() {
+        S::Success(f) | S::Suboptimal(f) => f,
+        S::Outdated | S::Lost => {
+            w.surface.configure(&gpu.device, &w.config);
+            return false;
+        }
+        _ => return false,
+    };
+    let view = frame.texture.create_view(&Default::default());
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    w.blitter.copy(&gpu.device, &mut enc, program.view(), &view);
+    gpu.queue.submit([enc.finish()]);
+    gpu.queue.present(frame);
+    true
+}
+
+/// The picture files the show's layers name.
+fn pictures(show: &Show) -> impl Iterator<Item = &str> {
+    show.scenes.iter().flat_map(|s| &s.layers).filter_map(|l| match &l.kind {
+        LayerKind::Image { file, .. } | LayerKind::Background(Background::Image { file, .. }) => Some(file.as_str()),
+        _ => None,
+    })
+}
+
+/// The NDI sources on the network, after two seconds of looking. Empty without the NDI runtime.
+pub fn ndi_sources() -> Vec<String> {
+    sd_ndi::Ndi::get().map(|n| n.sources(Duration::from_secs(2))).unwrap_or_default()
+}
+
+/// Where a live picture comes from.
+#[derive(Clone, PartialEq)]
+enum Feed {
+    /// A camera by name, or the test pattern.
+    Camera(Option<String>),
+    Ndi(String),
+}
+
+/// The cameras and NDI sources any scene draws, by source id. All stay open, so that cutting or
+/// fading to a scene never waits for one to start.
+fn wanted_cameras(show: &Show) -> HashMap<String, Feed> {
+    let used = show.scenes.iter().flat_map(|scene| show.sources_in(&scene.id));
+    used.filter_map(|id| match &show.source(id)?.kind {
+        SourceKind::Camera { device } => Some((id.to_string(), Feed::Camera(Some(device.clone())))),
+        SourceKind::TestPattern => Some((id.to_string(), Feed::Camera(None))),
+        SourceKind::Ndi { source } => Some((id.to_string(), Feed::Ndi(source.clone()))),
+        SourceKind::Video { .. } | SourceKind::Phone { .. } => None,
+    })
+    .collect()
+}
+
+/// The newest frame of each video the app is playing.
+type Videos = Arc<Mutex<HashMap<String, LatestFrame>>>;
+
+type Opening = Receiver<Result<Live, String>>;
+
+enum Live {
+    Camera(sd_media::LiveSource),
+    Ndi(sd_ndi::Receiver),
+}
+
+impl Live {
+    fn frames(&self) -> Option<(u64, VideoFrame)> {
+        match self {
+            Live::Camera(s) => s.frames().get(),
+            Live::Ndi(r) => r.frames().get(),
+        }
+    }
+}
+
+/// One camera or NDI source. It can take seconds to open (or wait on a permission question), so
+/// it opens on a thread of its own.
+struct Camera {
+    from: Feed,
+    source: Option<Live>,
+    opening: Option<Opening>,
+    error: String,
+    seen: u64,
+}
+
+impl Camera {
+    fn open(from: Feed) -> Self {
+        let (tx, rx) = channel();
+        let wanted = from.clone();
+        std::thread::spawn(move || {
+            let source = match wanted {
+                Feed::Camera(Some(device)) => {
+                    sd_media::LiveSource::camera(&device, 1280, 720, FPS).map(Live::Camera).map_err(|e| e.to_string())
+                }
+                Feed::Camera(None) => Ok(Live::Camera(sd_media::LiveSource::test_pattern(1280, 720, FPS))),
+                Feed::Ndi(name) => {
+                    sd_ndi::Ndi::get().and_then(|n| sd_ndi::Receiver::connect(n, &name, NDI_NAME)).map(Live::Ndi).map_err(|e| e.to_string())
+                }
+            };
+            let _ = tx.send(source);
+        });
+        Camera { from, source: None, opening: Some(rx), error: String::new(), seen: 0 }
+    }
+
+    /// Closing can wait up to a second on a stuck camera, so it is not done on the engine's thread.
+    fn close(&mut self) {
+        if let Some(old) = self.source.take() {
+            std::thread::spawn(move || drop(old));
+        }
+    }
+}
+
+fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path, videos: &Videos) {
+    let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
+    let mut program = c.output(PixelFormat::None);
+    // One sender for Program and, if asked for, one for the clean feed (true).
+    let mut ndi: Vec<(sd_ndi::Sender, Output, bool)> = Vec::new();
+    let (mut ndi_on, mut ndi_setup) = (false, (String::new(), false));
+    let mut syphon: Option<sd_share::Server> = None;
+    // Cameras follow the show: each is open while something on screen uses it.
+    let mut cameras: HashMap<String, Camera> = HashMap::new();
+    // Pictures are read on threads of their own, so the outputs keep running meanwhile.
+    let (picture_tx, picture_rx) = channel();
+    let mut asked: HashSet<String> = HashSet::new();
+    let mut windows: HashMap<u32, Window> = HashMap::new();
+    // Reported only while they still apply: the camera or picture they are about is in use.
+    let mut bad_pictures: HashMap<String, String> = HashMap::new();
+    let mut other_error = String::new();
+    // Why NDI or Syphon could not start; gone once it is switched off or starts.
+    let (mut ndi_error, mut syphon_error) = (String::new(), String::new());
+    let mut s = Stats::default();
+    let period = Duration::from_secs(1) / FPS;
+    let mut due = Instant::now();
+    // What is under the drawing, read back only while a web remote is watching.
+    let mut under: Option<Output> = None;
+    // Multiview: which scene each tile window shows, and the picture they are drawn with.
+    let mut watched: HashMap<u32, String> = HashMap::new();
+    let mut tile: Option<Output> = None;
+    let jpegs = remote::encoder(hub.clone());
+    loop {
+        let mut restart_ndi = false;
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                Msg::Attach { id, layer, width, height } => match open_window(&gpu, layer, width, height) {
+                    Ok(w) => {
+                        windows.insert(id, w);
+                    }
+                    Err(e) => other_error = e,
+                },
+                Msg::Watch { id, scene } => _ = watched.insert(id, scene),
+                Msg::Join(url) => c.set_join_url(&url),
+                Msg::Resize { id, width, height } => {
+                    if let Some(w) = windows.get_mut(&id) {
+                        (w.config.width, w.config.height) = (width.max(1), height.max(1));
+                        w.surface.configure(&gpu.device, &w.config);
+                    }
+                }
+                Msg::Detach { id, done } => {
+                    windows.remove(&id);
+                    watched.remove(&id);
+                    let _ = done.send(());
+                }
+                Msg::Syphon(false) => {
+                    syphon = None;
+                    syphon_error.clear();
+                }
+                Msg::Syphon(true) if syphon.is_none() => match sd_share::Server::new(&gpu.device, SYPHON_NAME) {
+                    Ok(server) => {
+                        syphon = Some(server);
+                        syphon_error.clear();
+                    }
+                    Err(e) => syphon_error = e,
+                },
+                Msg::Syphon(true) => {}
+                Msg::Ndi(on) if on != ndi_on || (on && ndi.is_empty()) => {
+                    ndi_on = on;
+                    restart_ndi = true;
+                }
+                Msg::Ndi(_) => {}
+                Msg::NdiSetup { name, clean } => {
+                    if ndi_setup != (name.clone(), clean) {
+                        ndi_setup = (name, clean);
+                        restart_ndi = true;
+                    }
+                }
+                Msg::Stop => return,
+            }
+        }
+
+        if restart_ndi {
+            // The old sources go first: a name can't be taken twice.
+            ndi.clear();
+            ndi_error.clear();
+            if ndi_on {
+                let base = if ndi_setup.0.is_empty() { NDI_NAME } else { &ndi_setup.0 };
+                for (suffix, clean) in [("Program", false), ("Clean", true)] {
+                    if clean && !ndi_setup.1 {
+                        continue;
+                    }
+                    let name = format!("{base} {suffix}");
+                    match sd_ndi::Ndi::get().and_then(|n| sd_ndi::Sender::new(n, &name)) {
+                        Ok(sender) => ndi.push((sender, c.output(PixelFormat::Uyvy), clean)),
+                        Err(e) => ndi_error = e.to_string(),
+                    }
+                }
+            }
+        }
+
+        let now = Instant::now();
+        if now > due + period {
+            s.late += 1;
+            due = now;
+        }
+        hub.tick(1000 / FPS);
+        let show = hub.show().clone();
+
+        for file in pictures(&show) {
+            if !asked.contains(file) {
+                asked.insert(file.to_string());
+                let (tx, path, file) = (picture_tx.clone(), images.join(file), file.to_string());
+                std::thread::spawn(move || {
+                    let _ = tx.send((file, image::open(path).map(|i| i.to_rgba8())));
+                });
+            }
+        }
+        while let Ok((file, result)) = picture_rx.try_recv() {
+            match result {
+                Ok(picture) if c.load_image(&file, &picture) => {}
+                Ok(_) => _ = bad_pictures.insert(file.clone(), format!("{file} is too large to draw")),
+                Err(e) => _ = bad_pictures.insert(file.clone(), format!("{file} could not be read: {e}")),
+            }
+        }
+
+        // A camera that failed is not retried until the show asks for something else.
+        let wanted = wanted_cameras(&show);
+        cameras.retain(|id, camera| {
+            let keep = wanted.get(id) == Some(&camera.from);
+            if !keep {
+                c.forget_live(id);
+                camera.close();
+            }
+            keep
+        });
+        for (id, from) in wanted {
+            let camera = cameras.entry(id).or_insert_with(|| Camera::open(from));
+            if let Some(result) = camera.opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                camera.opening = None;
+                match result {
+                    Ok(source) => camera.source = Some(source),
+                    Err(e) => camera.error = e,
+                }
+            }
+        }
+        for (id, camera) in &mut cameras {
+            if let Some((number, frame)) = camera.source.as_ref().and_then(|l| l.frames())
+                && number != camera.seen
+            {
+                camera.seen = number;
+                s.camera_frames += 1;
+                c.set_live_frame(id, number, &frame);
+            }
+        }
+        videos.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, frames| {
+            // A video that has left the screen is forgotten, so its last picture can't flash up
+            // when it next starts from the top.
+            let scenes = [Some(&show.program), show.take.as_ref().map(|t| &t.from)];
+            let keep = scenes.into_iter().flatten().any(|scene| show.sources_in(scene).contains(&id.as_str()));
+            match frames.get() {
+                Some((number, frame)) if keep => c.set_live_frame(id, number, &frame),
+                _ => c.forget_live(id),
+            }
+            keep
+        });
+        c.render(&show, &mut program, false);
+        if let Some(server) = &syphon {
+            server.publish(&gpu.queue, program.texture());
+        }
+        let (mut sent, mut dropped) = (0, 0);
+        for (sender, out, clean) in &mut ndi {
+            c.render(&show, out, *clean);
+            let _ = gpu.device.poll(sd_render::wgpu_poll());
+            out.collect(|f| {
+                sender.send(sd_ndi::OutFrame {
+                    width: f.width,
+                    height: f.height,
+                    uyvy: true,
+                    stride: f.stride,
+                    data: f.bytes.to_vec(),
+                    fps: FPS,
+                });
+            });
+            sent += sender.sent();
+            dropped += sender.dropped() + out.dropped();
+        }
+        if !ndi.is_empty() {
+            (s.ndi_sent, s.ndi_dropped) = (sent, dropped);
+        }
+        if hub.picture_wanted() && sd_net::has_picture(&show) {
+            let out = under.get_or_insert_with(|| c.output(PixelFormat::Rgba));
+            c.render(&show, out, true);
+            let _ = gpu.device.poll(sd_render::wgpu_poll());
+            let area = show.area_rect();
+            out.collect(|f| {
+                // A picture still being compressed means this one is skipped.
+                let _ = jpegs.try_send((f.bytes.to_vec(), f.stride, area));
+            });
+        } else if under.take().is_some() || !sd_net::has_picture(&show) {
+            hub.put_picture(None);
+        }
+        for (_, w) in windows.iter().filter(|(id, _)| !watched.contains_key(id)) {
+            if !present(&gpu, w, &program) {
+                s.missed_presents += 1;
+            }
+        }
+        // One tile a frame, in turn, so the outputs don't wait for a row of them.
+        let mut tiles: Vec<_> = watched.iter().filter_map(|(id, scene)| Some((windows.get(id)?, scene, *id))).collect();
+        tiles.sort_by_key(|t| t.2);
+        if !tiles.is_empty() {
+            let (w, scene, _) = tiles[s.frames as usize % tiles.len()];
+            if show.scene(scene).is_some() {
+                let mut other = show.clone();
+                (other.program, other.take) = (scene.clone(), None);
+                let out = tile.get_or_insert_with(|| c.output(PixelFormat::Rgba));
+                c.render(&other, out, false);
+                present(&gpu, w, out);
+            }
+        }
+        s.error = [
+            cameras.values().map(|c| c.error.as_str()).find(|e| !e.is_empty()).unwrap_or_default(),
+            pictures(&show).find_map(|f| bad_pictures.get(f)).map_or("", String::as_str),
+            &ndi_error,
+            &syphon_error,
+            &other_error,
+        ]
+        .into_iter()
+        .find(|e| !e.is_empty())
+        .unwrap_or_default()
+        .to_string();
+        s.frames += 1;
+        s.windows = windows.len() as u32;
+        stats.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&s);
+
+        due += period;
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+}

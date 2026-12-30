@@ -1,0 +1,527 @@
+import AppKit
+import AVFoundation
+import Observation
+import UniformTypeIdentifiers
+
+/// The app's side of the engine: commands go in, the show comes back.
+@MainActor @Observable
+final class EngineModel {
+    static let pens = ["Red marker", "Highlighter", "White chalk", "Neon cyan", "Green pen", "Blue brush", "Black pen", "Custom", "Eraser"]
+
+    @ObservationIgnored private(set) var engine: Engine?
+    @ObservationIgnored private var outputWindow: NSWindow?
+    @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
+        ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
+    @ObservationIgnored private let phoneVideo = PhoneVideo()
+    /// Keeps macOS from slowing the timers that move video when the app is out of sight.
+    @ObservationIgnored private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                                                 reason: "Showing a live picture")
+    @ObservationIgnored private(set) lazy var videos = VideoPlayers(folder: folder.appending(path: "media"))
+    private(set) var ndiSources: [String] = []
+    private(set) var lookingForNdi = false
+    private(set) var soundOutputs = VideoPlayers.soundOutputs()
+    /// Where video sound goes; empty is the Mac's own choice.
+    var soundOutput = UserDefaults.standard.string(forKey: "soundOutput") ?? "" {
+        didSet {
+            UserDefaults.standard.set(soundOutput, forKey: "soundOutput")
+            videos.setSound(soundOutput)
+        }
+    }
+    private(set) var show = ShowState()
+    private(set) var problem = ""
+    /// What the engine could not do (camera, picture, NDI), asked for once a second.
+    private(set) var engineProblem = ""
+    private(set) var midi: MidiStatus?
+    private(set) var remote: RemoteStatus?
+    private(set) var beam: BeamStatus?
+    private(set) var cameras: [String] = []
+    /// The layer with a box on the canvas, to be moved and resized.
+    var placing: String?
+    private(set) var options: Options?
+    /// 1.x's few words after an action, gone again after a moment.
+    private(set) var notice = "" { didSet { outputNotice?.stringValue = notice; outputNotice?.isHidden = notice.isEmpty } }
+    @ObservationIgnored private var noticeCount: UInt64 = 0
+    @ObservationIgnored private var noticeTimer: Timer?
+    @ObservationIgnored private var outputNotice: NSTextField?
+    private(set) var screens = NSScreen.screens.map(\.localizedName)
+
+    /// Kept by name, so a display that is unplugged is used again when it comes back.
+    var outputScreen = UserDefaults.standard.string(forKey: "outputScreen") ?? "" {
+        didSet {
+            UserDefaults.standard.set(outputScreen, forKey: "outputScreen")
+            placeOutput(reopen: true)
+        }
+    }
+    var showControls = true
+    var fullScreen = false { didSet { placeOutput(reopen: false) } }
+    var ndi = false { didSet { engine?.setNdi(on: ndi) } }
+    var syphon = false { didSet { engine?.setSyphon(on: syphon) } }
+
+    init() {
+        bringOver1x()
+        do {
+            engine = try Engine(dataDir: folder.path)
+            refresh()
+        } catch {
+            problem = error.localizedDescription
+        }
+        // 1.x's single-key shortcuts, in the main window and on the full-screen output.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // The monitor runs on the main thread; NSEvent just isn't marked as allowed to cross.
+            nonisolated(unsafe) let pressed = event
+            let used = MainActor.assumeIsolated { self?.shortcut(pressed) ?? false }
+            return used ? nil : event
+        }
+        findCameras()
+        // In the common run loop modes, so video doesn't stop while a slider or menu is held.
+        RunLoop.main.add(Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let engine = self.engine else { return }
+                self.videos.send(to: engine)
+                self.phoneVideo.send(to: engine)
+            }
+        }, forMode: .common)
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let engine = self.engine else { return }
+                let remote = engine.remoteStatus()
+                if remote != self.remote { self.remote = remote }
+                let beam = engine.beamStatus()
+                if beam != self.beam { self.beam = beam }
+                // CoreAudio can take most of a second to answer, which would freeze the video.
+                Task {
+                    let outputs = await Task.detached { VideoPlayers.soundOutputs() }.value
+                    if outputs.map(\.id) != self.soundOutputs.map(\.id) { self.soundOutputs = outputs }
+                }
+                let error = engine.stats().error
+                if error != self.engineProblem { self.engineProblem = error }
+            }
+        }
+        // Notes arrive on the engine's side; look often enough that the controls keep up.
+        midi = engine?.midiStatus()
+        remote = engine?.remoteStatus()
+        beam = engine?.beamStatus()
+        options = engine?.options()
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.readMidi()
+                self?.readNotice()
+            }
+        }
+        for name in [NSApplication.didChangeScreenParametersNotification, AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.devicesChanged() }
+            }
+        }
+    }
+
+    private func shortcut(_ event: NSEvent) -> Bool {
+        // Not while typing, and not in the color or file panels.
+        guard !(event.window is NSPanel), !(event.window?.firstResponder is NSText),
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              let key = event.charactersIgnoringModifiers?.lowercased()
+        else { return false }
+        switch key {
+        case "f": fullScreen.toggle()
+        case "c": send(["c": "ink.clear"])
+        case "h": send(["c": "ink.toggle"])
+        case "z": send(["c": "ink.undo"])
+        case "e": send(["c": "pen.eraser"])
+        case "p": send(["c": "pen.next"])
+        case "s": showControls.toggle()
+        default:
+            guard let number = Int(key), (1...Self.pens.count).contains(number) else { return false }
+            send(["c": "pen.set", "pen": number - 1])
+        }
+        return true
+    }
+
+    private func readMidi() {
+        // A device on the web remote draws and picks pens too.
+        if (remote?.viewers ?? 0) > 0 { refresh() }
+        guard let next = engine?.midiStatus(), next != midi else { return }
+        let played = next.heard != midi?.heard
+        midi = next
+        if played { refresh() }
+    }
+
+    /// This development build keeps a folder of its own, so the settings 1.x exports are copied
+    /// into it at each start; the engine reads them only the first time. `SD_1X` names another 1.x folder, for trying it out.
+    private func bringOver1x() {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SD_DATA"] == nil || env["SD_1X"] != nil else { return }
+        let old = env["SD_1X"].map { URL(filePath: $0) } ?? URL.applicationSupportDirectory.appending(path: "screen-display")
+        let name = "settings-export.json"
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = old.appending(path: name), copy = folder.appending(path: name)
+        guard FileManager.default.fileExists(atPath: source.path) else { return }
+        try? FileManager.default.removeItem(at: copy)
+        try? FileManager.default.copyItem(at: source, to: copy)
+    }
+
+    private func readNotice() {
+        guard let next = engine?.notice(), next.count != noticeCount else { return }
+        noticeCount = next.count
+        // A notice can follow a change the controls haven't seen, such as one from the web remote.
+        refresh()
+        guard options?.notify == true else { return }
+        notice = next.text
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.notice = "" }
+        }
+    }
+
+    func setOptions(_ edit: (inout Options) -> Void) {
+        guard var next = options else { return }
+        edit(&next)
+        engine?.setOptions(options: next)
+        options = engine?.options()
+        remote = engine?.remoteStatus()
+        if options?.notify == false { notice = "" }
+    }
+
+    func setRemote(_ on: Bool) {
+        engine?.remoteSetOn(on: on)
+        remote = engine?.remoteStatus()
+    }
+
+    func setRemotePin(_ pin: String) {
+        engine?.remoteSetPin(pin: pin)
+        remote = engine?.remoteStatus()
+    }
+
+    func setBeam(_ on: Bool) {
+        engine?.beamSetOn(on: on)
+        beam = engine?.beamStatus()
+    }
+
+    func setBeamLook(_ look: BeamLook) {
+        engine?.beamSetLook(look: look)
+        beam = engine?.beamStatus()
+    }
+
+    func beamStart(_ bpm: Double, _ seconds: Double, _ flashes: Int) {
+        engine?.beamStart(bpm: bpm, seconds: seconds, flashes: UInt32(flashes))
+    }
+
+    func beamStop() { engine?.beamStop() }
+
+    func beamFlash() { engine?.beamFlash() }
+
+    /// Beam's QR code as a layer; it shows nothing while phones can't join.
+    func addJoinCode() {
+        add(["id": "j" + String(UUID().uuidString.prefix(8)), "name": "Join code", "type": "beamJoin",
+             "rect": ["x": 1400, "y": 560, "w": 440, "h": 440]])
+    }
+
+    func midiLearn(_ action: String) {
+        engine?.midiLearn(action: action)
+        readMidi()
+    }
+
+    func midiUnbind(_ action: String) {
+        engine?.midiUnbind(action: action)
+        readMidi()
+    }
+
+    func midiSelect(_ input: String) {
+        engine?.midiSelect(input: input)
+        readMidi()
+    }
+
+    private func findCameras() {
+        cameras = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified
+        ).devices.map(\.localizedName)
+    }
+
+    private func devicesChanged() {
+        findCameras()
+        screens = NSScreen.screens.map(\.localizedName)
+        placeOutput(reopen: false)
+    }
+
+    private func refresh() {
+        guard let json = engine?.showJson() else { return }
+        do {
+            show = try JSONDecoder().decode(ShowState.self, from: Data(json.utf8))
+            videos.show(show.playing, sound: soundOutput)
+        } catch {
+            problem = "The show could not be read: \(error.localizedDescription)"
+        }
+    }
+
+    /// Drawing commands don't change anything the controls show, and reading the whole drawing
+    /// back for every point would be wasted work.
+    func send(_ command: [String: Any], reread: Bool = true) {
+        guard let engine, let data = try? JSONSerialization.data(withJSONObject: command) else { return }
+        do {
+            try engine.command(json: String(decoding: data, as: UTF8.self))
+            problem = ""
+        } catch {
+            problem = error.localizedDescription
+        }
+        if reread, !["ink.begin", "ink.points", "ink.end"].contains(command["c"] as? String ?? "") {
+            refresh()
+        }
+    }
+
+    // MARK: Background
+
+    var message: String {
+        if !problem.isEmpty { return problem }
+        if engineProblem.hasPrefix("the camera") { return engineProblem + ". To try again, choose Color, then Camera." }
+        return engineProblem
+    }
+
+    func useColor(_ hex: String) {
+        send(["c": "background.set", "mode": "blank", "color": hex])
+    }
+
+    /// The show's source for a camera, adding one if there is none. Each camera has its own, so
+    /// choosing one for a scene leaves the others' as they were.
+    private func cameraSource(_ name: String) -> String? {
+        if let have = show.sources.first(where: { $0.device.map(camera) == name }) { return have.id }
+        makeRoomForSource()
+        let id = "c" + String(UUID().uuidString.prefix(8))
+        send(["c": "source.add", "source": ["id": id, "name": name, "kind": "camera", "device": name]])
+        return problem.isEmpty ? id : nil
+    }
+
+    /// A show holds 16 sources, so those no scene uses any more make room.
+    private func makeRoomForSource() {
+        let used = Set(show.scenes.flatMap(\.layers).compactMap(\.source))
+        for old in show.sources where !used.contains(old.id) {
+            send(["c": "source.remove", "id": old.id])
+        }
+    }
+
+    /// The camera a source's device means; an imported 1.x show says "0", meaning the first one.
+    private func camera(_ device: String) -> String {
+        cameras.contains(device) ? device : cameras.first ?? device
+    }
+
+    func useCamera(_ name: String) {
+        guard let id = cameraSource(name) else { return }
+        send(["c": "background.set", "mode": "camera", "source": id, "fit": show.background?.fit ?? "cover"])
+    }
+
+    /// The camera the background shows, or would.
+    var cameraName: String {
+        let device = show.sources.first { $0.id == show.background?.source }?.device ?? ""
+        return camera(device)
+    }
+
+    // MARK: Pictures
+
+    /// Copies a chosen picture into the data folder, where the show can name it.
+    private func importPicture() -> (file: String, name: String)? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg]
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let file = "img-\(UUID().uuidString.prefix(8)).\(url.pathExtension.lowercased())"
+        let images = folder.appending(path: "images")
+        do {
+            try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: images.appending(path: file))
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+        return (file, url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// Copies a chosen video into the settings folder and makes a source of it. Returns its id.
+    private func importVideo() async -> (id: String, name: String)? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType(filenameExtension: "m4v") ?? .mpeg4Movie]
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let id = "m" + String(UUID().uuidString.prefix(8))
+        let file = "\(id).\(url.pathExtension.lowercased())"
+        let media = folder.appending(path: "media")
+        do {
+            // Off the main thread, which is also handing over the pictures of any video on air.
+            try await Task.detached {
+                try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: url, to: media.appending(path: file))
+            }.value
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+        makeRoomForSource()
+        let name = url.deletingPathExtension().lastPathComponent
+        send(["c": "source.add", "source": ["id": id, "name": name, "kind": "video", "file": file]])
+        return problem.isEmpty ? (id, name) : nil
+    }
+
+    func chooseVideoBackground() {
+        let scene = show.program
+        Task {
+            guard let video = await importVideo() else { return }
+            // The scene it was chosen for, even if another is on screen by now.
+            send(["c": "background.set", "mode": "live", "source": video.id, "fit": "cover", "scene": scene])
+        }
+    }
+
+    func addVideoLayer() {
+        Task {
+            guard let video = await importVideo() else { return }
+            add(["id": video.id, "name": video.name, "type": "live", "source": video.id, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
+        }
+    }
+
+    func findNdi() {
+        guard let engine, !lookingForNdi else { return }
+        lookingForNdi = true
+        Task {
+            let found = await Task.detached { engine.ndiSources() }.value
+            // Not the app's own feeds: showing Program inside itself would loop on air.
+            let base = (options?.ndiName).flatMap { $0.isEmpty ? nil : $0 } ?? "Screen Display"
+            let host = ProcessInfo.processInfo.hostName.lowercased()
+            ndiSources = found.filter { name in
+                !(name.lowercased().hasPrefix(host) && ["Program", "Clean"].contains { name.hasSuffix("(\(base) \($0))") })
+            }
+            lookingForNdi = false
+        }
+    }
+
+    /// The show's source for an NDI name, adding one if there is none.
+    private func ndiSource(_ name: String) -> String? {
+        if let have = show.sources.first(where: { $0.source == name }) { return have.id }
+        makeRoomForSource()
+        let id = "n" + String(UUID().uuidString.prefix(8))
+        send(["c": "source.add", "source": ["id": id, "name": name, "kind": "ndi", "source": name]])
+        return problem.isEmpty ? id : nil
+    }
+
+    func useNdi(_ name: String) {
+        guard let id = ndiSource(name) else { return }
+        send(["c": "background.set", "mode": "live", "source": id, "fit": show.background?.fit ?? "cover"])
+    }
+
+    func addNdiBox(_ name: String) {
+        guard let source = ndiSource(name) else { return }
+        add(["id": "d" + String(UUID().uuidString.prefix(8)), "name": name, "type": "live", "source": source,
+             "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
+    }
+
+    func choosePictureBackground() {
+        guard let picture = importPicture() else { return }
+        send(["c": "background.set", "mode": "image", "file": picture.file, "fit": show.background?.fit ?? "cover"])
+    }
+
+    func addPictureLayer() {
+        guard let picture = importPicture() else { return }
+        let id = "p" + UUID().uuidString.prefix(8)
+        // Placed in the middle at half size; "contain" keeps its shape inside that box.
+        add(["id": id, "name": picture.name, "type": "image", "file": picture.file, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
+    }
+
+    /// Moves a layer's box. While a drag goes on the show isn't read again.
+    func place(_ id: String, _ box: CGRect, done: Bool) {
+        send(["c": "layer.update", "id": id, "rect": ["x": box.minX, "y": box.minY, "w": box.width, "h": box.height]], reread: done)
+    }
+
+    /// A camera in a small box over everything but the drawing.
+    func addCameraBox(_ name: String) {
+        guard let source = cameraSource(name) else { return }
+        add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": name, "type": "live", "source": source, "fit": "cover",
+             "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
+    }
+
+    /// A box showing a phone's camera. The phone is asked for video while the box is in the show.
+    func addPhoneBox(_ phone: BeamPhone) {
+        let source: String
+        if let have = show.sources.first(where: { $0.phone == phone.id }) {
+            source = have.id
+        } else {
+            makeRoomForSource()
+            source = "p" + String(UUID().uuidString.prefix(8))
+            send(["c": "source.add", "source": ["id": source, "name": phone.name, "kind": "phone", "phone": phone.id]])
+            guard problem.isEmpty else { return }
+        }
+        add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": phone.name, "type": "live", "source": source, "fit": "cover",
+             "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
+    }
+
+    /// A new layer goes just under the drawing, which stays on top.
+    private func add(_ layer: [String: Any]) {
+        let under = show.layers.firstIndex { $0.type == "ink" }
+        send(["c": "layer.add", "layer": layer])
+        if let under, let id = layer["id"], problem.isEmpty { send(["c": "layer.move", "id": id, "index": under]) }
+    }
+
+    func addWords(_ type: String) {
+        let id = type.prefix(1) + UUID().uuidString.prefix(8)
+        let box: (Int, Int, Int, Int), size: Int
+        switch type {
+        case "clock": (box, size) = ((1360, 40, 520, 160), 96)
+        case "timer": (box, size) = ((560, 380, 800, 320), 220)
+        default: (box, size) = ((160, 780, 1600, 200), 96)
+        }
+        var layer: [String: Any] = ["id": String(id), "name": type.capitalized, "type": type, "size": size,
+                                    "rect": ["x": box.0, "y": box.1, "w": box.2, "h": box.3]]
+        if type == "text" { layer["text"] = "Welcome" }
+        add(layer)
+    }
+
+    // MARK: Full screen
+
+    /// Opens, moves or closes the full-screen picture to match what was asked for and what is
+    /// plugged in.
+    private func placeOutput(reopen: Bool) {
+        let chosen = NSScreen.screens.first { $0.localizedName == outputScreen }
+        // With nothing chosen, the last display is the likely projector.
+        let screen = outputScreen.isEmpty ? NSScreen.screens.last : chosen
+        if let window = outputWindow, reopen || !fullScreen || screen == nil || window.screen != screen {
+            window.close()
+            window.contentView = nil
+            outputWindow = nil
+        }
+        guard fullScreen, outputWindow == nil, let engine, let screen else { return }
+        let window = OutputWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.backgroundColor = .black
+        window.level = .statusBar
+        // 1.x is drawn on where it is shown, so this takes the pointer as the main window does.
+        let picture = MetalView(engine: engine, id: 1)
+        picture.onStroke = { [weak self] in self?.send($0) }
+        let content = LetterboxView(picture)
+        // Over the picture on this screen only; the engine's outputs never carry it.
+        let words = NSTextField(labelWithString: notice)
+        words.isHidden = notice.isEmpty
+        words.font = .systemFont(ofSize: 24, weight: .medium)
+        words.textColor = .white
+        words.drawsBackground = true
+        words.backgroundColor = NSColor(white: 0.1, alpha: 0.9)
+        words.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(words)
+        NSLayoutConstraint.activate([
+            words.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -40),
+        ])
+        outputNotice = words
+        window.contentView = content
+        window.onEscape = { [weak self] in self?.fullScreen = false }
+        window.setFrame(screen.frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        outputWindow = window
+    }
+
+    func quit() {
+        fullScreen = false
+        do {
+            try engine?.stop()
+        } catch {
+            NSLog("Screen Display could not save: %@", error.localizedDescription)
+        }
+    }
+}
+
+final class OutputWindow: NSWindow {
+    var onEscape: () -> Void = {}
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape() }
+}

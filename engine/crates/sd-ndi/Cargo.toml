@@ -1,0 +1,13 @@
+[package]
+name = "sd-ndi"
+description = "NDI in and out for Screen Display, through NDI's own runtime library loaded at run time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sd-core.workspace = true
+libloading.workspace = true
+thiserror.workspace = true

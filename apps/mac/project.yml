@@ -1,0 +1,34 @@
+name: ScreenDisplay
+options:
+  deploymentTarget:
+    macOS: "15.0"
+targets:
+  ScreenDisplay:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      - Generated
+      # The licence of the title font built into the engine has to travel with the app.
+      - path: ../../engine/crates/sd-render/fonts/Fraunces-OFL.txt
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Screen Display Dev
+        CFBundleIconFile: AppIcon
+        NSCameraUsageDescription: Screen Display shows your camera behind the drawing.
+        NSLocalNetworkUsageDescription: Screen Display sends its picture to NDI receivers, and lets phones and iPads join, on your network.
+        NSBonjourServices: [_ndi._tcp]
+    settings:
+      base:
+        # Its own ID, so the released app's permissions and settings are never touched.
+        PRODUCT_BUNDLE_IDENTIFIER: com.screendisplay.app.dev
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Generated/sd_ffiFFI.h
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../../engine/target/release
+        OTHER_LDFLAGS: -lsd_ffi -framework Metal -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreMediaIO -framework CoreGraphics -lc++ -liconv
+        # Signed for this computer only. Release signing belongs to phase 6.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
