@@ -135,7 +135,7 @@ pub fn load(dir: &Path) -> Result<(Settings, Show), StoreError> {
     let settings: Option<Settings> = read(&dir.join(SETTINGS_FILE))?;
     let show: Option<Show> = read(&dir.join(SHOW_FILE))?.map(Show::repaired);
     let mut settings = settings.unwrap_or_default();
-    let mut show = show.unwrap_or_else(Show::new);
+    let mut show = show.unwrap_or_default();
     if !settings.imported_1x {
         // A damaged export must not stop 2.0 from starting: it is 1.x's file, and stays as it is.
         let text = fs::read_to_string(dir.join(EXPORT_FILE)).ok();
