@@ -19,6 +19,9 @@ async fn next(ws: &mut Socket, t: &str) -> Value {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let m = ws.next().await.expect("open").unwrap();
+            if !m.is_text() {
+                continue;
+            }
             let m: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
             if m["t"] == t {
                 return m;
@@ -27,6 +30,20 @@ async fn next(ws: &mut Socket, t: &str) -> Value {
     })
     .await
     .unwrap_or_else(|_| panic!("no {t}"))
+}
+
+/// The next picture.
+async fn picture(ws: &mut Socket) -> Vec<u8> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let m = ws.next().await.expect("open").unwrap();
+            if m.is_binary() {
+                return m.into_data().to_vec();
+            }
+        }
+    })
+    .await
+    .expect("no picture")
 }
 
 async fn connect(port: u16, pin: &str) -> (Socket, Value) {
@@ -93,6 +110,18 @@ async fn signs_in_draws_and_follows_the_show() {
     assert!(stroke.points[0].x == 1440.0 && (stroke.width - 9.6).abs() < 0.01);
     send(&mut ws, json!({ "t": "cmd", "c": "clear" })).await;
     next(&mut ws, "clear").await;
+
+    // A picture goes out, and no other until the page has answered for it.
+    cmd(json!({ "c": "background.set", "mode": "image", "file": "a.png" }));
+    assert_eq!(next(&mut ws, "bg").await["mode"], "live");
+    hub.put_picture(Some(vec![1].into()));
+    assert_eq!(picture(&mut ws).await, [1]);
+    hub.put_picture(Some(vec![2].into()));
+    hub.put_picture(Some(vec![3].into()));
+    cmd(json!({ "c": "ink.hide" }));
+    assert_eq!(next(&mut ws, "hidden").await["v"], true);
+    send(&mut ws, json!({ "t": "seen" })).await;
+    assert_eq!(picture(&mut ws).await, [3]);
 
     for _ in 0..5 {
         assert_eq!(connect(port, "000000").await.1["ok"], false);

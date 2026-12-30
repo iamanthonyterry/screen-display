@@ -215,10 +215,11 @@ fn pictures(show: &Show) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The camera the scene on air needs, as (source id, device).
-fn wanted_camera(show: &Show) -> Option<(String, String)> {
+/// The camera the scene on air needs, as (source id, device); no device for the test pattern.
+fn wanted_camera(show: &Show) -> Option<(String, Option<String>)> {
     show.sources_in(&show.program).into_iter().find_map(|id| match &show.source(id)?.kind {
-        SourceKind::Camera { device } => Some((id.to_string(), device.clone())),
+        SourceKind::Camera { device } => Some((id.to_string(), Some(device.clone()))),
+        SourceKind::TestPattern => Some((id.to_string(), None)),
         _ => None,
     })
 }
@@ -230,7 +231,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut program = c.output(PixelFormat::None);
     let mut ndi: Option<(sd_ndi::Sender, Output)> = None;
     // The camera follows the show: it is open while the scene on air uses it.
-    let mut wanted: Option<(String, String)> = None;
+    let mut wanted: Option<(String, Option<String>)> = None;
     let mut camera: Option<sd_media::LiveSource> = None;
     // A camera can take seconds to open (or wait on a permission question), so it opens on a
     // thread of its own and the outputs keep running meanwhile. Pictures are read the same way.
@@ -246,6 +247,9 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let period = Duration::from_secs(1) / FPS;
     let mut due = Instant::now();
     let mut seen = 0;
+    // What is under the drawing, read back only while a web remote is watching.
+    let mut under: Option<Output> = None;
+    let jpegs = remote::encoder(hub.clone());
     loop {
         while let Ok(msg) = rx.try_recv() {
             match msg {
@@ -316,7 +320,11 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
             opening = wanted.clone().map(|(_, device)| {
                 let (tx, rx) = channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(sd_media::LiveSource::camera(&device, 1280, 720, FPS).map_err(|e| e.to_string()));
+                    let source = match device {
+                        Some(device) => sd_media::LiveSource::camera(&device, 1280, 720, FPS),
+                        None => Ok(sd_media::LiveSource::test_pattern(1280, 720, FPS)),
+                    };
+                    let _ = tx.send(source.map_err(|e| e.to_string()));
                 });
                 rx
             });
@@ -352,6 +360,18 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                 });
             });
             (s.ndi_sent, s.ndi_dropped) = (sender.sent(), sender.dropped() + out.dropped());
+        }
+        if hub.picture_wanted() && sd_net::has_picture(&show) {
+            let out = under.get_or_insert_with(|| c.output(PixelFormat::Rgba));
+            c.render(&show, out, true);
+            let _ = gpu.device.poll(sd_render::wgpu_poll());
+            let area = show.area_rect();
+            out.collect(|f| {
+                // A picture still being compressed means this one is skipped.
+                let _ = jpegs.try_send((f.bytes.to_vec(), f.stride, area));
+            });
+        } else if under.take().is_some() || !sd_net::has_picture(&show) {
+            hub.put_picture(None);
         }
         for w in windows.values() {
             if !present(&gpu, w, &program) {

@@ -12,5 +12,5 @@ pub mod remote;
 pub use control::Client;
 
 pub use control::{ControlConfig, ControlServer};
-pub use hub::{Hub, Push};
-pub use remote::{CheckPin, RemoteConfig, RemoteServer};
+pub use hub::{Hub, Picture, Push};
+pub use remote::{CheckPin, RemoteConfig, RemoteServer, has_picture};

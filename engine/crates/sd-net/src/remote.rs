@@ -1,6 +1,10 @@
 //! The web remote: 1.x's own page (`remote.html`), served on the local network. A phone or iPad
-//! signs in with a PIN and draws on the show. The page speaks the same messages as with 1.x; the
-//! camera picture (WebRTC) is not served yet, so it draws over black or a plain color.
+//! signs in with a PIN and draws on the show. The page speaks the same messages as with 1.x,
+//! except for what is under the drawing: not WebRTC, but JPEG pictures over the same socket, one
+//! at a time, the next only after the page says it has shown the last.
+//
+// shortcut: JPEG needs roughly 10 to 20 Mbit/s a device for moving video; use H.264 over WebRTC
+// if a venue's Wi-Fi can't carry it.
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -217,16 +221,29 @@ async fn serve(s: Arc<Shared>, mut socket: WebSocket, ip: IpAddr) {
     let mut viewer = Viewer::new(format!("c{id}"));
     let mut tick = tokio::time::interval(SYNC_EVERY);
     let (mut heard, mut pinging) = (Instant::now(), Instant::now());
+    let mut pictures = s.hub.pictures();
+    pictures.mark_changed();
+    // A picture is on its way to the page; sending more would only queue up old ones.
+    let mut sending = false;
     let mut open = say(&mut socket, json!({ "t": "auth", "ok": true, "id": viewer.id, "host": true })).await;
     while open {
         let out = tokio::select! {
             m = hear(&mut socket) => {
                 let Some(m) = m else { break };
                 heard = Instant::now();
-                viewer.receive(&s.hub, &m);
+                if m["t"] == "seen" {
+                    sending = false;
+                } else {
+                    viewer.receive(&s.hub, &m);
+                }
                 continue;
             }
-            _ = tick.tick() => viewer.sync(&s.hub, &s.cfg),
+            _ = tick.tick() => viewer.sync(&s.hub, &s.cfg).into_iter().map(|m| Message::Text(m.to_string().into())).collect(),
+            Ok(()) = pictures.changed(), if !sending => {
+                let picture = pictures.borrow_and_update().clone();
+                sending = picture.is_some();
+                picture.map(|p| Message::Binary(p.to_vec().into())).into_iter().collect::<Vec<_>>()
+            }
             _ = stopped.wait_for(|x| *x) => break,
         };
         if heard.elapsed() >= SILENT {
@@ -237,7 +254,7 @@ async fn serve(s: Arc<Shared>, mut socket: WebSocket, ip: IpAddr) {
             open = send(&mut socket, Message::Ping(Vec::new().into())).await;
         }
         for m in out {
-            open = open && say(&mut socket, m).await;
+            open = open && send(&mut socket, m).await;
         }
     }
     // Lines the device was in the middle of stay, as if the pen had lifted.
@@ -258,7 +275,15 @@ struct Known {
 struct Look {
     area: Rect,
     color: Rgba,
+    live: bool,
     hidden: bool,
+}
+
+/// Whether anything but a plain color is under the drawing on air.
+pub fn has_picture(show: &Show) -> bool {
+    show.scene(&show.program).is_some_and(|scene| {
+        scene.layers.iter().any(|l| l.visible && !matches!(l.kind, LayerKind::Ink | LayerKind::Background(Background::Blank { .. })))
+    })
 }
 
 fn look(show: &Show) -> Look {
@@ -271,11 +296,13 @@ fn look(show: &Show) -> Look {
             })
         })
         .unwrap_or(Rgba::BLACK);
-    Look { area: show.area_rect(), color, hidden: show.ink.hidden }
+    Look { area: show.area_rect(), color, live: has_picture(show), hidden: show.ink.hidden }
 }
 
 fn background(look: Look) -> Value {
-    json!({ "mode": "blank", "color": look.color.to_hex(), "fit": "contain", "crop": "center" })
+    // The pictures are already cut to the drawing area, so the page stretches them to fit it.
+    let (mode, fit) = if look.live { ("live", "fill") } else { ("blank", "contain") };
+    json!({ "mode": mode, "color": look.color.to_hex(), "fit": fit, "crop": "center" })
 }
 
 /// Points as the page takes them: flat pairs, 0 to 1 across the drawing area.
@@ -382,7 +409,7 @@ impl Viewer {
         out.append(&mut added);
 
         let old = self.look.replace(now).unwrap_or(now);
-        if old.color != now.color {
+        if old.color != now.color || old.live != now.live {
             let mut m = background(now);
             m["t"] = json!("bg");
             out.push(m);

@@ -1,12 +1,50 @@
 //! The web remote's switch: whether it is served, at which address and behind which PIN.
 
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use sd_core::layer::Rect;
 use sd_net::{Hub, RemoteConfig, RemoteServer};
 use sd_store::PinHash;
 use tokio::runtime::Runtime;
 
 use crate::midi::Map;
+
+/// The longest side of the picture sent to a phone or iPad.
+const PICTURE_SIDE: u32 = 1280;
+
+/// A frame as read back: its bytes, bytes a row, and the drawing area to cut out of it.
+type ReadBack = (Vec<u8>, u32, Rect);
+
+/// Cuts the drawing area out of each frame and compresses it, on a thread of its own so the
+/// outputs never wait. It ends when the sender is dropped.
+pub(crate) fn encoder(hub: Hub) -> SyncSender<ReadBack> {
+    let (tx, rx) = sync_channel::<ReadBack>(1);
+    std::thread::spawn(move || {
+        let mut last = image::RgbImage::default();
+        for (bytes, stride, area) in rx {
+            let (x, y, w, h) = (area.x.round() as u32, area.y.round() as u32, area.w.round() as u32, area.h.round() as u32);
+            let cut = image::RgbImage::from_fn(w, h, |i, j| {
+                let at = ((y + j) * stride + (x + i) * 4) as usize;
+                image::Rgb([bytes[at], bytes[at + 1], bytes[at + 2]])
+            });
+            // A still picture is sent once.
+            if cut == last && hub.pictures().borrow().is_some() {
+                continue;
+            }
+            let scale = f64::from(PICTURE_SIDE) / f64::from(w.max(h));
+            let small =
+                (scale < 1.0).then(|| image::imageops::thumbnail(&cut, (f64::from(w) * scale) as u32, (f64::from(h) * scale) as u32));
+            let mut jpeg = Vec::new();
+            let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 70);
+            if small.as_ref().unwrap_or(&cut).write_with_encoder(encoder).is_ok() {
+                hub.put_picture(Some(jpeg.into()));
+            }
+            last = cut;
+        }
+    });
+    tx
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Status {

@@ -65,6 +65,7 @@ body[data-layout="split"] #splitter { display: block; }
 #stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000; overflow: hidden; }
 #stage::after { content: ''; position: absolute; inset: 0; border: 2px solid rgba(255,255,255,.7); outline: 1px solid rgba(0,0,0,.6); outline-offset: -2px; pointer-events: none; z-index: 5; }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+#cam { position: absolute; inset: 0; width: 100%; height: 100%; }
 #ink { position: absolute; inset: 0; transition: opacity .25s; }
 #ink.hidden { opacity: 0; }
 #ink canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
@@ -102,6 +103,7 @@ body[data-layout="split"] #splitter { display: block; }
   <div id="drawPane" class="pane">
     <div id="stage" hidden>
       <video id="video" autoplay muted playsinline></video>
+      <canvas id="cam" hidden></canvas>
       <div id="ink"><canvas id="committed"></canvas><canvas id="live"></canvas></div>
     </div>
     <div id="banner" hidden></div>
@@ -168,7 +170,7 @@ let penIndex = store.get('pen', 0), sizeMul = store.get('size', 1);
 const CUSTOM = PENS.findIndex(p => p.custom);
 PENS[CUSTOM].color = store.get('customColor', PENS[CUSTOM].color);
 
-const stage = $('stage'), video = $('video');
+const stage = $('stage'), video = $('video'), cam = $('cam');
 const drawPane = $('drawPane'), notesPane = $('notesPane'), notesEl = $('notes'), splitter = $('splitter');
 const committed = $('committed'), live = $('live');
 const cctx = committed.getContext('2d'), lctx = live.getContext('2d');
@@ -420,6 +422,7 @@ function applyBg() {
   const blank = bg.mode === 'blank';
   stage.style.background = blank ? bg.color : '#000';
   video.style.display = blank ? 'none' : '';
+  if (blank) cam.hidden = true;
   const crop = bg.fit === 'crop';
   video.style.objectFit = crop ? 'cover' : bg.fit;
   video.style.objectPosition = crop ? ({ left: 'left center', right: 'right center', top: 'center top', bottom: 'center bottom' }[bg.crop] || 'center') : '';
@@ -557,6 +560,21 @@ async function startRtc() {
   for (const c of early) send({ t: 'ice', c });
 }
 
+// ---------- video (pictures, from Screen Display 2.0) ----------
+// One JPEG at a time: the host sends the next once this one is answered.
+async function showPicture(blob) {
+  try {
+    const picture = await createImageBitmap(blob);
+    if (bg.mode !== 'blank') {
+      cam.width = picture.width; cam.height = picture.height;
+      cam.getContext('2d').drawImage(picture, 0, 0);
+      cam.hidden = false;
+    }
+    picture.close();
+  } catch {}
+  send({ t: 'seen' });
+}
+
 // ---------- connection ----------
 function banner(msg) { $('banner').hidden = !msg; $('banner').textContent = msg || ''; }
 
@@ -638,10 +656,15 @@ function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/`);
   const mine = ws;
   ws.onopen = () => send({ t: 'login', pin });
-  ws.onmessage = e => { if (ws === mine) { try { onMessage(JSON.parse(e.data)); } catch {} } };
+  ws.onmessage = e => {
+    if (ws !== mine) return;
+    if (typeof e.data !== 'string') return void showPicture(e.data);
+    try { onMessage(JSON.parse(e.data)); } catch {}
+  };
   ws.onclose = () => {
     if (ws !== mine) return;
     closePc();
+    cam.hidden = true;
     if (authedOnce) { banner('Connection lost — reconnecting…'); retry = setTimeout(connect, 1500); }
     else if (!$('loginErr').textContent) $('loginErr').textContent = 'Could not connect';
     $('go').disabled = false;

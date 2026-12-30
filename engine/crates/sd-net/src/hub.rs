@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use sd_core::protocol::{self, EventState};
 use sd_core::{Applied, Command, CommandError, Show};
 use serde_json::Value;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// What the hub tells everyone listening after a change.
 #[derive(Clone, Debug)]
@@ -19,16 +19,38 @@ pub enum Push {
 pub struct Hub {
     show: Arc<Mutex<Show>>,
     tx: broadcast::Sender<Push>,
+    /// The newest picture (JPEG) of what is under the drawing, for web remotes.
+    picture: watch::Sender<Picture>,
 }
+
+/// A JPEG, or none while there is nothing to show but a plain color.
+pub type Picture = Option<Arc<[u8]>>;
 
 impl Hub {
     pub fn new(show: Show) -> Self {
         let (tx, _) = broadcast::channel(256);
-        Hub { show: Arc::new(Mutex::new(show)), tx }
+        Hub { show: Arc::new(Mutex::new(show)), tx, picture: watch::Sender::new(None) }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Push> {
         self.tx.subscribe()
+    }
+
+    /// Watches the picture; the engine only makes one while somebody does.
+    pub fn pictures(&self) -> watch::Receiver<Picture> {
+        self.picture.subscribe()
+    }
+
+    pub fn picture_wanted(&self) -> bool {
+        self.picture.receiver_count() > 0
+    }
+
+    pub fn put_picture(&self, picture: Picture) {
+        self.picture.send_if_modified(|old| {
+            let changed = old.is_some() || picture.is_some();
+            *old = picture;
+            changed
+        });
     }
 
     /// A short look at the show, for drawing a frame or building a status. Keep the lock brief.
