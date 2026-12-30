@@ -2,6 +2,8 @@
 //! windows the app attached and to NDI. The app only sends commands and reads state, so nothing
 //! its interface does can hold a frame back.
 
+pub mod midi;
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -14,8 +16,6 @@ use sd_core::layer::{Background, LayerKind};
 use sd_core::{Command, Show, SourceKind};
 use sd_net::Hub;
 use sd_render::{Compositor, Gpu, Output, PixelFormat};
-use sd_store::Settings;
-
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
 const FPS: u32 = 30;
@@ -52,7 +52,8 @@ pub struct Engine {
     stats: Arc<Mutex<Stats>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     dir: PathBuf,
-    settings: Settings,
+    midi: Arc<midi::Map>,
+    listener: Mutex<Option<midi::Listener>>,
 }
 
 impl Engine {
@@ -68,7 +69,9 @@ impl Engine {
             let images = dir.join(IMAGES);
             std::thread::Builder::new().name("engine".into()).spawn(move || run(gpu, hub, stats, rx, &images)).map_err(|e| e.to_string())?
         };
-        Ok(Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, settings })
+        let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
+        let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
+        Ok(Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener })
     }
 
     /// A command as JSON, in the protocol 1 shape: `{"c":"pen.set","pen":2}`.
@@ -109,12 +112,31 @@ impl Engine {
         let _ = self.tx.send(Msg::Ndi(on));
     }
 
+    pub fn midi_status(&self) -> midi::Status {
+        self.midi.status()
+    }
+
+    /// The next note played is bound to `action`; an empty name stops waiting.
+    pub fn midi_learn(&self, action: &str) {
+        self.midi.learn(action);
+    }
+
+    pub fn midi_unbind(&self, action: &str) {
+        self.midi.bind(action, None);
+    }
+
+    /// Listens to the input with this name only; empty means all.
+    pub fn midi_select(&self, input: &str) {
+        self.midi.select(input);
+    }
+
     pub fn save(&self) -> Result<(), String> {
-        sd_store::save_settings(&self.dir, &self.settings).map_err(|e| e.to_string())?;
+        sd_store::save_settings(&self.dir, &self.midi.settings.lock().unwrap_or_else(|e| e.into_inner())).map_err(|e| e.to_string())?;
         sd_store::save_show(&self.dir, &self.show()).map_err(|e| e.to_string())
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        drop(self.listener.lock().unwrap_or_else(|e| e.into_inner()).take());
         let _ = self.tx.send(Msg::Stop);
         if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = t.join();

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Inspector: View {
     let model: EngineModel
+    @State private var showNotes = false
 
     var body: some View {
         Form {
@@ -20,6 +21,7 @@ struct Inspector: View {
                 .disabled(model.show.areaWidth == "full")
             }
             layers
+            midi
             Section("Output") {
                 Picker("Screen", selection: Binding(get: { model.outputScreen }, set: { model.outputScreen = $0 })) {
                     Text("Last display").tag("")
@@ -116,6 +118,48 @@ struct Inspector: View {
             }
             Button("Add picture…", systemImage: "plus") { model.addPictureLayer() }
         }
+    }
+
+    @ViewBuilder private var midi: some View {
+        if let midi = model.midi {
+            Section("MIDI") {
+                Picker("Input", selection: Binding(get: { midi.input }, set: { model.midiSelect($0) })) {
+                    Text("All inputs").tag("")
+                    ForEach(midi.inputs, id: \.self) { Text($0).tag($0) }
+                    if !midi.input.isEmpty, !midi.inputs.contains(midi.input) {
+                        Text("\(midi.input) (not found, using all)").tag(midi.input)
+                    }
+                }
+                LabeledContent("Last note", value: noteName(midi.lastNote))
+                if !midi.error.isEmpty {
+                    Text(midi.error).foregroundStyle(.red)
+                }
+                Toggle("Show notes", isOn: $showNotes)
+                if showNotes {
+                    ForEach(midi.actions, id: \.id) { action in
+                        HStack {
+                            Text(action.label)
+                            Spacer()
+                            Text(noteName(action.note)).foregroundStyle(.secondary).monospacedDigit()
+                            let learning = midi.learning == action.id
+                            Button(learning ? "Play a note…" : "Learn") { model.midiLearn(learning ? "" : action.id) }
+                                .accessibilityLabel(learning ? "Stop learning \(action.label)" : "Learn \(action.label)")
+                            Button("Unassign \(action.label)", systemImage: "xmark") { model.midiUnbind(action.id) }
+                                .labelStyle(.iconOnly)
+                                .disabled(action.note == nil)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+    }
+
+    /// As 1.x writes it: C4 (60).
+    private func noteName(_ note: UInt8?) -> String {
+        guard let note else { return "none" }
+        let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+        return "\(names[Int(note) % 12])\(Int(note) / 12 - 1) (\(note))"
     }
 
     private func toggle(_ layer: ShowState.Layer, _ key: String, _ on: Bool, _ onImage: String, _ offImage: String,

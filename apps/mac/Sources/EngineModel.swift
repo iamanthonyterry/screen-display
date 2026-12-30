@@ -16,6 +16,7 @@ final class EngineModel {
     private(set) var problem = ""
     /// What the engine could not do (camera, picture, NDI), asked for once a second.
     private(set) var engineProblem = ""
+    private(set) var midi: MidiStatus?
     private(set) var cameras: [String] = []
     private(set) var screens = NSScreen.screens.map(\.localizedName)
 
@@ -43,11 +44,38 @@ final class EngineModel {
                 self.engineProblem = error
             }
         }
+        // Notes arrive on the engine's side; look often enough that the controls keep up.
+        midi = engine?.midiStatus()
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readMidi() }
+        }
         for name in [NSApplication.didChangeScreenParametersNotification, AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.devicesChanged() }
             }
         }
+    }
+
+    private func readMidi() {
+        guard let next = engine?.midiStatus(), next != midi else { return }
+        let played = next.heard != midi?.heard
+        midi = next
+        if played { refresh() }
+    }
+
+    func midiLearn(_ action: String) {
+        engine?.midiLearn(action: action)
+        readMidi()
+    }
+
+    func midiUnbind(_ action: String) {
+        engine?.midiUnbind(action: action)
+        readMidi()
+    }
+
+    func midiSelect(_ input: String) {
+        engine?.midiSelect(input: input)
+        readMidi()
     }
 
     private func findCameras() {

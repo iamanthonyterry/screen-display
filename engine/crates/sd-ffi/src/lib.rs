@@ -24,6 +24,24 @@ pub struct Stats {
     pub error: String,
 }
 
+#[derive(uniffi::Record)]
+pub struct MidiAction {
+    pub id: String,
+    pub label: String,
+    pub note: Option<u8>,
+}
+
+#[derive(uniffi::Record)]
+pub struct MidiStatus {
+    pub inputs: Vec<String>,
+    pub input: String,
+    pub last_note: Option<u8>,
+    pub learning: String,
+    pub actions: Vec<MidiAction>,
+    pub heard: u64,
+    pub error: String,
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine(sd_engine::Engine);
 
@@ -73,6 +91,33 @@ impl Engine {
 
     pub fn set_ndi(&self, on: bool) {
         self.0.set_ndi(on)
+    }
+
+    pub fn midi_status(&self) -> MidiStatus {
+        let s = self.0.midi_status();
+        let actions =
+            sd_engine::midi::actions().into_iter().zip(s.notes).map(|(a, note)| MidiAction { id: a.id, label: a.label, note }).collect();
+        MidiStatus {
+            inputs: s.inputs,
+            input: s.input,
+            last_note: s.last_note,
+            learning: s.learning,
+            actions,
+            heard: s.heard,
+            error: s.error,
+        }
+    }
+
+    pub fn midi_learn(&self, action: String) {
+        self.0.midi_learn(&action)
+    }
+
+    pub fn midi_unbind(&self, action: String) {
+        self.0.midi_unbind(&action)
+    }
+
+    pub fn midi_select(&self, input: String) {
+        self.0.midi_select(&input)
     }
 
     pub fn stop(&self) -> Result<(), EngineError> {
