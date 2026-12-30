@@ -222,6 +222,9 @@ function ensureTick() {
   if (!show.raf) show.raf = requestAnimationFrame(tickShow);
 }
 
+// Counts schedules and stops, so one still waiting on the clock can tell it is out of date.
+let asked = 0;
+
 function startShow(msg) {
   if (!started) return;
   const pulses = pulsesFrom(msg);
@@ -292,6 +295,7 @@ function flashNow({ at, onMs = 120 }) {
 }
 
 function stopShow() {
+  asked += 1;
   show.running = false;
   extraFlashes = [];
   if (show.raf) cancelAnimationFrame(show.raf);
@@ -585,7 +589,9 @@ function listen() {
     const msg = JSON.parse(event.data);
     if (msg.action === 'schedule') {
       // Fresh clock sync first, so the beats line up. The lead-in covers this time.
+      const mine = ++asked;
       await syncClock(4);
+      if (mine !== asked) return;
       startShow(msg);
       report();
     }

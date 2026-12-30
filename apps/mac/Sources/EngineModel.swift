@@ -12,6 +12,12 @@ final class EngineModel {
     @ObservationIgnored private var outputWindow: NSWindow?
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
+    /// The tempo both the beat show and the sequencer play at.
+    var bpm = 120.0 { didSet { if sequenceStart != nil { playSequence() } } }
+    /// The sequencer's rows, one per group of phones, sixteen steps each from bit 0.
+    var steps: [UInt16] = [0x1111, 0x4444, 0x5555, 0x8080] { didSet { if sequenceStart != nil { playSequence() } } }
+    /// When the sequence's first step lands on the phones; nil while it is stopped.
+    private(set) var sequenceStart: Date?
     @ObservationIgnored let phoneVideo = PhoneVideo()
     /// The scene that was on air before a phone took over.
     private(set) var sceneBeforePhone = ""
@@ -197,6 +203,7 @@ final class EngineModel {
     }
 
     func setBeam(_ on: Bool) {
+        if !on { sequenceStart = nil }
         engine?.beamSetOn(on: on)
         beam = engine?.beamStatus()
     }
@@ -207,10 +214,20 @@ final class EngineModel {
     }
 
     func beamStart(_ bpm: Double, _ seconds: Double, _ flashes: Int) {
+        sequenceStart = nil
         engine?.beamStart(bpm: bpm, seconds: seconds, flashes: UInt32(flashes))
     }
 
-    func beamStop() { engine?.beamStop() }
+    func beamStop() {
+        sequenceStart = nil
+        engine?.beamStop()
+    }
+
+    func playSequence() {
+        // The engine gives phones three seconds to get ready.
+        if sequenceStart == nil { sequenceStart = Date().addingTimeInterval(3) }
+        engine?.beamSequence(bpm: bpm, rows: steps)
+    }
 
     func beamFlash() { engine?.beamFlash() }
 

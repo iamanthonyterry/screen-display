@@ -311,6 +311,10 @@ impl Engine {
         self.beam.with(|s| _ = s.start_show(bpm, seconds, flashes));
     }
 
+    pub fn beam_sequence(&self, bpm: f64, rows: &[u16]) {
+        self.beam.with(|s| s.play_sequence(bpm, rows));
+    }
+
     pub fn beam_stop(&self) {
         self.beam.with(|s| s.stop_show());
     }

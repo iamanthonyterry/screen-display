@@ -308,6 +308,10 @@ impl Engine {
         self.0.beam_start(bpm, seconds, flashes)
     }
 
+    pub fn beam_sequence(&self, bpm: f64, rows: Vec<u16>) {
+        self.0.beam_sequence(bpm, &rows)
+    }
+
     pub fn beam_stop(&self) {
         self.0.beam_stop()
     }

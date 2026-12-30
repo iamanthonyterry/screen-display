@@ -24,6 +24,9 @@ struct ShowControl: View {
                         if !model.message.isEmpty { Text(model.message).foregroundStyle(.red) }
                     }
                     if let beam = model.beam, beam.on {
+                        Section("Sequencer") {
+                            Sequencer(model: model)
+                        }
                         Section("Lights") {
                             HStack {
                                 Button("All on") { model.setPhoneLight("", true) }
@@ -88,6 +91,7 @@ struct ShowControl: View {
             }
             HStack {
                 Text("\(phone.number). \(phone.name)").lineLimit(1)
+                Text("group \((phone.number - 1) % 4 + 1)").font(.caption).foregroundStyle(.secondary)
                 if live { Text("LIVE").bold().foregroundStyle(.red) }
                 Spacer()
                 Toggle(isOn: Binding(get: { phone.light }, set: { model.setPhoneLight(phone.id, $0) })) {

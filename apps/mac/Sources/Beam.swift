@@ -51,7 +51,6 @@ struct BeamControls: View {
 struct LightShow: View {
     var model: EngineModel
     var beam: BeamStatus
-    @State private var bpm = 120.0
     @State private var seconds = 30.0
     @State private var flashes = 1
     @State private var taps: [Date] = []
@@ -64,14 +63,14 @@ struct LightShow: View {
             ForEach(["all", "alternate", "rolling", "random"], id: \.self) { Text($0.capitalized).tag($0) }
         }
         Toggle("Flash screens, not lights", isOn: look(beam, \.screenOnly))
-        Stepper("\(Int(bpm)) beats a minute", value: $bpm, in: 40...220)
+        Stepper("\(Int(model.bpm)) beats a minute", value: Binding(get: { model.bpm }, set: { model.bpm = $0 }), in: 40...220)
         Button("Tap the tempo", action: tap)
         Stepper("For \(Int(seconds)) seconds", value: $seconds, in: 5...600, step: 5)
         Picker("Flashes a beat", selection: $flashes) {
             ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
         }
         HStack {
-            Button("Start") { model.beamStart(bpm, seconds, flashes) }
+            Button("Start") { model.beamStart(model.bpm, seconds, flashes) }
             Button("Stop") { model.beamStop() }
             Button("Flash") { model.beamFlash() }
         }
@@ -92,7 +91,7 @@ struct LightShow: View {
         taps = Array((taps + [now]).suffix(6))
         if taps.count > 1 {
             let beat = now.timeIntervalSince(taps[0]) / Double(taps.count - 1)
-            bpm = min(220, max(40, (60 / beat).rounded()))
+            model.bpm = min(220, max(40, (60 / beat).rounded()))
         }
     }
 }
