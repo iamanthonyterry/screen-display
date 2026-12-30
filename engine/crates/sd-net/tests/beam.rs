@@ -96,6 +96,30 @@ async fn phones_join_follow_the_show_and_keep_their_number() {
 }
 
 #[tokio::test]
+async fn a_held_light_reaches_only_its_phone_and_survives_a_rejoin() {
+    let server = server().await;
+    let (mut a, mut seen_a) = open(server.http_port, "a").await;
+    let (b, _) = open(server.http_port, "b").await;
+    online(&server, 2).await;
+    server.set_light(Some("a"), true);
+    until(&mut a, &mut seen_a, r#""action":"light","on":true"#).await;
+    assert_eq!(server.phones().iter().map(|p| p.light).collect::<Vec<_>>(), [true, false]);
+    server.sharpen(&["a".into()]);
+    until(&mut a, &mut seen_a, r#""quality":"high""#).await;
+
+    drop(a);
+    online(&server, 1).await;
+    let (mut a, mut again) = open(server.http_port, "a").await;
+    until(&mut a, &mut again, r#""quality":"high""#).await;
+    assert!(again.contains(r#""action":"light","on":true"#));
+
+    server.set_light(None, false);
+    assert!(server.phones().iter().all(|p| !p.light));
+    drop(b);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_port_in_use_is_refused() {
     let first = server().await;
     let (cert, key) = certificate();

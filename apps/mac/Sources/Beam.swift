@@ -4,11 +4,8 @@ import SwiftUI
 
 struct BeamControls: View {
     var model: EngineModel
-    @State private var bpm = 120.0
-    @State private var seconds = 30.0
-    @State private var flashes = 1
-    @State private var taps: [Date] = []
     @State private var showPhones = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         if let beam = model.beam {
@@ -19,6 +16,7 @@ struct BeamControls: View {
                 }
                 if beam.on {
                     Text(beam.url).textSelection(.enabled)
+                    Button("Open show control") { openWindow(id: ShowControl.id) }
                     Button("Put the join code on the canvas") { model.addJoinCode() }
                         .disabled(model.show.layers.contains { $0.type == "beamJoin" })
                     let online = beam.phones.filter(\.online).count
@@ -41,13 +39,24 @@ struct BeamControls: View {
                             }
                         }
                     }
-                    lights(beam)
+                    LightShow(model: model, beam: beam)
                 }
             }
         }
     }
 
-    @ViewBuilder private func lights(_ beam: BeamStatus) -> some View {
+}
+
+/// The beat controls, used in the side panel and in show control.
+struct LightShow: View {
+    var model: EngineModel
+    var beam: BeamStatus
+    @State private var bpm = 120.0
+    @State private var seconds = 30.0
+    @State private var flashes = 1
+    @State private var taps: [Date] = []
+
+    var body: some View {
         Picker("Color", selection: look(beam, \.color)) {
             ForEach(["white", "warm", "red", "blue"], id: \.self) { Text($0.capitalized).tag($0) }
         }

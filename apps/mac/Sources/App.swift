@@ -9,6 +9,10 @@ struct ScreenDisplayApp: App {
             ContentView(model: delegate.model)
                 .frame(minWidth: 1000, minHeight: 600)
         }
+        Window("Show Control", id: ShowControl.id) {
+            ShowControl(model: delegate.model)
+                .frame(minWidth: 900, minHeight: 560)
+        }
     }
 }
 

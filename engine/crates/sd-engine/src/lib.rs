@@ -8,6 +8,7 @@ pub mod remote;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -67,6 +68,7 @@ pub struct Engine {
     remote: remote::Remote,
     videos: Videos,
     beam: beam::Beam,
+    previewing: AtomicBool,
 }
 
 impl Engine {
@@ -90,7 +92,19 @@ impl Engine {
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
         let beam = beam::Beam::new(&dir)?;
-        let engine = Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote, videos, beam };
+        let engine = Engine {
+            hub,
+            tx,
+            stats,
+            thread: Mutex::new(Some(thread)),
+            dir,
+            midi,
+            listener,
+            remote,
+            videos,
+            beam,
+            previewing: AtomicBool::new(false),
+        };
         engine.send_ndi_setup();
         Ok(engine)
     }
@@ -212,10 +226,14 @@ impl Engine {
         if self.beam.moved() {
             self.beam_set_on(true);
         }
-        // Only phones the show has a place for send video, so the rest leave the Wi-Fi alone.
+        // Only phones that are on the canvas, or being previewed, send video; the rest leave the Wi-Fi alone.
+        let online: Vec<String> = self.beam.status().phones.into_iter().filter(|p| p.online && !p.no_video).map(|p| p.id).collect();
+        let (wanted, live) = wanted_phones(&self.hub.show().clone(), &online, self.previewing.load(Ordering::Relaxed));
+        self.beam.with(|s| {
+            s.want_video(&wanted);
+            s.sharpen(&live);
+        });
         let phones = self.phone_sources();
-        let wanted: Vec<String> = phones.iter().map(|(_, phone)| phone.clone()).take(MAX_PHONE_VIDEO).collect();
-        self.beam.with(|s| s.want_video(&wanted));
         let status = self.beam.status();
         // A phone that left, or lost its link, mustn't stay on screen as a frozen picture.
         let here = |phone: &str| status.phones.iter().any(|p| p.video && p.id == phone);
@@ -242,7 +260,8 @@ impl Engine {
         show.sources.iter().filter_map(phone).collect()
     }
 
-    /// The phones' pictures since the last call, as H.264 for the app to decode, by source id.
+    /// The phones' pictures since the last call, as H.264 for the app to decode, each with the
+    /// source that draws it, or an empty one for a preview.
     pub fn phone_video(&self) -> Vec<(String, sd_net::beam::Sample)> {
         let mut samples = Vec::new();
         self.beam.with(|s| samples = s.take_video());
@@ -250,15 +269,25 @@ impl Engine {
             return Vec::new();
         }
         let sources = self.phone_sources();
-        let named = |sample: sd_net::beam::Sample| sources.iter().find(|(_, p)| *p == sample.id).map(|(id, _)| (id.clone(), sample));
-        samples.into_iter().filter_map(named).collect()
+        let named = |sample: sd_net::beam::Sample| {
+            let source = sources.iter().find(|(_, p)| *p == sample.id).map(|(id, _)| id.clone());
+            (source.unwrap_or_default(), sample)
+        };
+        samples.into_iter().map(named).collect()
     }
 
-    /// Asks the phone behind a source for a whole picture.
-    pub fn phone_keyframe(&self, source: &str) {
-        if let Some((_, phone)) = self.phone_sources().into_iter().find(|(id, _)| id == source) {
-            self.beam.with(|s| s.keyframe(&phone));
-        }
+    /// Asks a phone for a whole picture.
+    pub fn phone_keyframe(&self, phone: &str) {
+        self.beam.with(|s| s.keyframe(phone));
+    }
+
+    /// While on, every phone sends its camera, for the show control view.
+    pub fn beam_preview(&self, on: bool) {
+        self.previewing.store(on, Ordering::Relaxed);
+    }
+
+    pub fn beam_light(&self, phone: Option<&str>, on: bool) {
+        self.beam.with(|s| s.set_light(phone, on));
     }
 
     pub fn beam_set_look(&self, look: sd_net::beam::Look) {
@@ -661,5 +690,52 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
 
         due += period;
         std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// The phones to ask for video, most needed first, and which of them are on air. The limit drops
+/// previews before it drops a phone that is on the canvas.
+fn wanted_phones(show: &sd_core::Show, online: &[String], preview: bool) -> (Vec<String>, Vec<String>) {
+    let drawn = |scene: &str| -> Vec<String> {
+        let phone = |id: &str| match &show.sources.iter().find(|s| s.id == id)?.kind {
+            SourceKind::Phone { phone } => Some(phone.clone()),
+            _ => None,
+        };
+        show.sources_in(scene).into_iter().filter_map(phone).collect()
+    };
+    let live = drawn(&show.program);
+    let mut wanted = Vec::new();
+    let previews = online.iter().filter(|_| preview).cloned();
+    for phone in live.iter().cloned().chain(show.scenes.iter().flat_map(|s| drawn(&s.id))).chain(previews) {
+        // A saved box for a phone that has gone mustn't take a place from one that is here.
+        if online.contains(&phone) && !wanted.contains(&phone) {
+            wanted.push(phone);
+        }
+    }
+    wanted.truncate(MAX_PHONE_VIDEO);
+    (wanted, live)
+}
+
+#[cfg(test)]
+mod phone_tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_on_air_outlasts_the_previews() {
+        let mut show = sd_core::Show::new();
+        let source = serde_json::json!({"c": "source.add", "source": {"id": "p1", "name": "A", "kind": "phone", "phone": "zed"}});
+        let scene = show.program.clone();
+        let live = serde_json::json!({"c": "background.set", "mode": "live", "source": "p1", "scene": scene});
+        for command in [source, live] {
+            show.apply(serde_json::from_value(command).unwrap()).unwrap();
+        }
+        let mut online: Vec<String> = (0..20).map(|n| format!("phone{n}")).collect();
+        online.push("zed".into());
+        let (wanted, on_air) = wanted_phones(&show, &online, true);
+        assert_eq!((wanted.len(), wanted[0].as_str()), (MAX_PHONE_VIDEO, "zed"));
+        assert_eq!(on_air, ["zed"]);
+        // Once it has gone, its saved box holds no place.
+        online.pop();
+        assert!(!wanted_phones(&show, &online, true).0.contains(&"zed".to_string()));
     }
 }

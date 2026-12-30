@@ -12,7 +12,9 @@ final class EngineModel {
     @ObservationIgnored private var outputWindow: NSWindow?
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
-    @ObservationIgnored private let phoneVideo = PhoneVideo()
+    @ObservationIgnored let phoneVideo = PhoneVideo()
+    /// The scene that was on air before a phone took over.
+    private(set) var sceneBeforePhone = ""
     /// Keeps macOS from slowing the timers that move video when the app is out of sight.
     @ObservationIgnored private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                                                  reason: "Showing a live picture")
@@ -88,6 +90,9 @@ final class EngineModel {
                 if remote != self.remote { self.remote = remote }
                 let beam = engine.beamStatus()
                 if beam != self.beam { self.beam = beam }
+                self.phoneVideo.keep(Set(beam.phones.filter(\.online).map(\.id)))
+                // A closed window doesn't always say so, so look.
+                engine.beamPreview(on: NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue.hasPrefix(ShowControl.id) == true })
                 // CoreAudio can take most of a second to answer, which would freeze the video.
                 Task {
                     let outputs = await Task.detached { VideoPlayers.soundOutputs() }.value
@@ -433,17 +438,65 @@ final class EngineModel {
 
     /// A box showing a phone's camera. The phone is asked for video while the box is in the show.
     func addPhoneBox(_ phone: BeamPhone) {
-        let source: String
-        if let have = show.sources.first(where: { $0.phone == phone.id }) {
-            source = have.id
-        } else {
-            makeRoomForSource()
-            source = "p" + String(UUID().uuidString.prefix(8))
-            send(["c": "source.add", "source": ["id": source, "name": phone.name, "kind": "phone", "phone": phone.id]])
-            guard problem.isEmpty else { return }
-        }
+        guard let source = phoneSource(phone) else { return }
         add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": phone.name, "type": "live", "source": source, "fit": "cover",
              "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
+    }
+
+    private func phoneSource(_ phone: BeamPhone) -> String? {
+        if let have = show.sources.first(where: { $0.phone == phone.id }) { return have.id }
+        makeRoomForSource()
+        let id = "p" + String(UUID().uuidString.prefix(8))
+        send(["c": "source.add", "source": ["id": id, "name": phone.name, "kind": "phone", "phone": phone.id]])
+        return problem.isEmpty ? id : nil
+    }
+
+    // MARK: Show control
+
+    static let phoneScene = "phonelive"
+
+    /// The phones whose cameras are on air.
+    var livePhones: Set<String> {
+        let drawn = Set(show.layers.filter(\.visible).compactMap(\.source))
+        return Set(show.sources.filter { drawn.contains($0.id) }.compactMap(\.phone))
+    }
+
+    /// Cuts the output to this phone's camera, full screen, in a scene kept for that.
+    func goLive(_ phone: BeamPhone, fill: Bool) {
+        guard let engine else { return }
+        // Cutting to a phone with no picture yet would put black on the output.
+        guard let picture = phoneVideo.latest[phone.id] else {
+            problem = "Still waiting for \(phone.name)'s picture"
+            return
+        }
+        guard let source = phoneSource(phone) else { return }
+        if !show.scenes.contains(where: { $0.id == Self.phoneScene }) {
+            send(["c": "scene.new", "id": Self.phoneScene, "name": "Phone camera"])
+            guard problem.isEmpty else { return }
+        }
+        engine.videoFrame(source: source, buffer: picture)
+        send(["c": "background.set", "mode": "live", "source": source, "fit": fill ? "cover" : "contain", "scene": Self.phoneScene])
+        guard problem.isEmpty else { return }
+        if show.program != Self.phoneScene {
+            sceneBeforePhone = show.program
+            send(["c": "scene.go", "id": Self.phoneScene])
+        }
+        beam = engine.beamStatus()
+    }
+
+    /// The scene to go back to from a phone.
+    var backScene: ShowState.Scene? {
+        show.scenes.first { $0.id == sceneBeforePhone } ?? show.scenes.first { $0.id != Self.phoneScene }
+    }
+
+    func goBack() {
+        if let scene = backScene { send(["c": "scene.go", "id": scene.id]) }
+    }
+
+    /// An empty phone means all of them.
+    func setPhoneLight(_ phone: String, _ on: Bool) {
+        engine?.beamLight(phone: phone, on: on)
+        beam = engine?.beamStatus()
     }
 
     /// A new layer goes just under the drawing, which stays on top.

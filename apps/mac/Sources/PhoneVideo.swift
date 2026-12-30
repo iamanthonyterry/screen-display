@@ -1,20 +1,50 @@
 // Beam phones' cameras: the engine hands over each H.264 picture, VideoToolbox decodes it, and
 // it goes back as a live source's frame.
 
+import AppKit
 import VideoToolbox
 
 @MainActor
 final class PhoneVideo {
+    /// By phone, so switching a source to another phone needs no new start.
     private var decoders: [String: H264Decoder] = [:]
+    private(set) var latest: [String: CVPixelBuffer] = [:]
+    /// The preview tiles on screen, each with the phone it shows.
+    private let previews = NSMapTable<NSView, NSString>.weakToStrongObjects()
+
+    func preview(_ view: NSView, of phone: String) {
+        previews.setObject(phone as NSString, forKey: view)
+        view.layer?.contents = latest[phone].flatMap(surface)
+    }
+
+    private func surface(_ buffer: CVPixelBuffer) -> IOSurfaceRef? {
+        CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
+    }
+
+    /// Forgets phones that are gone, so their last picture isn't shown as if it were live.
+    func keep(_ phones: Set<String>) {
+        decoders = decoders.filter { phones.contains($0.key) }
+        latest = latest.filter { phones.contains($0.key) }
+    }
 
     /// Call once a frame.
     // shortcut: decodes on the main thread; give it a queue if several phones make the controls stutter.
     func send(to engine: Engine) {
         for sample in engine.phoneVideo() {
-            let decoder = decoders[sample.source] ?? H264Decoder()
-            decoders[sample.source] = decoder
-            if !decoder.decode([UInt8](sample.data), show: { buffer in engine.videoFrame(source: sample.source, buffer: buffer) }) {
-                engine.phoneKeyframe(source: sample.source)
+            let decoder = decoders[sample.phone] ?? H264Decoder()
+            decoders[sample.phone] = decoder
+            let show = { (buffer: CVPixelBuffer) in
+                self.latest[sample.phone] = buffer
+                if !sample.source.isEmpty { engine.videoFrame(source: sample.source, buffer: buffer) }
+                let picture = self.surface(buffer)
+                for case let view as NSView in self.previews.keyEnumerator() where self.previews.object(forKey: view) as String? == sample.phone {
+                    view.layer?.contents = picture
+                    // Without this a change made from a timer was never drawn.
+                    CATransaction.flush()
+                }
+            }
+            if !decoder.decode([UInt8](sample.data), show: show) {
+                engine.phoneKeyframe(phone: sample.phone)
             }
         }
     }
@@ -96,7 +126,9 @@ private final class H264Decoder {
             }
         }
         guard made == noErr, let format else { return false }
-        let out = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA] as CFDictionary
+        // An IOSurface lets the preview tiles show the buffer as it is.
+        let out = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                   kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as [String: Any] as CFDictionary
         return VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
                                             imageBufferAttributes: out, outputCallback: nil,
                                             decompressionSessionOut: &session) == noErr

@@ -93,6 +93,8 @@ pub struct Phone {
     pub video: bool,
     /// Its camera can't be shown: it offers no H.264.
     pub no_video: bool,
+    /// The host is holding its light on.
+    pub light: bool,
 }
 
 struct Seat {
@@ -100,6 +102,8 @@ struct Seat {
     to: Option<mpsc::Sender<Event>>,
     /// The host has its picture on the canvas.
     wanted: bool,
+    /// It is on air, so it is asked for a sharper picture.
+    sharp: bool,
     link: Option<Link>,
     /// When it was last asked for video.
     asked: Instant,
@@ -145,8 +149,8 @@ impl Room {
             let n = self.next as usize;
             // Every pair differs for the first 256 phones.
             let name = format!("{} {}", FIRST[n % 16], SECOND[(n / 16 + n * 5) % 16]);
-            let phone = Phone { id: id.into(), number: self.next, name, online: false, video: false, no_video: false };
-            self.seats.insert(id.into(), Seat { phone, to: None, wanted: false, link: None, asked: Instant::now() });
+            let phone = Phone { id: id.into(), number: self.next, name, online: false, video: false, no_video: false, light: false };
+            self.seats.insert(id.into(), Seat { phone, to: None, wanted: false, sharp: false, link: None, asked: Instant::now() });
         }
         self.seats.get_mut(id)
     }
@@ -178,6 +182,14 @@ fn looks(look: &Look, number: u32) -> [Value; 3] {
         json!({ "action": "pattern", "pattern": look.pattern, "index": number }),
         json!({ "action": "color", "color": look.color }),
     ]
+}
+
+fn held_light(on: bool) -> Value {
+    json!({ "action": "light", "on": on })
+}
+
+fn quality(sharp: bool) -> Value {
+    json!({ "action": "quality", "quality": if sharp { "high" } else { "low" } })
 }
 
 fn now_ms() -> u64 {
@@ -328,6 +340,10 @@ async fn info(State(app): State<App>) -> Json<Value> {
             "color": look.color,
             "quality": "low",
         },
+        "qualities": {
+            "low": { "width": 640, "height": 480, "fps": 15, "bitrate": 1_200_000 },
+            "high": { "width": 1280, "height": 720, "fps": 24, "bitrate": 4_000_000 },
+        },
         "now": now_ms(),
     }))
 }
@@ -374,6 +390,9 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         for m in [light, json!({ "action": "video", "on": seat.wanted }), pattern, color, json!({ "action": "mode", "mode": "show" })] {
             let _ = tx.try_send(command(m));
         }
+        // After a reload or a drop, the phone picks up where its buttons say it is.
+        let _ = tx.try_send(command(held_light(seat.phone.light)));
+        let _ = tx.try_send(command(quality(seat.sharp)));
         seat.phone.online = true;
         seat.to = Some(tx.clone());
     }
@@ -490,6 +509,30 @@ impl BeamServer {
             }
         }
         room.samples.retain(|s| !gone.contains(&s.id));
+    }
+
+    /// Asks these phones for a full-screen picture, and the rest for a small one.
+    pub fn sharpen(&self, ids: &[String]) {
+        for (id, seat) in &mut lock(&self.room).seats {
+            let sharp = ids.contains(id);
+            if std::mem::replace(&mut seat.sharp, sharp) != sharp
+                && let Some(to) = &seat.to
+            {
+                let _ = to.try_send(command(quality(sharp)));
+            }
+        }
+    }
+
+    /// Holds a phone's light on or off; `None` means every phone.
+    pub fn set_light(&self, id: Option<&str>, on: bool) {
+        for (seat_id, seat) in &mut lock(&self.room).seats {
+            if id.is_none_or(|id| id == seat_id) {
+                seat.phone.light = on;
+                if let Some(to) = &seat.to {
+                    let _ = to.try_send(command(held_light(on)));
+                }
+            }
+        }
     }
 
     /// The pictures that have arrived since the last call.
