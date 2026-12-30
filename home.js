@@ -184,6 +184,48 @@ $('beamSyphon').onchange = async e => {
     btn.textContent = ready ? 'Restart to update' : 'Check for updates';
   });
   btn.onclick = () => ready ? window.updater.install() : window.updater.check();
+
+  // "2.0 is available": shown only when turned on in the repo's update-notice.json
+  const showNotice = n => {
+    $('notice').hidden = !n;
+    if (!n) return;
+    $('noticeTitle').textContent = n.title;
+    $('noticeText').textContent = n.message;
+  };
+  if (window.updater.notice) {
+    window.updater.notice().then(showNotice);
+    window.updater.onNotice(showNotice);
+    $('noticeBtn').onclick = () => window.updater.openNotice();
+  }
+})();
+
+// ---------- Canopy control ----------
+(function () {
+  if (!window.controlSettings) return;
+  const render = c => {
+    if (!c) return;
+    $('controlOn').checked = c.on;
+    $('controlInfo').hidden = !c.on;
+    $('controlKey').textContent = c.key || '—';
+    if (document.activeElement !== $('controlPort')) $('controlPort').value = c.port;
+    const addrs = c.addresses || [];
+    $('controlAddress').textContent = addrs.length ? addrs.join(', ') : 'Not on a network';
+    const st = $('controlStatus');
+    if (!c.on) st.textContent = '';
+    else if (c.error) st.textContent = c.error;
+    else if (!c.running) st.textContent = 'Starting…';
+    else if (!c.clients.length) st.textContent = `Waiting for Canopy. This computer is ${c.computer}${addrs.length ? ` (${addrs[0]})` : ''}, port ${c.port}.`;
+    else st.textContent = 'Connected: ' + c.clients.map(k => [k.app, k.name].filter(Boolean).join(' on ')).join(', ');
+  };
+  $('controlOn').onchange = async e => render(await window.controlSettings.set({ on: e.target.checked }));
+  $('controlPort').onchange = async e => {
+    const r = await window.controlSettings.set({ port: +e.target.value });
+    render(r);
+    if (r && r.error) $('controlStatus').textContent = r.error;
+  };
+  $('controlNewKey').onclick = async () => render(await window.controlSettings.newKey());
+  window.controlSettings.onState(render);
+  window.controlSettings.get().then(render);
 })();
 
 window.launcher.onState(s => { state = s; renderState(); poll(); });

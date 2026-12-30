@@ -133,6 +133,66 @@ async function canvasChecks(home) {
   } else console.log('SKIP  NDI checks: NDI is not available here');
 }
 
+// Canopy's side of the control connection, as Canopy does it: pair with the key, then send commands.
+async function controlChecks(home) {
+  const { WebSocket } = require('ws');
+  const { proof } = require('../control-protocol');
+  const set = await run(home, 'controlSettings.set({ on: true, port: 19791 })');
+  if (!set.running) throw new Error('control did not start: ' + set.error);
+  const ws = new WebSocket('ws://127.0.0.1:19791/control');
+  const got = [];
+  let status = null, seq = 0;
+  ws.on('message', d => { const m = JSON.parse(d); got.push(m); if (m.t === 'status') status = m.status; });
+  await until(() => got.some(m => m.t === 'hello'));
+  const nonce = got.find(m => m.t === 'hello').nonce;
+  ws.send(JSON.stringify({ t: 'auth', client: 'Canopy', name: 'App test', proof: proof(set.key, nonce) }));
+  await until(() => status);
+  const cmd = async m => {
+    const id = 'c' + (++seq);
+    ws.send(JSON.stringify({ t: 'cmd', id, ...m }));
+    return until(() => got.find(x => x.t === 'result' && x.id === id));
+  };
+
+  await check('Canopy pairs with the key and sees who is connected', async () => {
+    const c = await run(home, 'controlSettings.get()');
+    return (c.clients.length === 1 && c.clients[0].app === 'Canopy' && Array.isArray(c.addresses)) || c;
+  });
+  await check('Canopy opens Canvas and changes the pen, size and drawing', async () => {
+    const open = await cmd({ c: 'canvas.open' });
+    const pen = await cmd({ c: 'pen.set', name: 'Highlighter' });
+    const again = await cmd({ c: 'pen.set', name: 'Highlighter' });
+    const size = await cmd({ c: 'pen.size', size: 2 });
+    const hide = await cmd({ c: 'ink.hide' });
+    const seen = await until(() => status.canvas.ready && status.canvas.pen.name === 'Highlighter' && status.canvas.hidden && status.canvas.size === 2);
+    const events = got.filter(m => m.t === 'event').map(m => m.name);
+    await cmd({ c: 'ink.show' });
+    return (open.ok && pen.ok && again.already && size.ok && hide.ok && seen && events.includes('ink.hidden')) ||
+      { open, pen, again, size, hide, canvas: status.canvas, events };
+  });
+  await check('Canopy sends notes to the remote pages', async () => {
+    const r = await cmd({ c: 'notes.set', text: 'Welcome' });
+    return (r.ok && Boolean(await until(() => status.canvas.remote && status.canvas.remote.notesSent))) || r;
+  });
+  await check('Canopy switches the Canvas output and gets a preview', async () => {
+    const out = await cmd({ c: 'canvas.output', target: 'window' });
+    const on = await until(() => status.output.target === 'window' && status.output.wanted === 'window');
+    const pv = await cmd({ c: 'preview.start', fps: 2, width: 320 });
+    const frame = await until(() => got.find(m => m.t === 'preview' && m.w > 0));
+    await cmd({ c: 'preview.stop' });
+    await cmd({ c: 'canvas.output', target: '' });
+    return (out.ok && on && pv.ok && frame && frame.w > 0 && Buffer.from(frame.jpeg, 'base64')[0] === 0xff) ||
+      { out, on, pv, frame: frame && { w: frame.w, h: frame.h } };
+  });
+  await check('an unknown command and a closed Canvas are reported, not ignored', async () => {
+    const bad = await cmd({ c: 'nope' });
+    await cmd({ c: 'canvas.close' });
+    const closed = await cmd({ c: 'ink.clear' });
+    return (!bad.ok && !closed.ok && closed.error === 'Open Canvas first') || { bad, closed };
+  });
+  ws.close();
+  await run(home, 'controlSettings.set({ on: false })');
+}
+
 async function beamChecks(home) {
   const opened = await run(home, 'launcher.openBeam()');
   if (!opened.ok) throw new Error(opened.error);
@@ -195,6 +255,7 @@ app.whenReady().then(async () => {
     const home = await win('home.html');
     await appChecks(home);
     await canvasChecks(home);
+    await controlChecks(home);
     if (process.platform !== 'win32') await beamChecks(home);
   } catch (e) { failed++; console.log('FAIL  test run stopped  (' + e.stack + ')'); }
   console.log(failed ? `${failed} app checks failed` : 'All app checks passed');
