@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sd-core", "crates/sd-render", "crates/sd-cli"]
+members = ["crates/sd-core", "crates/sd-render", "crates/sd-net", "crates/sd-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ rust-version = "1.88"
 [workspace.dependencies]
 sd-core = { path = "crates/sd-core" }
 sd-render = { path = "crates/sd-render" }
+sd-net = { path = "crates/sd-net" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -21,3 +22,13 @@ bytemuck = { version = "1", features = ["derive"] }
 lyon = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 qrcode = { version = "0.15", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal", "io-util"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hmac = "0.13"
+sha2 = "0.11"
+hex = "0.4"
+getrandom = "0.4"
+mdns-sd = "0.23"
+gethostname = "1"
+tokio-tungstenite = "0.30"

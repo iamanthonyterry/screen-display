@@ -151,9 +151,9 @@ fn layers_add_move_lock_remove() {
 fn protocol_results_match_pr_14() {
     let mut s = Show::new();
     let r = protocol::handle(&mut s, r#"{"t":"cmd","id":7,"c":"pen.set","pen":3}"#).unwrap();
-    assert_eq!(r, json!({"t": "result", "id": 7, "ok": true}));
+    assert_eq!(r, json!({"t": "result", "id": "7", "ok": true}));
     let r = protocol::handle(&mut s, r#"{"t":"cmd","id":8,"c":"pen.set","pen":3}"#).unwrap();
-    assert_eq!(r, json!({"t": "result", "id": 8, "ok": true, "already": true}));
+    assert_eq!(r, json!({"t": "result", "id": "8", "ok": true, "already": true}));
     let r = protocol::handle(&mut s, r#"{"t":"cmd","id":9,"c":"canvas.open"}"#).unwrap();
     assert_eq!(r["already"], true);
     let r = protocol::handle(&mut s, r#"{"t":"cmd","id":"x","c":"nope"}"#).unwrap();
@@ -193,4 +193,27 @@ fn strokes_get_unique_ids() {
     let loaded = loaded.repaired();
     assert_ne!(loaded.ink.strokes[1].id, 0);
     assert_ne!(loaded.ink.strokes[1].id, loaded.ink.strokes[0].id);
+}
+
+#[test]
+fn protocol_commands_not_in_2_0_yet_say_so() {
+    let mut s = Show::new();
+    let r = protocol::handle(&mut s, r#"{"t":"cmd","id":1,"c":"beam.start","bpm":120}"#).unwrap();
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["error"], "beam.start is not available in 2.0 yet");
+}
+
+#[test]
+fn protocol_events_follow_changes() {
+    let mut s = Show::new();
+    draw_line(&mut s);
+    let before = protocol::EventState::of(&s);
+    run(&mut s, json!({"c": "ink.clear"})).unwrap();
+    run(&mut s, json!({"c": "ink.hide"})).unwrap();
+    run(&mut s, json!({"c": "pen.next"})).unwrap();
+    let names: Vec<&str> = protocol::events(&before, &protocol::EventState::of(&s)).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, vec!["ink.cleared", "ink.hidden", "pen.changed"]);
+    let st = protocol::status(&s, &protocol::AppInfo { name: "Screen Display".into(), ..Default::default() }, json!([]));
+    assert_eq!(st["protocol"], 1);
+    assert_eq!(st["canvas"]["hidden"], true);
 }

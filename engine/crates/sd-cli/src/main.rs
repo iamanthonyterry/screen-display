@@ -18,7 +18,9 @@ const USAGE: &str = "\
 usage:
   sd-cli render <show.json> <out.png> [--size 720|1080|2160] [--images <folder>] [--join-url <url>]
   sd-cli bench [--size 720|1080|2160] [--seconds 30] [--fps 30] [--outputs 1|2] [--format uyvy|rgba]
-               [--report <file.json>]";
+               [--report <file.json>]
+  sd-cli serve [--port 8791] [--key ABCD-EFGH-JKMN] [--show <show.json>] [--no-bonjour]
+               Runs the engine with no window and lets Canopy control it (protocol 1).";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +34,7 @@ fn main() -> ExitCode {
     let result = match cmd {
         "render" => render(rest),
         "bench" => bench(rest),
+        "serve" => serve(rest),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -43,12 +46,19 @@ fn main() -> ExitCode {
     }
 }
 
-/// `--name value` options and plain arguments.
+/// Options that take no value.
+const FLAGS: &[&str] = &["no-bonjour"];
+
+/// `--name value` options, flags and plain arguments.
 fn parse(args: &[String]) -> Result<(Vec<String>, HashMap<String, String>), String> {
     let (mut plain, mut opts) = (Vec::new(), HashMap::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if let Some(name) = a.strip_prefix("--") {
+            if FLAGS.contains(&name) {
+                opts.insert(name.to_string(), String::new());
+                continue;
+            }
             let v = it.next().ok_or(format!("--{name} needs a value"))?;
             opts.insert(name.to_string(), v.clone());
         } else {
@@ -285,4 +295,81 @@ fn bench(args: &[String]) -> Result<(), String> {
         println!("Report saved to {path}");
     }
     Ok(())
+}
+
+/// The engine with no window: Canopy pairs with it, controls the show, and gets a preview
+/// picture of the scene on air while it asks for one.
+fn serve(args: &[String]) -> Result<(), String> {
+    let (_, opts) = parse(args)?;
+    let port: u16 =
+        opts.get("port").map_or(Ok(sd_net::control::DEFAULT_PORT), |p| p.parse().map_err(|_| "--port must be a number".to_string()))?;
+    let key = match opts.get("key") {
+        Some(k) if sd_net::key::is_key(k) => sd_net::key::normalize(k),
+        Some(_) => return Err("--key must be 12 letters and digits (no 0, O, 1 or I)".into()),
+        None => sd_net::key::new_key(),
+    };
+    let show = match opts.get("show") {
+        Some(p) => {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+            serde_json::from_str::<Show>(&text).map_err(|e| format!("{p}: {e}"))?.repaired()
+        }
+        None => Show::new(),
+    };
+    let computer = gethostname::gethostname().to_string_lossy().trim_end_matches(".local").to_string();
+    let info = sd_core::protocol::AppInfo {
+        app: "screen-display".into(),
+        name: "Screen Display".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        platform: std::env::consts::OS.into(),
+        computer,
+    };
+    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    rt.block_on(async move {
+        let hub = sd_net::Hub::new(show);
+        let cfg =
+            sd_net::ControlConfig { port, bonjour: !opts.contains_key("no-bonjour"), ..sd_net::ControlConfig::new(key.clone(), info) };
+        let server = sd_net::ControlServer::start(cfg, hub.clone()).await.map_err(|e| e.to_string())?;
+        println!("Canopy control is on port {} with pairing key {}", server.addr().port(), sd_net::key::format(&key));
+        println!("Press Ctrl+C to stop.");
+
+        // Previews are drawn on the GPU only while a client asks for them.
+        let gpu = Gpu::headless().ok();
+        let mut previewer: Option<(Compositor, sd_render::Output, u32)> = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(33));
+        let mut last_preview = Instant::now();
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = tokio::signal::ctrl_c() => break,
+            }
+            hub.tick(33);
+            let Some((fps, width)) = server.preview_wanted() else {
+                previewer = None;
+                continue;
+            };
+            let Some(gpu) = &gpu else { continue };
+            if last_preview.elapsed() < Duration::from_millis(1000 / fps.max(1) as u64) {
+                continue;
+            }
+            last_preview = Instant::now();
+            let height = width * 9 / 16;
+            if previewer.as_ref().is_none_or(|p| p.2 != width) {
+                let c = Compositor::new(gpu.clone(), width, height);
+                let out = c.output(PixelFormat::Rgba);
+                previewer = Some((c, out, width));
+            }
+            let (c, out, _) = previewer.as_mut().unwrap();
+            let show = hub.show().clone();
+            c.render(&show, out, false);
+            if let Some(px) = out.read_now(gpu) {
+                let rgb = image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(width, height, px).unwrap()).to_rgb8();
+                let mut jpeg = Vec::new();
+                if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 70).encode_image(&rgb).is_ok() {
+                    server.send_preview(&jpeg, width, height);
+                }
+            }
+        }
+        server.stop().await;
+        Ok::<(), String>(())
+    })
 }

@@ -16,3 +16,6 @@ sd-core.workspace = true
 sd-render.workspace = true
 serde_json.workspace = true
 image.workspace = true
+sd-net.workspace = true
+tokio.workspace = true
+gethostname.workspace = true
