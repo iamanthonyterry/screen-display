@@ -6,7 +6,7 @@
 Needs Xcode, XcodeGen and Rust. A first slice: a writing surface over black or the camera, pens,
 picture layers, a layer list, full-screen output on a chosen display, NDI, MIDI, 1.x's single-key shortcuts
 and triple-tap clear, and 1.x's web remote for drawing from a phone or iPad, with the camera and pictures under the drawing
-(sent as JPEG frames; about 10 Mbit/s a device for moving video). It saves to `screen-display-engine-dev` in Application Support, not the
+(sent as JPEG frames; 10 Mbit/s a device on the moving test pattern, and a real camera will need more). It saves to `screen-display-engine-dev` in Application Support, not the
 released app's folder, and is signed for this computer only.
 
 Unattended check (turns on camera, NDI and full screen, then quits):

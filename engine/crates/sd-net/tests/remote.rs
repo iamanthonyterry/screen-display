@@ -123,6 +123,15 @@ async fn signs_in_draws_and_follows_the_show() {
     send(&mut ws, json!({ "t": "seen" })).await;
     assert_eq!(picture(&mut ws).await, [3]);
 
+    // A device joining while a still picture is up hears what to show before the picture comes.
+    for _ in 0..20 {
+        let (mut late, auth) = connect(port, "246810").await;
+        assert_eq!(auth["ok"], true);
+        let first = late.next().await.unwrap().unwrap();
+        assert!(first.is_text() && first.to_text().unwrap().contains(r#""t":"state""#));
+        assert_eq!(picture(&mut late).await, [3]);
+    }
+
     for _ in 0..5 {
         assert_eq!(connect(port, "000000").await.1["ok"], false);
     }

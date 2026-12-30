@@ -3,8 +3,8 @@
 //! except for what is under the drawing: not WebRTC, but JPEG pictures over the same socket, one
 //! at a time, the next only after the page says it has shown the last.
 //
-// shortcut: JPEG needs roughly 10 to 20 Mbit/s a device for moving video; use H.264 over WebRTC
-// if a venue's Wi-Fi can't carry it.
+// shortcut: JPEG takes far more bandwidth than video (10 Mbit/s a device on the test pattern, more
+// on a real camera); use H.264 over WebRTC if a venue's Wi-Fi can't carry it.
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -239,7 +239,8 @@ async fn serve(s: Arc<Shared>, mut socket: WebSocket, ip: IpAddr) {
                 continue;
             }
             _ = tick.tick() => viewer.sync(&s.hub, &s.cfg).into_iter().map(|m| Message::Text(m.to_string().into())).collect(),
-            Ok(()) = pictures.changed(), if !sending => {
+            // Not before the page knows to show it: a still picture it drops is never sent again.
+            Ok(()) = pictures.changed(), if !sending && viewer.look.is_some_and(|l| l.live) => {
                 let picture = pictures.borrow_and_update().clone();
                 sending = picture.is_some();
                 picture.map(|p| Message::Binary(p.to_vec().into())).into_iter().collect::<Vec<_>>()
