@@ -2,10 +2,10 @@ name: Engine
 
 on:
   pull_request:
-    paths: ['engine/**', '.github/workflows/engine.yml']
+    paths: ['engine/**', 'remote.html', '.github/workflows/engine.yml']
   push:
     branches: [main]
-    paths: ['engine/**', '.github/workflows/engine.yml']
+    paths: ['engine/**', 'remote.html', '.github/workflows/engine.yml']
 
 permissions:
   contents: read

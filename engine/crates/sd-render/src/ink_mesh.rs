@@ -111,11 +111,11 @@ pub struct InkCache {
 
 impl InkCache {
     /// Brings the cache in line with the drawing and returns every mesh to draw, oldest first.
-    pub fn update<'a>(&'a mut self, strokes: &[Stroke], live: Option<&Stroke>) -> (&'a [StrokeMesh], Option<StrokeMesh>) {
+    pub fn update<'a, 's>(&'a mut self, strokes: &[Stroke], live: impl Iterator<Item = &'s Stroke>) -> (&'a [StrokeMesh], Vec<StrokeMesh>) {
         let same = self.meshes.iter().zip(strokes).take_while(|(m, s)| m.id == s.id && s.id != 0).count();
         self.meshes.truncate(same);
         self.meshes.extend(strokes[same..].iter().map(tessellate));
-        (&self.meshes, live.filter(|s| !s.points.is_empty()).map(tessellate))
+        (&self.meshes, live.filter(|s| !s.points.is_empty()).map(tessellate).collect())
     }
 }
 
@@ -155,11 +155,11 @@ mod tests {
         let mut c = InkCache::default();
         let a = stroke(1, &[(0.0, 0.0), (10.0, 10.0)]);
         let b = stroke(2, &[(0.0, 0.0), (20.0, 10.0)]);
-        assert_eq!(c.update(&[a.clone(), b.clone()], None).0.len(), 2);
+        assert_eq!(c.update(&[a.clone(), b.clone()], std::iter::empty()).0.len(), 2);
         // undo, then a new stroke in the same place: the new id forces a rebuild
         let n = stroke(3, &[(5.0, 5.0), (6.0, 6.0)]);
-        let (m, _) = c.update(&[a.clone(), n], None);
+        let (m, _) = c.update(&[a.clone(), n], std::iter::empty());
         assert_eq!(m[1].id, 3);
-        assert_eq!(c.update(&[], None).0.len(), 0);
+        assert_eq!(c.update(&[], std::iter::empty()).0.len(), 0);
     }
 }

@@ -8,7 +8,9 @@
 pub mod control;
 mod hub;
 pub mod key;
+pub mod remote;
 pub use control::Client;
 
 pub use control::{ControlConfig, ControlServer};
 pub use hub::{Hub, Push};
+pub use remote::{CheckPin, RemoteConfig, RemoteServer};

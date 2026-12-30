@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct Inspector: View {
@@ -22,6 +23,7 @@ struct Inspector: View {
             }
             layers
             midi
+            remote
             Section("Output") {
                 Picker("Screen", selection: Binding(get: { model.outputScreen }, set: { model.outputScreen = $0 })) {
                     Text("Last display").tag("")
@@ -153,6 +155,40 @@ struct Inspector: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var remote: some View {
+        if let remote = model.remote {
+            Section("Web remote") {
+                Toggle("Draw from a phone or iPad", isOn: Binding(get: { remote.on }, set: { model.setRemote($0) }))
+                if !remote.error.isEmpty {
+                    Text(remote.error).foregroundStyle(.red)
+                }
+                if remote.on, let url = remote.urls.first {
+                    if let code = qrCode(url) {
+                        Image(nsImage: code).interpolation(.none).resizable().frame(width: 140, height: 140)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel("QR code for \(url)")
+                    }
+                    ForEach(remote.urls, id: \.self) { Text($0).textSelection(.enabled) }
+                    LabeledContent("PIN", value: remote.pin.isEmpty ? "the one set before" : remote.pin)
+                    Button("New PIN") { model.setRemotePin("") }
+                    LabeledContent("Connected", value: "\(remote.viewers)")
+                } else if remote.on, remote.error.isEmpty {
+                    Text("Not on a network.")
+                }
+            }
+        }
+    }
+
+    private func qrCode(_ text: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        guard let output = filter.outputImage else { return nil }
+        let representation = NSCIImageRep(ciImage: output)
+        let image = NSImage(size: representation.size)
+        image.addRepresentation(representation)
+        return image
     }
 
     /// As 1.x writes it: C4 (60).

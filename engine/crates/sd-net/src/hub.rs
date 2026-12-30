@@ -46,6 +46,17 @@ impl Hub {
         let _ = self.tx.send(Push::Changed);
     }
 
+    /// A web remote's line starting or ending. Not for each point, which would flood listeners.
+    pub(crate) fn draw<T>(&self, change: impl FnOnce(&mut Show) -> T) -> T {
+        let mut show = self.show();
+        let before = EventState::of(&show);
+        let result = change(&mut show);
+        let after = EventState::of(&show);
+        drop(show);
+        self.after(&before, &after, true);
+        result
+    }
+
     /// Runs a command from any input.
     pub fn apply(&self, cmd: Command) -> Result<Applied, CommandError> {
         let mut show = self.show();

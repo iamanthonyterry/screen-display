@@ -2429,6 +2429,8 @@ dependencies = [
 name = "sd-engine"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
+ "if-addrs",
  "image",
  "midir",
  "sd-core",
@@ -2438,6 +2440,7 @@ dependencies = [
  "sd-render",
  "sd-store",
  "serde_json",
+ "tokio",
  "wgpu",
 ]
 
@@ -2506,6 +2509,7 @@ dependencies = [
 name = "sd-store"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "hex",
  "scrypt",
  "sd-core",

@@ -4,7 +4,9 @@
     open build/Build/Products/Release/ScreenDisplay.app
 
 Needs Xcode, XcodeGen and Rust. A first slice: a writing surface over black or the camera, pens,
-pens, picture layers, a layer list, full-screen output on a chosen display, NDI, MIDI, and 1.x's single-key shortcuts and triple-tap clear. It saves to `screen-display-engine-dev` in Application Support, not the
+picture layers, a layer list, full-screen output on a chosen display, NDI, MIDI, 1.x's single-key shortcuts
+and triple-tap clear, and 1.x's web remote for drawing from a phone or iPad (no camera picture on it yet;
+camera and picture backgrounds show black there). It saves to `screen-display-engine-dev` in Application Support, not the
 released app's folder, and is signed for this computer only.
 
 Unattended check (turns on camera, NDI and full screen, then quits):

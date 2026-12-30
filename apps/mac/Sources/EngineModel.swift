@@ -17,6 +17,7 @@ final class EngineModel {
     /// What the engine could not do (camera, picture, NDI), asked for once a second.
     private(set) var engineProblem = ""
     private(set) var midi: MidiStatus?
+    private(set) var remote: RemoteStatus?
     private(set) var cameras: [String] = []
     private(set) var screens = NSScreen.screens.map(\.localizedName)
 
@@ -48,12 +49,16 @@ final class EngineModel {
         findCameras()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let error = self.engine?.stats().error, error != self.engineProblem else { return }
-                self.engineProblem = error
+                guard let self, let engine = self.engine else { return }
+                let remote = engine.remoteStatus()
+                if remote != self.remote { self.remote = remote }
+                let error = engine.stats().error
+                if error != self.engineProblem { self.engineProblem = error }
             }
         }
         // Notes arrive on the engine's side; look often enough that the controls keep up.
         midi = engine?.midiStatus()
+        remote = engine?.remoteStatus()
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.readMidi() }
         }
@@ -86,10 +91,22 @@ final class EngineModel {
     }
 
     private func readMidi() {
+        // A device on the web remote draws and picks pens too.
+        if (remote?.viewers ?? 0) > 0 { refresh() }
         guard let next = engine?.midiStatus(), next != midi else { return }
         let played = next.heard != midi?.heard
         midi = next
         if played { refresh() }
+    }
+
+    func setRemote(_ on: Bool) {
+        engine?.remoteSetOn(on: on)
+        remote = engine?.remoteStatus()
+    }
+
+    func setRemotePin(_ pin: String) {
+        engine?.remoteSetPin(pin: pin)
+        remote = engine?.remoteStatus()
     }
 
     func midiLearn(_ action: String) {

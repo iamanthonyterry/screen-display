@@ -8,6 +8,8 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tokio.workspace = true
+getrandom.workspace = true
 sd-core.workspace = true
 sd-render.workspace = true
 sd-net.workspace = true
@@ -18,6 +20,7 @@ serde_json.workspace = true
 wgpu.workspace = true
 image.workspace = true
 midir = "0.11.2"
+if-addrs = "0.15"
 
 [dev-dependencies]
 image.workspace = true

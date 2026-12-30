@@ -42,6 +42,15 @@ pub struct MidiStatus {
     pub error: String,
 }
 
+#[derive(uniffi::Record)]
+pub struct RemoteStatus {
+    pub on: bool,
+    pub urls: Vec<String>,
+    pub viewers: u32,
+    pub pin: String,
+    pub error: String,
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine(sd_engine::Engine);
 
@@ -118,6 +127,19 @@ impl Engine {
 
     pub fn midi_select(&self, input: String) {
         self.0.midi_select(&input)
+    }
+
+    pub fn remote_status(&self) -> RemoteStatus {
+        let s = self.0.remote_status();
+        RemoteStatus { on: s.on, urls: s.urls, viewers: s.viewers, pin: s.pin, error: s.error }
+    }
+
+    pub fn remote_set_on(&self, on: bool) {
+        self.0.remote_set_on(on)
+    }
+
+    pub fn remote_set_pin(&self, pin: String) {
+        self.0.remote_set_pin(&pin)
     }
 
     pub fn stop(&self) -> Result<(), EngineError> {

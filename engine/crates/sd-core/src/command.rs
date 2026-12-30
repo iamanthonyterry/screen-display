@@ -249,7 +249,8 @@ impl Show {
                 None => Ok(Already),
             },
             InkClear {} => {
-                let changed = !self.ink.strokes.is_empty() || self.ink.live.is_some();
+                let changed = !self.ink.strokes.is_empty() || self.ink.live.is_some() || !self.ink.remote.is_empty();
+                self.ink.remote.clear();
                 self.ink.strokes.clear();
                 self.ink.live = None;
                 self.ink.undone.clear();
@@ -266,6 +267,8 @@ impl Show {
                 self.end_stroke();
                 let mut s = Stroke::with_pen(self.pen, self.size, self.custom_color);
                 s.points.push(Point { x, y, p: p.clamp(0.0, 1.0) });
+                self.ink.next_id += 1;
+                s.id = self.ink.next_id;
                 self.ink.live = Some(s);
                 // Drawing on a hidden surface shows it again, as 1.x does.
                 self.set_hidden(false);
@@ -514,14 +517,44 @@ impl Show {
         changed_if(changed)
     }
 
-    /// Commits the live stroke. Returns false when nothing was being drawn.
-    fn end_stroke(&mut self) -> bool {
-        let Some(s) = self.ink.live.take() else { return false };
+    /// Starts a web remote's line and returns its id. Drawing shows a hidden surface.
+    pub fn remote_begin(&mut self, mut s: Stroke) -> u64 {
+        self.ink.next_id += 1;
+        s.id = self.ink.next_id;
+        s.points.truncate(MAX_POINTS);
+        self.ink.remote.push(s);
+        self.set_hidden(false);
+        self.ink.next_id
+    }
+
+    /// Adds to a remote line and returns how many points it has; `None` if it is gone.
+    pub fn remote_points(&mut self, id: u64, points: Vec<Point>) -> Option<usize> {
+        let s = self.ink.remote.iter_mut().find(|s| s.id == id)?;
+        let room = MAX_POINTS.saturating_sub(s.points.len());
+        s.points.extend(points.into_iter().take(room));
+        Some(s.points.len())
+    }
+
+    /// Finishes a remote line.
+    pub fn remote_end(&mut self, id: u64) {
+        if let Some(i) = self.ink.remote.iter().position(|s| s.id == id) {
+            let s = self.ink.remote.remove(i);
+            self.add_stroke(s);
+        }
+    }
+
+    fn add_stroke(&mut self, s: Stroke) {
         self.ink.undone.clear();
         self.ink.commit(s);
         if self.ink.strokes.len() > MAX_STROKES {
             self.ink.strokes.remove(0);
         }
+    }
+
+    /// Commits the live stroke. Returns false when nothing was being drawn.
+    fn end_stroke(&mut self) -> bool {
+        let Some(s) = self.ink.live.take() else { return false };
+        self.add_stroke(s);
         true
     }
 

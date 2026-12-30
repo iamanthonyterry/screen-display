@@ -28,7 +28,7 @@ impl Point {
 /// not repaint what is already drawn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stroke {
-    /// Unique in the show once the stroke is finished; 0 while it is being drawn. The renderer
+    /// Unique in the show, given when the stroke starts (0 only in an old file). The renderer
     /// uses it to keep each stroke's shape between frames.
     #[serde(default)]
     pub id: u64,
@@ -67,6 +67,9 @@ pub struct Ink {
     /// The stroke being drawn right now, if any. Drawn on top until it ends.
     #[serde(skip)]
     pub live: Option<Stroke>,
+    /// Lines web remotes are drawing right now, any number at once.
+    #[serde(skip)]
+    pub remote: Vec<Stroke>,
     pub hidden: bool,
     /// Strokes taken off by undo, for redo. Cleared by any new stroke.
     #[serde(skip)]
@@ -92,13 +95,15 @@ impl Ink {
 
     /// Finishes a stroke: numbers it and adds it to the drawing.
     pub fn commit(&mut self, mut s: Stroke) {
-        self.next_id += 1;
-        s.id = self.next_id;
+        if s.id == 0 {
+            self.next_id += 1;
+            s.id = self.next_id;
+        }
         self.strokes.push(s);
     }
 
     /// Strokes to draw, oldest first, including the one being drawn.
     pub fn visible(&self) -> impl Iterator<Item = &Stroke> {
-        self.strokes.iter().chain(self.live.iter())
+        self.strokes.iter().chain(&self.remote).chain(&self.live)
     }
 }

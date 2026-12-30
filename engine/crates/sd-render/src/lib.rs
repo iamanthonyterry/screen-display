@@ -653,12 +653,12 @@ impl Compositor {
 
     /// Draws every stroke into the ink surface.
     fn encode_ink(&mut self, show: &Show, enc: &mut wgpu::CommandEncoder) {
-        let (done, live) = self.ink_cache.update(&show.ink.strokes, show.ink.live.as_ref());
+        let (done, live) = self.ink_cache.update(&show.ink.strokes, show.ink.remote.iter().chain(&show.ink.live));
 
         let mut verts: Vec<ink_mesh::InkVertex> = Vec::new();
         let mut idx: Vec<u32> = Vec::new();
         let mut draws: Vec<InkDraw> = Vec::new();
-        for m in done.iter().chain(live.as_ref()) {
+        for m in done.iter().chain(&live) {
             for p in m.pieces.iter().filter(|p| !p.indices.is_empty()) {
                 let base = verts.len() as i32;
                 let start = idx.len() as u32;

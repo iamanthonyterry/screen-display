@@ -141,8 +141,13 @@ impl Map {
     }
 
     pub(crate) fn select(&self, input: &str) {
+        self.change(|s| s.midi_in = input.to_string());
+    }
+
+    /// Changes a setting and saves them all.
+    pub(crate) fn change(&self, edit: impl FnOnce(&mut Settings)) {
         let mut settings = lock(&self.settings);
-        settings.midi_in = input.to_string();
+        edit(&mut settings);
         self.save(&settings);
     }
 

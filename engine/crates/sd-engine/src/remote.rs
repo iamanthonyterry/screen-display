@@ -1,0 +1,149 @@
+//! The web remote's switch: whether it is served, at which address and behind which PIN.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use sd_net::{Hub, RemoteConfig, RemoteServer};
+use sd_store::PinHash;
+use tokio::runtime::Runtime;
+
+use crate::midi::Map;
+
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub on: bool,
+    /// The addresses to open on the phone or iPad.
+    pub urls: Vec<String>,
+    pub viewers: u32,
+    /// Empty when the PIN was set earlier: only its hash is kept.
+    pub pin: String,
+    pub error: String,
+}
+
+#[derive(Default)]
+struct Live {
+    server: Option<RemoteServer>,
+    error: String,
+}
+
+pub(crate) struct Remote {
+    hub: Hub,
+    /// Holds the settings, shared with MIDI.
+    map: Arc<Map>,
+    pin: Arc<Mutex<String>>,
+    live: Mutex<Live>,
+    runtime: Runtime,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Six random digits, as 1.x makes them.
+fn new_pin() -> String {
+    let mut bytes = [0u8; 4];
+    getrandom::fill(&mut bytes).expect("the system can make random numbers");
+    format!("{:06}", u32::from_le_bytes(bytes) % 1_000_000)
+}
+
+impl Remote {
+    pub(crate) fn new(hub: Hub, map: Arc<Map>) -> Result<Self, String> {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(|e| e.to_string())?;
+        let remote = Remote { hub, map, pin: Arc::default(), live: Mutex::default(), runtime };
+        if lock(&remote.map.settings).remote_on {
+            remote.open();
+        }
+        Ok(remote)
+    }
+
+    /// Turns the remote on or off and remembers which.
+    pub(crate) fn set_on(&self, on: bool) {
+        self.map.change(|s| s.remote_on = on);
+        if on {
+            self.open();
+        } else {
+            self.close();
+            lock(&self.live).error.clear();
+        }
+    }
+
+    /// Takes a PIN of 4 to 8 digits, or makes one up when given none.
+    pub(crate) fn set_pin(&self, pin: &str) {
+        let pin = if pin.is_empty() { new_pin() } else { pin.to_string() };
+        if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+            lock(&self.live).error = "The PIN must be 4 to 8 digits".into();
+            return;
+        }
+        let hash = PinHash::new(&pin);
+        self.map.change(|s| s.remote_pin = Some(hash));
+        *lock(&self.pin) = pin;
+        lock(&self.live).error.clear();
+        // Devices signed in with the old PIN are dropped, as in 1.x.
+        if lock(&self.live).server.is_some() {
+            self.close();
+            self.open();
+        }
+    }
+
+    fn open(&self) {
+        if lock(&self.live).server.is_some() {
+            return;
+        }
+        if lock(&self.map.settings).remote_pin.is_none() {
+            self.set_pin("");
+        }
+        let cfg = {
+            let s = lock(&self.map.settings);
+            let (map, pin) = (self.map.clone(), self.pin.clone());
+            RemoteConfig {
+                port: s.remote_port,
+                pens: s.web_pens.clone(),
+                tools: s.web_tools.clone(),
+                notes_side: s.notes_side.clone(),
+                check: Arc::new(move |given| {
+                    let known = lock(&pin).clone();
+                    if !known.is_empty() {
+                        return given == known;
+                    }
+                    let hash = lock(&map.settings).remote_pin.clone();
+                    hash.is_some_and(|h| h.matches(given))
+                }),
+            }
+        };
+        let port = cfg.port;
+        let started = self.runtime.block_on(RemoteServer::start(cfg, self.hub.clone()));
+        let mut live = lock(&self.live);
+        match started {
+            Ok(server) => {
+                live.server = Some(server);
+                live.error.clear();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                live.error = format!("Port {port} is in use. Is Screen Display 1.x running?");
+            }
+            Err(e) => live.error = format!("The remote could not start: {e}"),
+        }
+    }
+
+    pub(crate) fn close(&self) {
+        let server = lock(&self.live).server.take();
+        if let Some(server) = server {
+            self.runtime.block_on(server.stop());
+        }
+    }
+
+    pub(crate) fn status(&self) -> Status {
+        let on = lock(&self.map.settings).remote_on;
+        let live = lock(&self.live);
+        let mut status = Status { on, pin: lock(&self.pin).clone(), error: live.error.clone(), ..Status::default() };
+        if let Some(server) = &live.server {
+            status.viewers = server.viewers() as u32;
+            status.urls = if_addrs::get_if_addrs()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|i| !i.is_loopback() && i.ip().is_ipv4() && !i.is_link_local())
+                .map(|i| format!("http://{}:{}", i.ip(), server.port()))
+                .collect();
+        }
+        status
+    }
+}

@@ -3,6 +3,7 @@
 //! its interface does can hold a frame back.
 
 pub mod midi;
+pub mod remote;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -53,6 +54,7 @@ pub struct Engine {
     dir: PathBuf,
     midi: Arc<midi::Map>,
     listener: Mutex<Option<midi::Listener>>,
+    remote: remote::Remote,
 }
 
 impl Engine {
@@ -70,7 +72,8 @@ impl Engine {
         };
         let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
-        Ok(Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener })
+        let remote = remote::Remote::new(hub.clone(), midi.clone())?;
+        Ok(Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote })
     }
 
     /// A command as JSON, in the protocol 1 shape: `{"c":"pen.set","pen":2}`.
@@ -129,12 +132,27 @@ impl Engine {
         self.midi.select(input);
     }
 
+    pub fn remote_status(&self) -> remote::Status {
+        self.remote.status()
+    }
+
+    /// Serves the web remote, or stops serving it; remembered for next time.
+    pub fn remote_set_on(&self, on: bool) {
+        self.remote.set_on(on);
+    }
+
+    /// Takes a PIN of 4 to 8 digits; empty makes a new one.
+    pub fn remote_set_pin(&self, pin: &str) {
+        self.remote.set_pin(pin);
+    }
+
     pub fn save(&self) -> Result<(), String> {
         sd_store::save_settings(&self.dir, &self.midi.settings.lock().unwrap_or_else(|e| e.into_inner())).map_err(|e| e.to_string())?;
         sd_store::save_show(&self.dir, &self.show()).map_err(|e| e.to_string())
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        self.remote.close();
         drop(self.listener.lock().unwrap_or_else(|e| e.into_inner()).take());
         let _ = self.tx.send(Msg::Stop);
         if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {

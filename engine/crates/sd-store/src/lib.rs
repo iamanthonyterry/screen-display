@@ -34,6 +34,16 @@ pub struct PinHash {
 }
 
 impl PinHash {
+    pub fn new(pin: &str) -> Self {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).expect("the system can make random numbers");
+        let salt = hex::encode(bytes);
+        let params = scrypt::Params::new(14, 8, 1, 32).expect("fixed scrypt parameters");
+        let mut hash = [0u8; 32];
+        scrypt::scrypt(pin.as_bytes(), salt.as_bytes(), &params, &mut hash).expect("32 bytes is a valid length");
+        PinHash { salt, hash: hex::encode(hash) }
+    }
+
     pub fn matches(&self, pin: &str) -> bool {
         let Ok(want) = hex::decode(&self.hash) else { return false };
         let mut got = [0u8; 32];
