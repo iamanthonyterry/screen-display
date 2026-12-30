@@ -62,3 +62,21 @@ fn bad_files() {
     assert!(parse_export(r#"{"kind":"something else"}"#).is_none());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_export_that_appears_later_is_still_imported() {
+    let dir = folder("late");
+    let (mut settings, show) = load(&dir).unwrap();
+    settings.control_key = "MMMMMMMMMMMM".into();
+    settings.control_port = 9200;
+    save_settings(&dir, &settings).unwrap();
+    save_show(&dir, &show).unwrap();
+    fs::write(dir.join(EXPORT_FILE), EXPORT).unwrap();
+    let (merged, show) = load(&dir).unwrap();
+    assert!(merged.imported_1x);
+    assert_eq!(merged.control_port, 9200, "changed in 2.0, so kept");
+    assert_eq!(merged.control_key, "ABCDEFGHJKMN", "Canopy's existing pairing wins");
+    assert_eq!(merged.ndi_size, "4k");
+    assert_eq!(show.pen, 3);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -49,6 +49,8 @@ impl PinHash {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// True once the 1.x export has been read; until then each start looks for it again.
+    pub imported_1x: bool,
     pub control_on: bool,
     pub control_port: u16,
     /// Canopy pairing key, empty until one is made.
@@ -69,16 +71,17 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            imported_1x: false,
             control_on: false,
             control_port: 8791,
             control_key: String::new(),
             ndi_size: "1080".into(),
             remote_on: false,
-            remote_port: 8090,
+            remote_port: 8787,
             remote_pin: None,
             midi_map: BTreeMap::new(),
             midi_in: String::new(),
-            notify: false,
+            notify: true,
             notes_side: "right".into(),
             web_pens: None,
             web_tools: None,
@@ -126,17 +129,39 @@ fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
     fs::rename(&tmp, path).map_err(io_err)
 }
 
-/// Loads what was saved. On the first run of 2.0 there is nothing, and the 1.x export is used.
+/// Loads what was saved, and reads the 1.x export the first time there is one. That may be after
+/// 2.0 has already run, so only what is still at its default is taken from it then.
 pub fn load(dir: &Path) -> Result<(Settings, Show), StoreError> {
     let settings: Option<Settings> = read(&dir.join(SETTINGS_FILE))?;
-    let show: Option<Show> = read(&dir.join(SHOW_FILE))?;
-    if let Some(settings) = settings {
-        return Ok((settings, show.map_or_else(Show::new, Show::repaired)));
+    let show: Option<Show> = read(&dir.join(SHOW_FILE))?.map(Show::repaired);
+    let mut settings = settings.unwrap_or_default();
+    let mut show = show.unwrap_or_else(Show::new);
+    if !settings.imported_1x {
+        // A damaged export must not stop 2.0 from starting: it is 1.x's file, and stays as it is.
+        let text = fs::read_to_string(dir.join(EXPORT_FILE)).ok();
+        if let Some(from_1x) = text.and_then(|t| parse_export(&t)) {
+            settings = merge(from_1x.settings, settings);
+            if show == Show::new() {
+                show = from_1x.show;
+            }
+        }
     }
-    // A damaged export must not stop 2.0 from starting: it is 1.x's file, and stays as it is.
-    let imported = fs::read_to_string(dir.join(EXPORT_FILE)).ok().and_then(|t| parse_export(&t));
-    let Imported { settings, show: from_1x } = imported.unwrap_or_default();
-    Ok((settings, show.map_or(from_1x, Show::repaired)))
+    Ok((settings, show))
+}
+
+/// The 1.x settings, with anything already changed in 2.0 kept.
+fn merge(from_1x: Settings, current: Settings) -> Settings {
+    let fresh = serde_json::to_value(Settings::default()).expect("settings are plain JSON");
+    let mut out = serde_json::to_value(from_1x).expect("settings are plain JSON");
+    for (key, value) in serde_json::to_value(current).expect("settings are plain JSON").as_object().into_iter().flatten() {
+        // A key 2.0 made for itself gives way to the one Canopy is already paired with.
+        let made_up = key == "controlKey" && out[key] != "";
+        if *value != fresh[key] && !made_up {
+            out[key] = value.clone();
+        }
+    }
+    out["imported1x"] = true.into();
+    serde_json::from_value(out).expect("both sides were settings")
 }
 
 pub fn save_settings(dir: &Path, settings: &Settings) -> Result<(), StoreError> {

@@ -27,7 +27,7 @@ usage:
                         Lists the NDI sources on the network.
   sd-cli serve [--data <folder>] [--port 8791] [--key ABCD-EFGH-JKMN] [--show <show.json>] [--no-bonjour]
                Runs the engine with no window and lets Canopy control it (protocol 1). Settings
-               and the show are kept in the data folder, by default the one 1.x uses.";
+               and the show are kept in the data folder, by default its own development folder.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -444,7 +444,12 @@ fn bench(args: &[String]) -> Result<(), String> {
 /// picture of the scene on air while it asks for one.
 fn serve(args: &[String]) -> Result<(), String> {
     let (_, opts) = parse(args)?;
-    let dir = opts.get("data").map(PathBuf::from).or_else(sd_store::default_dir).ok_or("give --data <folder>")?;
+    // This is a development tool, so it stays out of the folder the released app uses unless told.
+    let dir = opts
+        .get("data")
+        .map(PathBuf::from)
+        .or_else(|| sd_store::default_dir().map(|d| d.with_file_name("screen-display-engine-dev")))
+        .ok_or("give --data <folder>")?;
     let (mut settings, mut show) = sd_store::load(&dir).map_err(|e| e.to_string())?;
     let port: u16 = opts.get("port").map_or(Ok(settings.control_port), |p| p.parse().map_err(|_| "--port must be a number".to_string()))?;
     // A key given here is for this run; otherwise the saved one is used, or made once and saved.

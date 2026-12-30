@@ -26,6 +26,7 @@ pub fn parse_export(text: &str) -> Option<Imported> {
         serde_json::from_value(v.clone()).ok()
     }
     let Imported { mut settings, mut show } = Imported::default();
+    settings.imported_1x = true;
     let (launcher, c) = (&v["launcher"], &v["canvas"]);
 
     let control = &launcher["control"];
@@ -39,7 +40,7 @@ pub fn parse_export(text: &str) -> Option<Imported> {
     settings.remote_pin = get(&c["remotePin"]);
     settings.midi_map = get(&c["midiMap"]).unwrap_or_default();
     settings.midi_in = get(&c["midiIn"]).unwrap_or_default();
-    settings.notify = c["notify"] == true;
+    settings.notify = c["notify"] != false;
     settings.notes_side = get(&c["notesSide"]).unwrap_or(settings.notes_side);
     settings.web_pens = get(&c["webPens"]);
     settings.web_tools = get(&c["webTools"]);
@@ -58,7 +59,7 @@ pub fn parse_export(text: &str) -> Option<Imported> {
     let _ = show.apply(Command::AreaSet { width, side });
 
     let fit = get::<Fit>(&c["fit"]).unwrap_or_default();
-    let crop = get::<Crop>(&c["crop"]).unwrap_or_default();
+    let crop = get::<Crop>(&c["crop"]).unwrap_or(Crop::Left);
     let background = if c["bgMode"] == "blank" {
         Some(Background::Blank { color: get(&c["bgColor"]).unwrap_or(Rgba::BLACK) })
     } else if c["cam"].is_string() {
