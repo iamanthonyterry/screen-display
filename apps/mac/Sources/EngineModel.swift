@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import AVFoundation
 import Observation
 import UniformTypeIdentifiers
@@ -586,9 +587,16 @@ final class EngineModel {
         content.addSubview(words)
         NSLayoutConstraint.activate([
             words.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -40),
+            words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -90),
         ])
         outputNotice = words
+        let tools = NSHostingView(rootView: OutputTools(model: self))
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(tools)
+        NSLayoutConstraint.activate([
+            tools.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            tools.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+        ])
         window.contentView = content
         window.onEscape = { [weak self] in self?.fullScreen = false }
         window.setFrame(screen.frame, display: true)
