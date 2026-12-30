@@ -33,7 +33,7 @@ fn imports_1x_on_first_run_then_keeps_its_own() {
     fs::write(dir.join(EXPORT_FILE), EXPORT).unwrap();
     let (mut settings, show) = load(&dir).unwrap();
     assert_eq!((settings.control_on, settings.control_port, settings.control_key.as_str()), (true, 9000, "ABCDEFGHJKMN"));
-    assert_eq!((settings.ndi_size.as_str(), settings.remote_on, settings.midi_in.as_str()), ("4k", true, "Pad"));
+    assert_eq!((settings.ndi_size.as_str(), settings.remote_on, settings.midi_in.as_str()), ("4k", true, ""));
     assert_eq!(settings.midi_map["undo"], Some(36));
     assert_eq!(settings.midi_map["clear"], None);
     let pin = settings.remote_pin.clone().unwrap();

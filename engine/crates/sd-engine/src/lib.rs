@@ -5,7 +5,6 @@
 pub mod midi;
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -151,16 +150,24 @@ struct Window {
     blitter: wgpu::util::TextureBlitter,
 }
 
+#[cfg(target_vendor = "apple")]
 fn open_window(gpu: &Gpu, layer: usize, width: u32, height: u32) -> Result<Window, String> {
     // Safety: the caller of `attach` keeps the layer alive until `detach` returns.
-    let surface = unsafe { gpu.instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer as *mut c_void)) }
-        .map_err(|e| e.to_string())?;
+    let surface =
+        unsafe { gpu.instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer as *mut std::ffi::c_void)) }
+            .map_err(|e| e.to_string())?;
     let mut config = surface.get_default_config(&gpu.adapter, width.max(1), height.max(1)).ok_or("this window can't be drawn into")?;
     // No sRGB curve: the show's colors are already the ones to put on screen.
     config.format = wgpu::TextureFormat::Bgra8Unorm;
     config.present_mode = wgpu::PresentMode::Fifo;
     surface.configure(&gpu.device, &config);
     Ok(Window { surface, config, blitter: wgpu::util::TextureBlitter::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm) })
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn open_window(_: &Gpu, _: usize, _: u32, _: u32) -> Result<Window, String> {
+    // The Windows app will attach its own kind of surface.
+    Err("windows can't be drawn into on this system yet".into())
 }
 
 /// Draws the program picture into a window. False when the window could not take a frame.

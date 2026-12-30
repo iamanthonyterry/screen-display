@@ -39,7 +39,6 @@ pub fn parse_export(text: &str) -> Option<Imported> {
     settings.remote_port = get(&c["remotePort"]).unwrap_or(settings.remote_port);
     settings.remote_pin = get(&c["remotePin"]);
     settings.midi_map = get(&c["midiMap"]).unwrap_or_default();
-    settings.midi_in = get(&c["midiIn"]).unwrap_or_default();
     settings.notify = c["notify"] != false;
     settings.notes_side = get(&c["notesSide"]).unwrap_or(settings.notes_side);
     settings.web_pens = get(&c["webPens"]);

@@ -70,6 +70,8 @@ struct Live {
     learning: String,
     heard: u64,
     error: String,
+    /// Why the last look at the inputs failed; replaced on each look.
+    open_error: String,
 }
 
 /// The note map and what the inputs last did; no hardware in here.
@@ -163,7 +165,7 @@ impl Map {
             learning: l.learning.clone(),
             notes,
             heard: l.heard,
-            error: l.error.clone(),
+            error: if l.open_error.is_empty() { l.error.clone() } else { l.open_error.clone() },
         }
     }
 }
@@ -178,14 +180,16 @@ impl Listener {
     pub(crate) fn start(map: Arc<Map>) -> Self {
         // CoreMIDI reports devices that come and go to the run loop of the thread that made the
         // process's first client, so make one here, on the app's main thread.
+        // It is kept for as long as we listen: macOS may shut MIDI down for a process that
+        // disposes of its last client.
         let first = MidiInput::new(CLIENT);
         if let Err(e) = &first {
             lock(&map.live).error = e.to_string();
         }
-        drop(first);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = std::thread::spawn(move || {
+            let _first = first;
             let mut open: HashMap<String, MidiInputConnection<()>> = HashMap::new();
             while !stopped.load(Ordering::Relaxed) {
                 scan(&map, &mut open);
@@ -207,7 +211,12 @@ impl Drop for Listener {
 }
 
 fn scan(map: &Arc<Map>, open: &mut HashMap<String, MidiInputConnection<()>>) {
-    let Ok(midi) = MidiInput::new(CLIENT) else { return };
+    let failed = |e: String| lock(&map.live).open_error = e;
+    let midi = match MidiInput::new(CLIENT) {
+        Ok(midi) => midi,
+        Err(e) => return failed(format!("MIDI is not available: {e}")),
+    };
+    let mut error = String::new();
     let ports: Vec<_> = midi.ports().into_iter().filter_map(|p| Some((midi.port_name(&p).ok()?, p))).collect();
     lock(&map.live).inputs = ports.iter().map(|(name, _)| name.clone()).collect();
     let chosen = lock(&map.settings).midi_in.clone();
@@ -219,13 +228,17 @@ fn scan(map: &Arc<Map>, open: &mut HashMap<String, MidiInputConnection<()>>) {
         if open.contains_key(&port.id()) {
             continue;
         }
-        let Ok(midi) = MidiInput::new(CLIENT) else { return };
+        let midi = match MidiInput::new(CLIENT) {
+            Ok(midi) => midi,
+            Err(e) => return failed(format!("MIDI is not available: {e}")),
+        };
         let map_in = map.clone();
         match midi.connect(&port, CLIENT, move |_, bytes, ()| map_in.message(bytes), ()) {
             Ok(connection) => _ = open.insert(port.id(), connection),
-            Err(e) => lock(&map.live).error = format!("{name} could not be opened: {e}"),
+            Err(e) => error = format!("{name} could not be opened: {e}"),
         }
     }
+    failed(error);
 }
 
 #[cfg(test)]
