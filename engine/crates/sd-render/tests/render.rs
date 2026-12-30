@@ -1,6 +1,6 @@
 //! Pictures drawn on whatever GPU the machine has (a software Vulkan on CI), checked pixel by pixel.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use sd_core::layer::{Background, LayerKind, Rect};
 use sd_core::{Command, Layer, Point, Rgba, Scene, Show};
@@ -10,14 +10,20 @@ use serde_json::json;
 const W: u32 = 480;
 const H: u32 = 270;
 
+/// One GPU device shared by every test. Tests run on parallel threads, and creating and tearing
+/// down a device per test at the same time can crash the software Vulkan driver CI uses
+/// (lavapipe), which took the whole test run down with SIGSEGV on PR 18. The live app also uses
+/// one device for everything.
 fn gpu() -> Option<Arc<Gpu>> {
-    match Gpu::headless() {
+    static GPU: OnceLock<Option<Arc<Gpu>>> = OnceLock::new();
+    GPU.get_or_init(|| match Gpu::headless() {
         Ok(g) => Some(g),
         Err(e) => {
             eprintln!("skipping: {e}");
             None
         }
-    }
+    })
+    .clone()
 }
 
 fn run(show: &mut Show, v: serde_json::Value) {
