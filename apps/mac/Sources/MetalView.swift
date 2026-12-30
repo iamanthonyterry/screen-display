@@ -20,6 +20,9 @@ final class MetalView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    // The first click on a window that isn't in front draws, rather than only raising it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func layout() {
         super.layout()
         update()
@@ -111,6 +114,28 @@ struct TripleTap {
         }
         count = isNear(point, time) ? count + 1 : 1
         (tapAt, tapTime) = (point, time)
+    }
+}
+
+/// Black around a 16:9 picture, so a display of another shape shows it undistorted.
+final class LetterboxView: NSView {
+    private let picture: MetalView
+
+    init(_ picture: MetalView) {
+        self.picture = picture
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = .black
+        addSubview(picture)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let width = min(bounds.width, bounds.height * 16 / 9)
+        let size = CGSize(width: width, height: width * 9 / 16)
+        picture.frame = CGRect(origin: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), size: size)
     }
 }
 

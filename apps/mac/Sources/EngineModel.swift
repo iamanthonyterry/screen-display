@@ -221,7 +221,10 @@ final class EngineModel {
         window.isReleasedWhenClosed = false
         window.backgroundColor = .black
         window.level = .statusBar
-        window.contentView = MetalView(engine: engine, id: 1)
+        // 1.x is drawn on where it is shown, so this takes the pointer as the main window does.
+        let picture = MetalView(engine: engine, id: 1)
+        picture.onStroke = { [weak self] in self?.send($0) }
+        window.contentView = LetterboxView(picture)
         window.onEscape = { [weak self] in self?.fullScreen = false }
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)
