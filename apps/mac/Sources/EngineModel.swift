@@ -27,6 +27,7 @@ final class EngineModel {
             placeOutput(reopen: true)
         }
     }
+    var showControls = true
     var fullScreen = false { didSet { placeOutput(reopen: false) } }
     var ndi = false { didSet { engine?.setNdi(on: ndi) } }
 
@@ -36,6 +37,13 @@ final class EngineModel {
             refresh()
         } catch {
             problem = error.localizedDescription
+        }
+        // 1.x's single-key shortcuts, in the main window and on the full-screen output.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // The monitor runs on the main thread; NSEvent just isn't marked as allowed to cross.
+            nonisolated(unsafe) let pressed = event
+            let used = MainActor.assumeIsolated { self?.shortcut(pressed) ?? false }
+            return used ? nil : event
         }
         findCameras()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -54,6 +62,27 @@ final class EngineModel {
                 MainActor.assumeIsolated { self?.devicesChanged() }
             }
         }
+    }
+
+    private func shortcut(_ event: NSEvent) -> Bool {
+        // Not while typing, and not in the color or file panels.
+        guard !(event.window is NSPanel), !(event.window?.firstResponder is NSText),
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              let key = event.charactersIgnoringModifiers?.lowercased()
+        else { return false }
+        switch key {
+        case "f": fullScreen.toggle()
+        case "c": send(["c": "ink.clear"])
+        case "h": send(["c": "ink.toggle"])
+        case "z": send(["c": "ink.undo"])
+        case "e": send(["c": "pen.eraser"])
+        case "p": send(["c": "pen.next"])
+        case "s": showControls.toggle()
+        default:
+            guard let number = Int(key), (1...Self.pens.count).contains(number) else { return false }
+            send(["c": "pen.set", "pen": number - 1])
+        }
+        return true
     }
 
     private func readMidi() {

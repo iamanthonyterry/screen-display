@@ -247,3 +247,11 @@ fn live_sources_feed_backgrounds_and_layers() {
     run(&mut s, json!({"c": "source.remove", "id": "ndi1"})).unwrap();
     assert!(s.source("ndi1").is_none());
 }
+
+#[test]
+fn drawing_on_a_hidden_surface_shows_it() {
+    let mut s = Show::default();
+    run(&mut s, json!({"c": "ink.hide"})).unwrap();
+    draw_line(&mut s);
+    assert!(!s.ink.hidden);
+}

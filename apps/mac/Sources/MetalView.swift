@@ -8,6 +8,7 @@ final class MetalView: NSView {
     private let metal = CAMetalLayer()
     private var attached = false
     var onStroke: (([String: Any]) -> Void)?
+    private var taps = TripleTap()
 
     init(engine: Engine, id: UInt32) {
         self.engine = engine
@@ -58,17 +59,58 @@ final class MetalView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if taps.down(at: event.locationInWindow, time: event.timestamp) {
+            onStroke?(["c": "ink.clear"])
+            return
+        }
         let p = point(event)
         onStroke?(["c": "ink.begin", "x": p.x, "y": p.y, "p": p.p])
     }
 
     override func mouseDragged(with event: NSEvent) {
+        taps.moved(to: event.locationInWindow)
         let p = point(event)
         onStroke?(["c": "ink.points", "points": [["x": p.x, "y": p.y, "p": p.p]]])
     }
 
     override func mouseUp(with event: NSEvent) {
+        taps.up(at: event.locationInWindow, time: event.timestamp)
         onStroke?(["c": "ink.end"])
+    }
+}
+
+/// 1.x's gesture: a third quick tap in the same place clears the drawing.
+struct TripleTap {
+    private var downAt = CGPoint.zero, downTime = 0.0, travel = 0.0, last = CGPoint.zero
+    private var count = 0, tapAt = CGPoint.zero, tapTime = 0.0
+
+    private func isNear(_ point: CGPoint, _ time: Double) -> Bool {
+        time - tapTime < 0.35 && hypot(point.x - tapAt.x, point.y - tapAt.y) < 40
+    }
+
+    /// True when this press is the third tap, which clears instead of drawing.
+    mutating func down(at point: CGPoint, time: Double) -> Bool {
+        if count >= 2, isNear(point, time) {
+            count = 0
+            travel = .infinity
+            return true
+        }
+        (downAt, last, downTime, travel) = (point, point, time, 0)
+        return false
+    }
+
+    mutating func moved(to point: CGPoint) {
+        travel += hypot(point.x - last.x, point.y - last.y)
+        last = point
+    }
+
+    mutating func up(at point: CGPoint, time: Double) {
+        guard travel < 10, time - downTime < 0.25 else {
+            count = 0
+            return
+        }
+        count = isNear(point, time) ? count + 1 : 1
+        (tapAt, tapTime) = (point, time)
     }
 }
 

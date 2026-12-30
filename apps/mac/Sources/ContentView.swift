@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var model: EngineModel
-    @State private var inspector = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,7 +14,7 @@ struct ContentView: View {
                 Text(model.message).foregroundStyle(.red).padding(4)
             }
         }
-        .inspector(isPresented: $inspector) {
+        .inspector(isPresented: $model.showControls) {
             Inspector(model: model).inspectorColumnWidth(min: 260, ideal: 300, max: 400)
         }
         .toolbar {
@@ -40,7 +39,7 @@ struct ContentView: View {
             }
             Toggle("NDI", systemImage: "antenna.radiowaves.left.and.right", isOn: $model.ndi)
             Toggle("Full screen output", systemImage: "rectangle.inset.filled", isOn: $model.fullScreen)
-            Toggle("Controls", systemImage: "sidebar.right", isOn: $inspector)
+            Toggle("Controls", systemImage: "sidebar.right", isOn: $model.showControls)
         }
     }
 }

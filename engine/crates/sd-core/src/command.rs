@@ -267,6 +267,8 @@ impl Show {
                 let mut s = Stroke::with_pen(self.pen, self.size, self.custom_color);
                 s.points.push(Point { x, y, p: p.clamp(0.0, 1.0) });
                 self.ink.live = Some(s);
+                // Drawing on a hidden surface shows it again, as 1.x does.
+                self.set_hidden(false);
                 Ok(Changed)
             }
             InkPoints { points } => {
