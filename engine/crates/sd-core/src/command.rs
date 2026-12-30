@@ -1,0 +1,484 @@
+//! Commands: the only way anything changes the show.
+//!
+//! Names and arguments match Canopy control protocol 1 (screen-display PR 14,
+//! `docs/canopy-control.md`) wherever that protocol has the command, so Canopy builds that speak
+//! protocol 1 keep working. New commands are added beside them, never in their place.
+
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::ink::{MAX_POINTS, MAX_STROKES};
+use crate::layer::{Background, Crop, Fit, Layer, LayerKind, Rect};
+use crate::pens::{self, CUSTOM, ERASER, PENS};
+use crate::show::{AreaSide, AreaWidth, MAX_LAYERS, MAX_SCENES, Scene, Show, Take, ViewMode};
+use crate::{Point, Rgba, Stroke};
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "c")]
+pub enum Command {
+    // ---- protocol 1: Canvas is always open in 2.0's one window ----
+    #[serde(rename = "canvas.open")]
+    CanvasOpen {},
+    #[serde(rename = "canvas.close")]
+    CanvasClose {},
+
+    // ---- protocol 1: pens ----
+    #[serde(rename = "pen.set")]
+    PenSet {
+        #[serde(default)]
+        pen: Option<usize>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    #[serde(rename = "pen.next")]
+    PenNext {},
+    #[serde(rename = "pen.prev")]
+    PenPrev {},
+    #[serde(rename = "pen.eraser")]
+    PenEraser {},
+    #[serde(rename = "pen.color")]
+    PenColor { color: Rgba },
+    #[serde(rename = "pen.size")]
+    PenSize { size: f32 },
+
+    // ---- protocol 1: the drawing ----
+    #[serde(rename = "ink.undo")]
+    InkUndo {},
+    #[serde(rename = "ink.clear")]
+    InkClear {},
+    #[serde(rename = "ink.hide")]
+    InkHide {},
+    #[serde(rename = "ink.show")]
+    InkShow {},
+    #[serde(rename = "ink.toggle")]
+    InkToggle {},
+    // new: drawing itself, from the native app, the remote or a pen tablet
+    #[serde(rename = "ink.begin")]
+    InkBegin {
+        x: f32,
+        y: f32,
+        #[serde(default = "full")]
+        p: f32,
+    },
+    #[serde(rename = "ink.points")]
+    InkPoints { points: Vec<Point> },
+    #[serde(rename = "ink.end")]
+    InkEnd {},
+    #[serde(rename = "ink.redo")]
+    InkRedo {},
+
+    // ---- protocol 1: area and background ----
+    #[serde(rename = "area.set")]
+    AreaSet {
+        #[serde(default)]
+        width: Option<AreaWidth>,
+        #[serde(default)]
+        side: Option<AreaSide>,
+    },
+    #[serde(rename = "background.set")]
+    BackgroundSet {
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+        #[serde(default)]
+        fit: Option<Fit>,
+        #[serde(default)]
+        crop: Option<Crop>,
+        /// new: a picture in the settings folder, for `mode: "image"`
+        #[serde(default)]
+        file: Option<String>,
+        #[serde(default)]
+        scene: Option<String>,
+    },
+
+    // ---- new: layers ----
+    #[serde(rename = "layer.add")]
+    LayerAdd {
+        layer: Layer,
+        #[serde(default)]
+        scene: Option<String>,
+    },
+    #[serde(rename = "layer.update")]
+    LayerUpdate {
+        id: String,
+        #[serde(default)]
+        scene: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        rect: Option<Rect>,
+        #[serde(default)]
+        opacity: Option<f32>,
+        #[serde(default)]
+        visible: Option<bool>,
+        #[serde(default)]
+        locked: Option<bool>,
+    },
+    #[serde(rename = "layer.remove")]
+    LayerRemove {
+        id: String,
+        #[serde(default)]
+        scene: Option<String>,
+    },
+    #[serde(rename = "layer.move")]
+    LayerMove {
+        id: String,
+        index: usize,
+        #[serde(default)]
+        scene: Option<String>,
+    },
+
+    // ---- new: scenes and taking them to air ----
+    #[serde(rename = "scene.add")]
+    SceneAdd { scene: Scene },
+    #[serde(rename = "scene.preview")]
+    ScenePreview { id: String },
+    #[serde(rename = "take.cut")]
+    TakeCut {},
+    #[serde(rename = "take.fade")]
+    TakeFade {
+        #[serde(default = "fade_ms")]
+        ms: u32,
+    },
+
+    // ---- new: the view toggle ----
+    #[serde(rename = "view.set")]
+    ViewSet { mode: ViewMode },
+    #[serde(rename = "live.set")]
+    LiveSet { on: bool },
+}
+
+fn full() -> f32 {
+    1.0
+}
+fn fade_ms() -> u32 {
+    500
+}
+
+/// What a command did. `Already` is protocol 1's `already: true`: nothing needed to change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applied {
+    Changed,
+    Already,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum CommandError {
+    #[error("{0}")]
+    BadArgs(String),
+    #[error("{0} is not available yet")]
+    Unsupported(String),
+    #[error("no {0} with that id")]
+    NotFound(&'static str),
+    #[error("that layer is locked")]
+    Locked,
+    #[error("too many {0}")]
+    TooMany(&'static str),
+}
+
+use Applied::{Already, Changed};
+
+fn bad(msg: &str) -> CommandError {
+    CommandError::BadArgs(msg.to_string())
+}
+
+fn changed_if(changed: bool) -> Applied {
+    if changed { Changed } else { Already }
+}
+
+/// Points far outside the frame are a sign of a broken sender; reject them.
+fn in_reach(x: f32, y: f32) -> bool {
+    x.is_finite() && y.is_finite() && (-4000.0..=6000.0).contains(&x) && (-4000.0..=5000.0).contains(&y)
+}
+
+impl Show {
+    pub fn apply(&mut self, cmd: Command) -> Result<Applied, CommandError> {
+        use Command::*;
+        match cmd {
+            CanvasOpen {} | CanvasClose {} => Ok(Already),
+
+            PenSet { pen, name } => {
+                let i = match (pen, name) {
+                    (Some(i), _) if i < PENS.len() => i,
+                    (Some(_), _) => return Err(bad("pen is out of range")),
+                    (None, Some(n)) => pens::by_name(&n).ok_or_else(|| bad("no pen with that name"))?,
+                    (None, None) => return Err(bad("give pen or name")),
+                };
+                Ok(self.set_pen(i))
+            }
+            PenNext {} => Ok(self.set_pen((self.pen + 1) % PENS.len())),
+            PenPrev {} => Ok(self.set_pen((self.pen + PENS.len() - 1) % PENS.len())),
+            PenEraser {} => Ok(self.set_pen(ERASER)),
+            PenColor { color } => {
+                let changed = self.custom_color != color || self.pen != CUSTOM;
+                self.custom_color = color;
+                self.pen = CUSTOM;
+                Ok(changed_if(changed))
+            }
+            PenSize { size } => {
+                if !(0.5..=3.0).contains(&size) {
+                    return Err(bad("size must be 0.5 to 3"));
+                }
+                let changed = self.size != size;
+                self.size = size;
+                Ok(changed_if(changed))
+            }
+
+            InkUndo {} => match self.ink.strokes.pop() {
+                Some(s) => {
+                    self.ink.undone.push(s);
+                    Ok(Changed)
+                }
+                None => Ok(Already),
+            },
+            InkRedo {} => match self.ink.undone.pop() {
+                Some(s) => {
+                    self.ink.strokes.push(s);
+                    Ok(Changed)
+                }
+                None => Ok(Already),
+            },
+            InkClear {} => {
+                let changed = !self.ink.strokes.is_empty() || self.ink.live.is_some();
+                self.ink.strokes.clear();
+                self.ink.live = None;
+                self.ink.undone.clear();
+                Ok(changed_if(changed))
+            }
+            InkHide {} => Ok(self.set_hidden(true)),
+            InkShow {} => Ok(self.set_hidden(false)),
+            InkToggle {} => Ok(self.set_hidden(!self.ink.hidden)),
+            InkBegin { x, y, p } => {
+                if !in_reach(x, y) {
+                    return Err(bad("point is outside the frame"));
+                }
+                // A begin while drawing ends the earlier stroke, as lifting the pen would have.
+                self.end_stroke();
+                let mut s = Stroke::with_pen(self.pen, self.size, self.custom_color);
+                s.points.push(Point { x, y, p: p.clamp(0.0, 1.0) });
+                self.ink.live = Some(s);
+                Ok(Changed)
+            }
+            InkPoints { points } => {
+                let Some(live) = &mut self.ink.live else { return Ok(Already) };
+                if points.iter().any(|p| !in_reach(p.x, p.y)) {
+                    return Err(bad("point is outside the frame"));
+                }
+                let room = MAX_POINTS.saturating_sub(live.points.len());
+                live.points.extend(points.into_iter().take(room).map(|p| Point { p: p.p.clamp(0.0, 1.0), ..p }));
+                Ok(Changed)
+            }
+            InkEnd {} => Ok(changed_if(self.end_stroke())),
+
+            AreaSet { width, side } => {
+                let before = (self.area_width, self.area_side);
+                if let Some(w) = width {
+                    self.area_width = w;
+                }
+                if let Some(s) = side {
+                    self.area_side = s;
+                }
+                let rect = self.area_rect();
+                for scene in &mut self.scenes {
+                    for l in scene.layers.iter_mut().filter(|l| l.is_ink()) {
+                        l.rect = rect;
+                    }
+                }
+                Ok(changed_if(before != (self.area_width, self.area_side)))
+            }
+            BackgroundSet { mode, color, fit, crop, file, scene } => {
+                let target = scene.unwrap_or_else(|| self.edit_target().to_string());
+                let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
+                let bg = scene.background_mut().ok_or(CommandError::NotFound("background layer"))?;
+                let next = match mode.as_deref() {
+                    Some("camera") => return Err(CommandError::Unsupported("A camera background".into())),
+                    Some("blank") => Background::Blank { color: color.unwrap_or(Rgba::BLACK) },
+                    Some("image") => {
+                        let file = file.ok_or_else(|| bad("give file for an image background"))?;
+                        if !valid_file(&file) {
+                            return Err(bad("file must be a picture name in the settings folder"));
+                        }
+                        Background::Image { file, fit: fit.unwrap_or_default(), crop: crop.unwrap_or_default() }
+                    }
+                    Some(_) => return Err(bad("mode must be blank or image")),
+                    None => match bg.clone() {
+                        Background::Blank { color: c } => Background::Blank { color: color.unwrap_or(c) },
+                        Background::Image { file, fit: f, crop: cr } => {
+                            Background::Image { file, fit: fit.unwrap_or(f), crop: crop.unwrap_or(cr) }
+                        }
+                    },
+                };
+                let changed = *bg != next;
+                *bg = next;
+                Ok(changed_if(changed))
+            }
+
+            LayerAdd { layer, scene } => {
+                if let LayerKind::Image { file, .. } | LayerKind::Background(Background::Image { file, .. }) = &layer.kind
+                    && !valid_file(file)
+                {
+                    return Err(bad("file must be a picture name in the settings folder"));
+                }
+                if !valid_id(&layer.id) {
+                    return Err(bad("layer id must be 1 to 16 letters or digits"));
+                }
+                let target = scene.unwrap_or_else(|| self.edit_target().to_string());
+                let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
+                if scene.layers.len() >= MAX_LAYERS {
+                    return Err(CommandError::TooMany("layers"));
+                }
+                if scene.layer(&layer.id).is_some() {
+                    return Err(bad("a layer with that id is already in the scene"));
+                }
+                let mut layer = layer;
+                layer.rect = layer.rect.clamped();
+                layer.opacity = layer.opacity.clamp(0.0, 1.0);
+                scene.layers.push(layer);
+                Ok(Changed)
+            }
+            LayerUpdate { id, scene, name, rect, opacity, visible, locked } => {
+                let target = scene.unwrap_or_else(|| self.edit_target().to_string());
+                let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
+                let l = scene.layers.iter_mut().find(|l| l.id == id).ok_or(CommandError::NotFound("layer"))?;
+                // A locked layer can still be unlocked, shown and hidden; it can't be moved or renamed.
+                if l.locked && locked != Some(false) && (rect.is_some() || name.is_some() || opacity.is_some()) {
+                    return Err(CommandError::Locked);
+                }
+                let before = l.clone();
+                if let Some(v) = locked {
+                    l.locked = v;
+                }
+                if let Some(v) = name {
+                    l.name = v.chars().take(60).collect();
+                }
+                if let Some(v) = rect {
+                    l.rect = v.clamped();
+                }
+                if let Some(v) = opacity {
+                    l.opacity = v.clamp(0.0, 1.0);
+                }
+                if let Some(v) = visible {
+                    l.visible = v;
+                }
+                Ok(changed_if(*l != before))
+            }
+            LayerRemove { id, scene } => {
+                let target = scene.unwrap_or_else(|| self.edit_target().to_string());
+                let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
+                let i = scene.layers.iter().position(|l| l.id == id).ok_or(CommandError::NotFound("layer"))?;
+                if scene.layers[i].locked {
+                    return Err(CommandError::Locked);
+                }
+                scene.layers.remove(i);
+                Ok(Changed)
+            }
+            LayerMove { id, index, scene } => {
+                let target = scene.unwrap_or_else(|| self.edit_target().to_string());
+                let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
+                let i = scene.layers.iter().position(|l| l.id == id).ok_or(CommandError::NotFound("layer"))?;
+                let to = index.min(scene.layers.len() - 1);
+                if i == to {
+                    return Ok(Already);
+                }
+                let l = scene.layers.remove(i);
+                scene.layers.insert(to, l);
+                Ok(Changed)
+            }
+
+            SceneAdd { scene } => {
+                if !valid_id(&scene.id) {
+                    return Err(bad("scene id must be 1 to 16 letters or digits"));
+                }
+                if self.scenes.len() >= MAX_SCENES {
+                    return Err(CommandError::TooMany("scenes"));
+                }
+                if self.scene(&scene.id).is_some() {
+                    return Err(bad("a scene with that id is already in the show"));
+                }
+                if scene.layers.len() > MAX_LAYERS {
+                    return Err(CommandError::TooMany("layers"));
+                }
+                self.scenes.push(scene);
+                Ok(Changed)
+            }
+            ScenePreview { id } => {
+                if self.scene(&id).is_none() {
+                    return Err(CommandError::NotFound("scene"));
+                }
+                let changed = self.preview != id;
+                self.preview = id;
+                Ok(changed_if(changed))
+            }
+            TakeCut {} => Ok(self.take(0)),
+            TakeFade { ms } => {
+                if !(100..=5000).contains(&ms) {
+                    return Err(bad("ms must be 100 to 5000"));
+                }
+                Ok(self.take(ms))
+            }
+
+            ViewSet { mode } => {
+                let changed = self.view != mode;
+                self.view = mode;
+                // Live/Edit has one canvas: Preview follows Program.
+                if mode == ViewMode::LiveEdit {
+                    self.preview = self.program.clone();
+                }
+                Ok(changed_if(changed))
+            }
+            LiveSet { on } => {
+                let changed = self.live != on;
+                self.live = on;
+                Ok(changed_if(changed))
+            }
+        }
+    }
+
+    fn set_pen(&mut self, i: usize) -> Applied {
+        let changed = self.pen != i;
+        self.pen = i;
+        changed_if(changed)
+    }
+
+    fn set_hidden(&mut self, hidden: bool) -> Applied {
+        let changed = self.ink.hidden != hidden;
+        self.ink.hidden = hidden;
+        changed_if(changed)
+    }
+
+    /// Commits the live stroke. Returns false when nothing was being drawn.
+    fn end_stroke(&mut self) -> bool {
+        let Some(s) = self.ink.live.take() else { return false };
+        self.ink.undone.clear();
+        self.ink.commit(s);
+        if self.ink.strokes.len() > MAX_STROKES {
+            self.ink.strokes.remove(0);
+        }
+        true
+    }
+
+    /// Puts Preview on Program. In Live/Edit view there is nothing to take.
+    fn take(&mut self, ms: u32) -> Applied {
+        if self.view == ViewMode::LiveEdit || self.preview == self.program {
+            return Already;
+        }
+        let from = std::mem::replace(&mut self.program, self.preview.clone());
+        // Swap, as switchers do, so the old scene is ready on Preview.
+        self.preview = from.clone();
+        self.take = (ms > 0).then(|| Take { from, to: self.program.clone(), ms, elapsed_ms: 0 });
+        Changed
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// A picture kept in the settings folder: a plain name, never a path.
+fn valid_file(f: &str) -> bool {
+    let Some((stem, ext)) = f.rsplit_once('.') else { return false };
+    (1..=32).contains(&stem.len())
+        && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && ["png", "jpg", "jpeg"].contains(&ext.to_ascii_lowercase().as_str())
+}

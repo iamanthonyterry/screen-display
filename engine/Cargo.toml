@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/sd-core", "crates/sd-render", "crates/sd-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+rust-version = "1.88"
+
+[workspace.dependencies]
+sd-core = { path = "crates/sd-core" }
+sd-render = { path = "crates/sd-render" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+wgpu = "31"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+lyon = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+qrcode = { version = "0.15", default-features = false }

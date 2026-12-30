@@ -1,0 +1,641 @@
+//! The Screen Display compositor: draws a show's scenes on the GPU with wgpu, which uses Metal on
+//! the Mac, Direct3D 12 on Windows and Vulkan elsewhere (tests run on a software Vulkan).
+//!
+//! One [`Compositor`] draws for every output. An [`Output`] is a picture of a fixed size that the
+//! compositor draws into and that can be read back for NDI (packed to UYVY on the GPU) or saved.
+
+pub mod fit;
+pub mod ink_mesh;
+mod output;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+use sd_core::layer::{Background, Crop, Fit, LayerKind};
+use sd_core::{FRAME_H, FRAME_W, Rect, Scene, Show};
+use thiserror::Error;
+use wgpu::util::DeviceExt;
+
+pub use output::{Frame, Output, PixelFormat};
+
+/// Every picture the compositor draws is 8-bit RGBA, premultiplied, without the sRGB curve, so it
+/// blends like the 1.x canvas did.
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const STENCIL: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
+/// Strokes are drawn with 4x multisampling so their edges are smooth on air.
+const INK_SAMPLES: u32 = 4;
+
+#[derive(Debug, Error)]
+pub enum RenderError {
+    #[error("no graphics adapter: {0}")]
+    NoAdapter(String),
+    #[error("the graphics device could not start: {0}")]
+    Device(String),
+    #[error("reading the picture back failed: {0}")]
+    Readback(String),
+}
+
+/// The graphics device, shared by the compositor and every output.
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub info: wgpu::AdapterInfo,
+}
+
+impl Gpu {
+    /// Opens the best adapter with no window, for outputs, tests and the speed test.
+    pub fn headless() -> Result<Arc<Gpu>, RenderError> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("screen-display"),
+            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .map_err(|e| RenderError::Device(e.to_string()))?;
+        Ok(Arc::new(Gpu { device, queue, info: adapter.get_info() }))
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct QuadInstance {
+    dest: [f32; 4],
+    uv: [f32; 4],
+    tint: [f32; 4],
+}
+
+/// A picture the compositor can draw: a loaded image, the join code, the ink surface, a scene.
+struct Tex {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    group: wgpu::BindGroup,
+    w: u32,
+    h: u32,
+}
+
+/// Which picture a quad draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Src<'a> {
+    White,
+    Image(&'a str),
+    Join,
+    Ink,
+    Fade,
+}
+
+struct QuadDraw<'a> {
+    src: Src<'a>,
+    inst: QuadInstance,
+}
+
+fn to_clip(r: Rect) -> [f32; 4] {
+    [r.x / FRAME_W * 2.0 - 1.0, 1.0 - r.y / FRAME_H * 2.0, r.w / FRAME_W * 2.0, r.h / FRAME_H * 2.0]
+}
+
+type InkDraw = (std::ops::Range<u32>, i32, bool);
+
+pub struct Compositor {
+    gpu: Arc<Gpu>,
+    width: u32,
+    height: u32,
+    quad_pipeline: wgpu::RenderPipeline,
+    ink_pipeline: wgpu::RenderPipeline,
+    erase_pipeline: wgpu::RenderPipeline,
+    pack_pipeline: wgpu::ComputePipeline,
+    pack_layout: wgpu::BindGroupLayout,
+    tex_layout: wgpu::BindGroupLayout,
+    linear: wgpu::Sampler,
+    nearest: wgpu::Sampler,
+    white: Tex,
+    images: HashMap<String, Tex>,
+    join: Option<(String, Tex)>,
+    ink: Tex,
+    ink_ms: wgpu::TextureView,
+    stencil: wgpu::TextureView,
+    ink_group: wgpu::BindGroup,
+    fade: Tex,
+    ink_cache: ink_mesh::InkCache,
+}
+
+fn make_tex(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, w: u32, h: u32, label: &str, target: bool) -> Tex {
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    if target {
+        usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+    }
+    let texture = d.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = texture.create_view(&Default::default());
+    let group = d.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+        ],
+    });
+    Tex { texture, view, group, w, h }
+}
+
+fn texture_entry(binding: u32, stage: wgpu::ShaderStages, filterable: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: stage,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+impl Compositor {
+    /// A compositor drawing pictures of `width` by `height` (every output it draws into must match).
+    pub fn new(gpu: Arc<Gpu>, width: u32, height: u32) -> Self {
+        let d = &gpu.device;
+        let shader = d.create_shader_module(wgpu::include_wgsl!("shaders.wgsl"));
+
+        let tex_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("picture"),
+            entries: &[
+                texture_entry(0, wgpu::ShaderStages::FRAGMENT, true),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let ink_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ink view"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let pack_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("pack"),
+            entries: &[
+                texture_entry(0, wgpu::ShaderStages::COMPUTE, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        let quad_layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("quad"),
+            bind_group_layouts: &[Some(&tex_layout)],
+            immediate_size: 0,
+        });
+        let quad_pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("quad"),
+            layout: Some(&quad_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("quad_vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<QuadInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("quad_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: Some(over), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let ink_pipeline_layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ink"),
+            bind_group_layouts: &[Some(&ink_layout)],
+            immediate_size: 0,
+        });
+        let ink_pipe = |label: &str, blend: wgpu::BlendState| {
+            let face = wgpu::StencilFaceState {
+                compare: wgpu::CompareFunction::NotEqual,
+                fail_op: wgpu::StencilOperation::Keep,
+                depth_fail_op: wgpu::StencilOperation::Keep,
+                pass_op: wgpu::StencilOperation::Replace,
+            };
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&ink_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("ink_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<ink_mesh::InkVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                    })],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: STENCIL,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: wgpu::StencilState { front: face, back: face, read_mask: 0xff, write_mask: 0xff },
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState { count: INK_SAMPLES, ..Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("ink_fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let ink_pipeline = ink_pipe("ink", over);
+        // The eraser clears what is under it: the result is the destination times (1 - 1) = 0.
+        let cut = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let erase_pipeline = ink_pipe("eraser", wgpu::BlendState { color: cut, alpha: cut });
+
+        let pack_pipeline_layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pack"),
+            bind_group_layouts: &[Some(&pack_layout)],
+            immediate_size: 0,
+        });
+        let pack_pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("pack uyvy"),
+            layout: Some(&pack_pipeline_layout),
+            module: &shader,
+            entry_point: Some("pack_uyvy"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let sampler = |filter| {
+            d.create_sampler(&wgpu::SamplerDescriptor {
+                label: None,
+                mag_filter: filter,
+                min_filter: filter,
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                ..Default::default()
+            })
+        };
+        let linear = sampler(wgpu::FilterMode::Linear);
+        let nearest = sampler(wgpu::FilterMode::Nearest);
+
+        let ink_view = [2.0 / FRAME_W, -2.0 / FRAME_H, -1.0, 1.0f32];
+        let ink_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ink view"),
+            contents: bytemuck::cast_slice(&ink_view),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let ink_group = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ink view"),
+            layout: &ink_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: ink_buf.as_entire_binding() }],
+        });
+        let ms = |label, format| {
+            d.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: INK_SAMPLES,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&Default::default())
+        };
+        let ink_ms = ms("ink samples", FORMAT);
+        let stencil = ms("ink stencil", STENCIL);
+
+        let white = make_tex(d, &tex_layout, &linear, 1, 1, "white", false);
+        let ink = make_tex(d, &tex_layout, &linear, width, height, "ink", true);
+        let fade = make_tex(d, &tex_layout, &linear, width, height, "fade", true);
+        let c = Compositor {
+            gpu: gpu.clone(),
+            width,
+            height,
+            quad_pipeline,
+            ink_pipeline,
+            erase_pipeline,
+            pack_pipeline,
+            pack_layout,
+            tex_layout,
+            linear,
+            nearest,
+            white,
+            images: HashMap::new(),
+            join: None,
+            ink,
+            ink_ms,
+            stencil,
+            ink_group,
+            fade,
+            ink_cache: Default::default(),
+        };
+        c.upload(&c.white, &[255, 255, 255, 255]);
+        c
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    pub fn gpu(&self) -> &Arc<Gpu> {
+        &self.gpu
+    }
+
+    /// Makes an output this compositor can draw into.
+    pub fn output(&self, format: PixelFormat) -> Output {
+        Output::new(&self.gpu, &self.pack_layout, self.width, self.height, format)
+    }
+
+    fn upload(&self, t: &Tex, premultiplied_rgba: &[u8]) {
+        self.gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &t.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            premultiplied_rgba,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * t.w), rows_per_image: Some(t.h) },
+            wgpu::Extent3d { width: t.w, height: t.h, depth_or_array_layers: 1 },
+        );
+    }
+
+    fn tex(&self, src: Src<'_>) -> Option<&Tex> {
+        match src {
+            Src::White => Some(&self.white),
+            Src::Image(name) => self.images.get(name),
+            Src::Join => self.join.as_ref().map(|(_, t)| t),
+            Src::Ink => Some(&self.ink),
+            Src::Fade => Some(&self.fade),
+        }
+    }
+
+    /// Loads a picture under the file name layers use. Straight (not premultiplied) RGBA in.
+    /// Returns false for a picture the graphics card can't hold.
+    pub fn load_image(&mut self, name: &str, image: &image::RgbaImage) -> bool {
+        let (w, h) = image.dimensions();
+        let max = self.gpu.device.limits().max_texture_dimension_2d;
+        if w == 0 || h == 0 || w > max || h > max {
+            return false;
+        }
+        let mut px = image.as_raw().clone();
+        for p in px.as_chunks_mut::<4>().0 {
+            let a = p[3] as u32;
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * a + 127) / 255) as u8;
+            }
+        }
+        let t = make_tex(&self.gpu.device, &self.tex_layout, &self.linear, w, h, name, false);
+        self.upload(&t, &px);
+        self.images.insert(name.to_string(), t);
+        true
+    }
+
+    pub fn forget_image(&mut self, name: &str) {
+        self.images.remove(name);
+    }
+
+    /// Sets the address Beam's join code points at. Join layers draw nothing until it is set.
+    pub fn set_join_url(&mut self, url: &str) {
+        if self.join.as_ref().is_some_and(|(u, _)| u == url) {
+            return;
+        }
+        let Ok(code) = qrcode::QrCode::new(url.as_bytes()) else {
+            self.join = None;
+            return;
+        };
+        const QUIET: usize = 4;
+        let n = code.width();
+        let side = n + QUIET * 2;
+        let mut px = vec![255u8; side * side * 4];
+        for (i, c) in code.to_colors().iter().enumerate() {
+            if *c == qrcode::Color::Dark {
+                let (x, y) = (i % n + QUIET, i / n + QUIET);
+                let o = (y * side + x) * 4;
+                px[o..o + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+        // Nearest sampling keeps the modules sharp at any size.
+        let t = make_tex(&self.gpu.device, &self.tex_layout, &self.nearest, side as u32, side as u32, "join", false);
+        self.upload(&t, &px);
+        self.join = Some((url.to_string(), t));
+    }
+
+    /// Draws the scene on air (or the fade into it) into `out` and sends it to the GPU.
+    /// `clean` leaves the drawing out, for a clean feed.
+    pub fn render(&mut self, show: &Show, out: &mut Output, clean: bool) {
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        self.encode(show, out, clean, &mut enc);
+        self.gpu.queue.submit([enc.finish()]);
+        out.submitted();
+    }
+
+    /// Like [`render`](Self::render), but records into the caller's encoder, so several outputs
+    /// and their readbacks go to the GPU in one submission.
+    pub fn encode(&mut self, show: &Show, out: &mut Output, clean: bool, enc: &mut wgpu::CommandEncoder) {
+        assert_eq!(out.size(), (self.width, self.height), "outputs must match the compositor size");
+        if !clean {
+            self.encode_ink(show, enc);
+        }
+        let fade = show.take.as_ref().and_then(|t| Some((show.scene(&t.from)?, show.scene(&t.to)?, t.progress())));
+        // (target, clear first, quads)
+        let mut passes: Vec<(&wgpu::TextureView, bool, Vec<QuadDraw>)> = Vec::new();
+        match (fade, show.scene(&show.program)) {
+            (Some((from, to, p)), _) => {
+                passes.push((out.view(), true, self.scene_quads(show, from, clean)));
+                passes.push((&self.fade.view, true, self.scene_quads(show, to, clean)));
+                // Premultiplied, so tinting every channel by p blends the "to" scene in by p.
+                let all = QuadInstance { dest: to_clip(Rect::FULL), uv: [0.0, 0.0, 1.0, 1.0], tint: [p, p, p, p] };
+                passes.push((out.view(), false, vec![QuadDraw { src: Src::Fade, inst: all }]));
+            }
+            (None, Some(scene)) => passes.push((out.view(), true, self.scene_quads(show, scene, clean))),
+            (None, None) => passes.push((out.view(), true, Vec::new())),
+        }
+
+        let all: Vec<QuadInstance> = passes.iter().flat_map(|(_, _, q)| q.iter().map(|d| d.inst)).collect();
+        let buf = (!all.is_empty()).then(|| {
+            self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("quads"),
+                contents: bytemuck::cast_slice(&all),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        let mut first = 0u32;
+        for (view, clear, quads) in &passes {
+            let load = if *clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            if let Some(buf) = &buf {
+                pass.set_pipeline(&self.quad_pipeline);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                for (k, q) in quads.iter().enumerate() {
+                    let Some(t) = self.tex(q.src) else { continue };
+                    pass.set_bind_group(0, &t.group, &[]);
+                    let at = first + k as u32;
+                    pass.draw(0..6, at..at + 1);
+                }
+            }
+            first += quads.len() as u32;
+        }
+        out.encode_readback(&self.pack_pipeline, enc);
+    }
+
+    fn scene_quads<'a>(&self, show: &Show, scene: &'a Scene, clean: bool) -> Vec<QuadDraw<'a>> {
+        let mut out = Vec::new();
+        for l in scene.layers.iter().filter(|l| l.visible && l.opacity > 0.0) {
+            let o = l.opacity;
+            let tint = [o, o, o, o];
+            let picture = |src: Src<'a>, fit_: Fit, crop: Crop| -> Option<QuadDraw<'a>> {
+                let t = self.tex(src)?;
+                let p = fit::fit(t.w as f32, t.h as f32, l.rect, fit_, crop);
+                (p.dest.w > 0.0 && p.dest.h > 0.0).then(|| QuadDraw { src, inst: QuadInstance { dest: to_clip(p.dest), uv: p.uv, tint } })
+            };
+            let q = match &l.kind {
+                LayerKind::Background(Background::Blank { color }) => Some(QuadDraw {
+                    src: Src::White,
+                    inst: QuadInstance { dest: to_clip(l.rect), uv: [0.0, 0.0, 1.0, 1.0], tint: color.with_alpha(o).premultiplied() },
+                }),
+                LayerKind::Background(Background::Image { file, fit: f, crop }) => picture(Src::Image(file), *f, *crop),
+                LayerKind::Image { file, fit: f } => picture(Src::Image(file), *f, Crop::Center),
+                LayerKind::BeamJoin { .. } => picture(Src::Join, Fit::Contain, Crop::Center),
+                LayerKind::Ink if clean || show.ink.hidden => None,
+                // The ink surface covers the whole frame; the layer's box is the drawing area,
+                // so only that part of the surface shows.
+                LayerKind::Ink => {
+                    let r = l.rect;
+                    let uv = [r.x / FRAME_W, r.y / FRAME_H, (r.x + r.w) / FRAME_W, (r.y + r.h) / FRAME_H];
+                    Some(QuadDraw { src: Src::Ink, inst: QuadInstance { dest: to_clip(r), uv, tint } })
+                }
+            };
+            out.extend(q);
+        }
+        out
+    }
+
+    /// Draws every stroke into the ink surface.
+    fn encode_ink(&mut self, show: &Show, enc: &mut wgpu::CommandEncoder) {
+        let (done, live) = self.ink_cache.update(&show.ink.strokes, show.ink.live.as_ref());
+
+        let mut verts: Vec<ink_mesh::InkVertex> = Vec::new();
+        let mut idx: Vec<u32> = Vec::new();
+        let mut draws: Vec<InkDraw> = Vec::new();
+        for m in done.iter().chain(live.as_ref()) {
+            for p in m.pieces.iter().filter(|p| !p.indices.is_empty()) {
+                let base = verts.len() as i32;
+                let start = idx.len() as u32;
+                verts.extend_from_slice(&p.vertices);
+                idx.extend_from_slice(&p.indices);
+                draws.push((start..idx.len() as u32, base, m.erase));
+            }
+        }
+        let d = &self.gpu.device;
+        let buffers = (!draws.is_empty()).then(|| {
+            let v = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("ink vertices"),
+                contents: bytemuck::cast_slice(&verts),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            let i = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("ink indices"),
+                contents: bytemuck::cast_slice(&idx),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+            (v, i)
+        });
+        // Each piece gets its own stencil value 1 to 255; past 255 a new pass clears the stencil.
+        let chunks: Vec<&[InkDraw]> = if draws.is_empty() { vec![&[]] } else { draws.chunks(255).collect() };
+        for (n, chunk) in chunks.into_iter().enumerate() {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ink"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.ink_ms,
+                    depth_slice: None,
+                    resolve_target: Some(&self.ink.view),
+                    ops: wgpu::Operations {
+                        load: if n == 0 { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load },
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.stencil,
+                    depth_ops: None,
+                    stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
+                }),
+                ..Default::default()
+            });
+            let Some((v, i)) = &buffers else { continue };
+            pass.set_bind_group(0, &self.ink_group, &[]);
+            pass.set_vertex_buffer(0, v.slice(..));
+            pass.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32);
+            for (k, (range, base, erase)) in chunk.iter().enumerate() {
+                pass.set_pipeline(if *erase { &self.erase_pipeline } else { &self.ink_pipeline });
+                pass.set_stencil_reference(k as u32 + 1);
+                pass.draw_indexed(range.clone(), *base, 0..1);
+            }
+        }
+    }
+}
+
+/// A poll that never blocks, for a frame loop.
+pub fn wgpu_poll() -> wgpu::PollType {
+    wgpu::PollType::Poll
+}
+
+/// A poll that waits for everything in flight.
+pub fn wgpu_wait() -> wgpu::PollType {
+    wgpu::PollType::wait_indefinitely()
+}
