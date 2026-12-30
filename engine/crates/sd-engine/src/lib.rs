@@ -251,6 +251,8 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut camera_error = String::new();
     let mut bad_pictures: HashMap<String, String> = HashMap::new();
     let mut other_error = String::new();
+    // Why NDI or Syphon could not start; gone once it is switched off or starts.
+    let (mut ndi_error, mut syphon_error) = (String::new(), String::new());
     let mut s = Stats::default();
     let period = Duration::from_secs(1) / FPS;
     let mut due = Instant::now();
@@ -277,16 +279,28 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                     windows.remove(&id);
                     let _ = done.send(());
                 }
-                Msg::Syphon(false) => syphon = None,
+                Msg::Syphon(false) => {
+                    syphon = None;
+                    syphon_error.clear();
+                }
                 Msg::Syphon(true) if syphon.is_none() => match sd_share::Server::new(&gpu.device, SYPHON_NAME) {
-                    Ok(server) => syphon = Some(server),
-                    Err(e) => other_error = e,
+                    Ok(server) => {
+                        syphon = Some(server);
+                        syphon_error.clear();
+                    }
+                    Err(e) => syphon_error = e,
                 },
                 Msg::Syphon(true) => {}
-                Msg::Ndi(false) => ndi = None,
+                Msg::Ndi(false) => {
+                    ndi = None;
+                    ndi_error.clear();
+                }
                 Msg::Ndi(true) if ndi.is_none() => match sd_ndi::Ndi::get().and_then(|n| sd_ndi::Sender::new(n, NDI_NAME)) {
-                    Ok(sender) => ndi = Some((sender, c.output(PixelFormat::Uyvy))),
-                    Err(e) => other_error = e.to_string(),
+                    Ok(sender) => {
+                        ndi = Some((sender, c.output(PixelFormat::Uyvy)));
+                        ndi_error.clear();
+                    }
+                    Err(e) => ndi_error = e.to_string(),
                 },
                 Msg::Ndi(true) => {}
                 Msg::Stop => return,
@@ -395,11 +409,17 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                 s.missed_presents += 1;
             }
         }
-        s.error = [camera_error.as_str(), pictures(&show).find_map(|f| bad_pictures.get(f)).map_or("", String::as_str), &other_error]
-            .into_iter()
-            .find(|e| !e.is_empty())
-            .unwrap_or_default()
-            .to_string();
+        s.error = [
+            camera_error.as_str(),
+            pictures(&show).find_map(|f| bad_pictures.get(f)).map_or("", String::as_str),
+            &ndi_error,
+            &syphon_error,
+            &other_error,
+        ]
+        .into_iter()
+        .find(|e| !e.is_empty())
+        .unwrap_or_default()
+        .to_string();
         s.frames += 1;
         s.windows = windows.len() as u32;
         stats.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&s);
