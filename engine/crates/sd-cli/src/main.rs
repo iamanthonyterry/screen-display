@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use sd_core::layer::{Background, Fit, LayerKind, Rect};
@@ -167,6 +169,10 @@ fn bench(args: &[String]) -> Result<(), String> {
     let start = Instant::now();
     let (mut late, mut encode_ms, mut latency_ms) = (0u64, Vec::new(), vec![Vec::new(); outputs]);
     let mut received = vec![0u64; outputs];
+    // Frames the GPU has finished, so a GPU that falls behind gets frames skipped instead of an
+    // ever longer queue (what the live engine will do too).
+    let done = Arc::new(AtomicU64::new(0));
+    let (mut sent, mut skipped) = (0u64, 0u64);
     let mut last_report = Instant::now();
     for n in 0..total {
         let due = start + frame * n as u32;
@@ -215,11 +221,21 @@ fn bench(args: &[String]) -> Result<(), String> {
         }
         show.tick(frame.as_millis() as u32);
 
+        if sent.saturating_sub(done.load(Ordering::Acquire)) >= 2 {
+            skipped += 1;
+            encode_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            continue;
+        }
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         for (i, out) in outs.iter_mut().enumerate() {
             c.encode(&show, out, i == 1, &mut enc);
         }
         gpu.queue.submit([enc.finish()]);
+        sent += 1;
+        let d = done.clone();
+        gpu.queue.on_submitted_work_done(move || {
+            d.fetch_add(1, Ordering::AcqRel);
+        });
         for out in &mut outs {
             out.submitted();
         }
@@ -241,18 +257,18 @@ fn bench(args: &[String]) -> Result<(), String> {
     let mut report = json!({
         "adapter": gpu.info.name, "backend": format!("{:?}", gpu.info.backend),
         "width": w, "height": h, "fps": fps, "seconds": seconds, "format": format!("{format:?}"),
-        "frames": total, "lateTicks": late,
+        "frames": total, "drawn": sent, "lateTicks": late, "skippedGpuBehind": skipped,
         "frameWorkMs": { "p50": pct(&encode_ms, 0.5), "p99": pct(&encode_ms, 0.99), "max": encode_ms.last().copied().unwrap_or(0.0) },
         "outputs": [],
     });
-    println!("\nFrames: {total}, late ticks: {late}");
+    println!("\nFrames: {total}, late ticks: {late}, skipped because the GPU was behind: {skipped}");
     println!("Work per frame (CPU side): p50 {:.2} ms, p99 {:.2} ms", pct(&encode_ms, 0.5), pct(&encode_ms, 0.99));
     for (i, out) in outs.iter().enumerate() {
         latency_ms[i].sort_by(f64::total_cmp);
         let l = &latency_ms[i];
         let name = if i == 0 { "Program" } else { "Clean" };
         println!(
-            "{name}: received {} of {total}, dropped {}, draw-to-bytes latency p50 {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+            "{name}: received {} of {sent} drawn, dropped {}, draw-to-bytes latency p50 {:.1} ms, p99 {:.1} ms, max {:.1} ms",
             received[i],
             out.dropped(),
             pct(l, 0.5),

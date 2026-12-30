@@ -35,6 +35,8 @@ picture tests; that is what CI uses.
 
 ## The speed test
 
+If the graphics card falls behind, frames are skipped (and counted) rather than queued up.
+
 Two outputs at 30 frames a second: Program with the drawing and a clean feed without it, both read
 back every frame as NDI would need. The show has a picture background, the join code, someone
 drawing 120 points a second, and a one-second fade between two scenes every 5 seconds. It reports
