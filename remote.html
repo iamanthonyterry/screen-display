@@ -534,6 +534,7 @@ function buildBar() {
   if (has('size')) { size.value = sizeMul; bar.append(size); }
   const cmds = [], sep = () => Object.assign(document.createElement('span'), { className: 'sep' });
   if (has('undo')) cmds.push(cmdBtn('↶', 'Undo', () => send({ t: 'cmd', c: 'undo' })));
+  if (has('undo') && web.redo) cmds.push(cmdBtn('↷', 'Redo', () => send({ t: 'cmd', c: 'redo' })));
   if (has('clear')) cmds.push(cmdBtn('🗑', 'Clear', () => send({ t: 'cmd', c: 'clear' })));
   if (has('hide')) cmds.push(cmdBtn('👁', 'Hide / show drawing', () => send({ t: 'cmd', c: hidden ? 'show' : 'hide' })));
   if (has('penOnly')) cmds.push(penBtn = cmdBtn('✋', '', () => { penOnly = !penOnly; store.set('penOnly', penOnly); syncPenBtn(); }));
@@ -602,6 +603,7 @@ function applyWeb(m) {
     const pens = [...new Set(m.pens.filter(i => Number.isInteger(i) && PENS[i]))].sort((a, b) => a - b);
     web.pens = pens.length ? pens : PENS.map((_, i) => i);
   }
+  web.redo = m.redo === true;
   if (Array.isArray(m.tools)) web.tools = WEB_TOOL_IDS.filter(id => m.tools.includes(id));
   if (!web.pens.includes(penIndex)) penIndex = web.pens[0];
   if (bar.children.length) { const shown = !bar.hidden; buildBar(); showBar(shown); }

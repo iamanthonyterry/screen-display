@@ -61,7 +61,8 @@ pub struct Page {
 impl Page {
     fn web(&self) -> Value {
         let pens = self.pens.clone().unwrap_or_else(|| (0..sd_core::pens::PENS.len()).collect());
-        let mut web = json!({ "pens": pens });
+        // 1.x serves the same page and has no redo, so the page shows the button only when told.
+        let mut web = json!({ "pens": pens, "redo": true });
         if let Some(tools) = &self.tools {
             web["tools"] = json!(tools);
         }
@@ -509,6 +510,7 @@ impl Viewer {
                 let command = match m["c"].as_str() {
                     Some("clear") => Command::InkClear {},
                     Some("undo") => Command::InkUndo {},
+                    Some("redo") => Command::InkRedo {},
                     Some("hide") => Command::InkHide {},
                     Some("show") => Command::InkShow {},
                     _ => return,
