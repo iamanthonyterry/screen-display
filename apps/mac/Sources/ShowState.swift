@@ -37,7 +37,7 @@ struct ShowState: Decodable {
             return all.compactMapValues { $0 }
         }
     }
-    struct Scene: Decodable { var id: String; var layers: [Layer] }
+    struct Scene: Decodable, Identifiable { var id: String; var name: String; var layers: [Layer] }
     struct Source: Decodable { var id: String; var device: String? }
 
     var pen = 0

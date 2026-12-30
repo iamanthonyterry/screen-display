@@ -151,6 +151,25 @@ pub enum Command {
     // ---- new: scenes and taking them to air ----
     #[serde(rename = "scene.add")]
     SceneAdd { scene: Scene },
+    /// A new scene with a black background and the writing surface, or with a copy of `from`'s layers.
+    #[serde(rename = "scene.new")]
+    SceneNew {
+        id: String,
+        name: String,
+        #[serde(default)]
+        from: Option<String>,
+    },
+    #[serde(rename = "scene.rename")]
+    SceneRename { id: String, name: String },
+    #[serde(rename = "scene.remove")]
+    SceneRemove { id: String },
+    /// Puts a scene straight on air, as Live/Edit view does: a cut, or a fade over `ms`.
+    #[serde(rename = "scene.go")]
+    SceneGo {
+        id: String,
+        #[serde(default)]
+        ms: u32,
+    },
     #[serde(rename = "scene.preview")]
     ScenePreview { id: String },
     #[serde(rename = "take.cut")]
@@ -521,6 +540,61 @@ impl Show {
                 self.scenes.push(scene);
                 Ok(Changed)
             }
+            SceneNew { id, name, from } => {
+                if !valid_id(&id) {
+                    return Err(bad("scene id must be 1 to 16 letters or digits"));
+                }
+                if self.scenes.len() >= MAX_SCENES {
+                    return Err(CommandError::TooMany("scenes"));
+                }
+                if self.scene(&id).is_some() {
+                    return Err(bad("a scene with that id is already in the show"));
+                }
+                let layers = match from {
+                    Some(from) => self.scene(&from).ok_or(CommandError::NotFound("scene"))?.layers.clone(),
+                    None => {
+                        let mut layers = Show::new().scenes.remove(0).layers;
+                        for l in layers.iter_mut().filter(|l| l.is_ink()) {
+                            l.rect = self.area_rect();
+                        }
+                        layers
+                    }
+                };
+                self.scenes.push(Scene { id, name: name.chars().take(60).collect(), layers });
+                Ok(Changed)
+            }
+            SceneRename { id, name } => {
+                let scene = self.scene_mut(&id).ok_or(CommandError::NotFound("scene"))?;
+                let name: String = name.chars().take(60).collect();
+                let changed = scene.name != name;
+                scene.name = name;
+                Ok(changed_if(changed))
+            }
+            SceneRemove { id } => {
+                if self.scene(&id).is_none() {
+                    return Err(CommandError::NotFound("scene"));
+                }
+                if self.program == id || self.preview == id || self.take.as_ref().is_some_and(|t| t.from == id) {
+                    return Err(bad("a scene that is on screen can't be removed"));
+                }
+                self.scenes.retain(|s| s.id != id);
+                Ok(Changed)
+            }
+            SceneGo { id, ms } => {
+                if self.scene(&id).is_none() {
+                    return Err(CommandError::NotFound("scene"));
+                }
+                if ms != 0 && !(100..=5000).contains(&ms) {
+                    return Err(bad("ms must be 0, or 100 to 5000"));
+                }
+                if self.program == id {
+                    return Ok(Already);
+                }
+                let from = std::mem::replace(&mut self.program, id.clone());
+                self.preview = id;
+                self.take = (ms > 0).then(|| Take { from, to: self.program.clone(), ms, elapsed_ms: 0 });
+                Ok(Changed)
+            }
             ScenePreview { id } => {
                 if self.scene(&id).is_none() {
                     return Err(CommandError::NotFound("scene"));
@@ -663,6 +737,20 @@ mod layer_content_tests {
 
     fn run(show: &mut Show, json: &str) -> bool {
         show.apply(serde_json::from_str::<Command>(json).unwrap()).is_ok()
+    }
+
+    #[test]
+    fn scenes_are_made_switched_and_removed() {
+        let mut show = Show::default();
+        let first = show.program.clone();
+        assert!(run(&mut show, r#"{"c":"scene.new","id":"s2","name":"Sermon"}"#));
+        assert!(run(&mut show, r#"{"c":"scene.go","id":"s2","ms":500}"#));
+        assert_eq!((show.program.as_str(), show.preview.as_str()), ("s2", "s2"));
+        // Neither the scene on air nor the one fading out can go.
+        assert!(!run(&mut show, r#"{"c":"scene.remove","id":"s2"}"#));
+        assert!(!run(&mut show, &format!(r#"{{"c":"scene.remove","id":"{first}"}}"#)));
+        show.tick(600);
+        assert!(run(&mut show, &format!(r#"{{"c":"scene.remove","id":"{first}"}}"#)));
     }
 
     #[test]

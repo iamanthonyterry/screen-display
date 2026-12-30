@@ -245,16 +245,52 @@ fn pictures(show: &Show) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The camera the scene on air needs, as (source id, device); no device for the test pattern.
-fn wanted_camera(show: &Show) -> Option<(String, Option<String>)> {
-    show.sources_in(&show.program).into_iter().find_map(|id| match &show.source(id)?.kind {
+/// The cameras the screen needs, as (source id, device); no device for the test pattern. A fade
+/// still draws the scene it is leaving.
+fn wanted_cameras(show: &Show) -> HashMap<String, Option<String>> {
+    let scenes = [Some(&show.program), show.take.as_ref().map(|t| &t.from)];
+    let used = scenes.into_iter().flatten().flat_map(|scene| show.sources_in(scene));
+    used.filter_map(|id| match &show.source(id)?.kind {
         SourceKind::Camera { device } => Some((id.to_string(), Some(device.clone()))),
         SourceKind::TestPattern => Some((id.to_string(), None)),
         _ => None,
     })
+    .collect()
 }
 
 type Opening = Receiver<Result<sd_media::LiveSource, String>>;
+
+/// One camera. It can take seconds to open (or wait on a permission question), so it opens on a
+/// thread of its own.
+struct Camera {
+    device: Option<String>,
+    source: Option<sd_media::LiveSource>,
+    opening: Option<Opening>,
+    error: String,
+    seen: u64,
+}
+
+impl Camera {
+    fn open(device: Option<String>) -> Self {
+        let (tx, rx) = channel();
+        let wanted = device.clone();
+        std::thread::spawn(move || {
+            let source = match wanted {
+                Some(device) => sd_media::LiveSource::camera(&device, 1280, 720, FPS),
+                None => Ok(sd_media::LiveSource::test_pattern(1280, 720, FPS)),
+            };
+            let _ = tx.send(source.map_err(|e| e.to_string()));
+        });
+        Camera { device, source: None, opening: Some(rx), error: String::new(), seen: 0 }
+    }
+
+    /// Closing can wait up to a second on a stuck camera, so it is not done on the engine's thread.
+    fn close(&mut self) {
+        if let Some(old) = self.source.take() {
+            std::thread::spawn(move || drop(old));
+        }
+    }
+}
 
 fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path) {
     let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
@@ -263,17 +299,13 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut ndi: Vec<(sd_ndi::Sender, Output, bool)> = Vec::new();
     let (mut ndi_on, mut ndi_setup) = (false, (String::new(), false));
     let mut syphon: Option<sd_share::Server> = None;
-    // The camera follows the show: it is open while the scene on air uses it.
-    let mut wanted: Option<(String, Option<String>)> = None;
-    let mut camera: Option<sd_media::LiveSource> = None;
-    // A camera can take seconds to open (or wait on a permission question), so it opens on a
-    // thread of its own and the outputs keep running meanwhile. Pictures are read the same way.
-    let mut opening: Option<Opening> = None;
+    // Cameras follow the show: each is open while something on screen uses it.
+    let mut cameras: HashMap<String, Camera> = HashMap::new();
+    // Pictures are read on threads of their own, so the outputs keep running meanwhile.
     let (picture_tx, picture_rx) = channel();
     let mut asked: HashSet<String> = HashSet::new();
     let mut windows: HashMap<u32, Window> = HashMap::new();
     // Reported only while they still apply: the camera or picture they are about is in use.
-    let mut camera_error = String::new();
     let mut bad_pictures: HashMap<String, String> = HashMap::new();
     let mut other_error = String::new();
     // Why NDI or Syphon could not start; gone once it is switched off or starts.
@@ -281,7 +313,6 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut s = Stats::default();
     let period = Duration::from_secs(1) / FPS;
     let mut due = Instant::now();
-    let mut seen = 0;
     // What is under the drawing, read back only while a web remote is watching.
     let mut under: Option<Output> = None;
     let jpegs = remote::encoder(hub.clone());
@@ -377,43 +408,31 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
         }
 
         // A camera that failed is not retried until the show asks for something else.
-        let now_wanted = wanted_camera(&show);
-        if now_wanted != wanted {
-            if let Some((id, _)) = &wanted {
+        let wanted = wanted_cameras(&show);
+        cameras.retain(|id, camera| {
+            let keep = wanted.get(id) == Some(&camera.device);
+            if !keep {
                 c.forget_live(id);
+                camera.close();
             }
-            wanted = now_wanted;
-            // Closing can wait up to a second on a stuck camera, so it is not done here.
-            if let Some(old) = camera.take() {
-                std::thread::spawn(move || drop(old));
-            }
-            seen = 0;
-            camera_error.clear();
-            opening = wanted.clone().map(|(_, device)| {
-                let (tx, rx) = channel();
-                std::thread::spawn(move || {
-                    let source = match device {
-                        Some(device) => sd_media::LiveSource::camera(&device, 1280, 720, FPS),
-                        None => Ok(sd_media::LiveSource::test_pattern(1280, 720, FPS)),
-                    };
-                    let _ = tx.send(source.map_err(|e| e.to_string()));
-                });
-                rx
-            });
-        }
-        if let Some(result) = opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            opening = None;
-            match result {
-                Ok(source) => camera = Some(source),
-                Err(e) => camera_error = e,
+            keep
+        });
+        for (id, device) in wanted {
+            let camera = cameras.entry(id).or_insert_with(|| Camera::open(device));
+            if let Some(result) = camera.opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                camera.opening = None;
+                match result {
+                    Ok(source) => camera.source = Some(source),
+                    Err(e) => camera.error = e,
+                }
             }
         }
-        if let Some((number, frame)) = camera.as_ref().and_then(|l| l.frames().get())
-            && number != seen
-        {
-            seen = number;
-            s.camera_frames += 1;
-            if let Some((id, _)) = &wanted {
+        for (id, camera) in &mut cameras {
+            if let Some((number, frame)) = camera.source.as_ref().and_then(|l| l.frames().get())
+                && number != camera.seen
+            {
+                camera.seen = number;
+                s.camera_frames += 1;
                 c.set_live_frame(id, number, &frame);
             }
         }
@@ -459,7 +478,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
             }
         }
         s.error = [
-            camera_error.as_str(),
+            cameras.values().map(|c| c.error.as_str()).find(|e| !e.is_empty()).unwrap_or_default(),
             pictures(&show).find_map(|f| bad_pictures.get(f)).map_or("", String::as_str),
             &ndi_error,
             &syphon_error,

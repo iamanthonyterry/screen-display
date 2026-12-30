@@ -11,6 +11,7 @@ struct Inspector: View {
 
     var body: some View {
         Form {
+            Scenes(model: model)
             background
             Section("Drawing area") {
                 Picker("Width", selection: command("area.set", "width", model.show.areaWidth)) {
