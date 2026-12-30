@@ -112,15 +112,17 @@ final class EngineModel {
     }
 
     /// This development build keeps a folder of its own, so the settings 1.x exports are copied
-    /// into it once. `SD_1X` names another 1.x folder, for trying it out.
+    /// into it at each start; the engine reads them only the first time. `SD_1X` names another 1.x folder, for trying it out.
     private func bringOver1x() {
         let env = ProcessInfo.processInfo.environment
         guard env["SD_DATA"] == nil || env["SD_1X"] != nil else { return }
         let old = env["SD_1X"].map { URL(filePath: $0) } ?? URL.applicationSupportDirectory.appending(path: "screen-display")
         let name = "settings-export.json"
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // Fails, harmlessly, when there is no export or it was brought over before.
-        try? FileManager.default.copyItem(at: old.appending(path: name), to: folder.appending(path: name))
+        let source = old.appending(path: name), copy = folder.appending(path: name)
+        guard FileManager.default.fileExists(atPath: source.path) else { return }
+        try? FileManager.default.removeItem(at: copy)
+        try? FileManager.default.copyItem(at: source, to: copy)
     }
 
     private func readNotice() {

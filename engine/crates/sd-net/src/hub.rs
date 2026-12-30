@@ -35,7 +35,7 @@ impl Hub {
         Hub { show: Arc::new(Mutex::new(show)), tx, picture: watch::Sender::new(None), notice: Arc::default() }
     }
 
-    /// Puts a few words on the operator's screen, as 1.x does; never on an output.
+    /// Puts a few words on the operator's screen, as 1.x does; never in NDI or Syphon.
     pub fn notify(&self, text: String) {
         let mut notice = self.notice.lock().unwrap_or_else(|e| e.into_inner());
         *notice = (notice.0 + 1, text);

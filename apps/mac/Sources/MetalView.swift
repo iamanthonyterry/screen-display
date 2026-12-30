@@ -28,6 +28,18 @@ final class MetalView: NSView {
         update()
     }
 
+    // The canvas holds the keyboard, or a text field in the controls would swallow 1.x's shortcuts.
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // After SwiftUI has chosen a field of its own.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(self)
+        }
+    }
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         update()
@@ -62,6 +74,7 @@ final class MetalView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         if taps.down(at: event.locationInWindow, time: event.timestamp) {
             onStroke?(["c": "ink.clear"])
             return

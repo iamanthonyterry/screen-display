@@ -181,17 +181,21 @@ struct Inspector: View {
                     ForEach(remote.urls, id: \.self) { Text($0).textSelection(.enabled) }
                     LabeledContent("PIN", value: remote.pin.isEmpty ? "the one set before" : remote.pin)
                     Button("New PIN") { model.setRemotePin("") }
-                    TextField("Set PIN", text: $newPin, prompt: Text("4 to 8 digits"))
-                        .onSubmit {
-                            model.setRemotePin(newPin)
-                            newPin = ""
-                        }
+                    HStack {
+                        TextField("Set PIN", text: $newPin, prompt: Text("4 to 8 digits")).onSubmit(setPin)
+                        Button("Set", action: setPin).disabled(newPin.isEmpty)
+                    }
                     LabeledContent("Connected", value: "\(remote.viewers)")
                 } else if remote.on, remote.error.isEmpty {
                     Text("Not on a network.")
                 }
             }
         }
+    }
+
+    private func setPin() {
+        model.setRemotePin(newPin)
+        newPin = ""
     }
 
     private static let webTools = [("custom", "Custom color"), ("size", "Size"), ("undo", "Undo"), ("clear", "Clear"),

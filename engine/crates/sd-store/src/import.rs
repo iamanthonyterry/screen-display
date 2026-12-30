@@ -26,7 +26,8 @@ pub fn parse_export(text: &str) -> Option<Imported> {
         serde_json::from_value(v.clone()).ok()
     }
     let Imported { mut settings, mut show } = Imported::default();
-    settings.imported_1x = true;
+    // 1.x writes a null canvas until its Canvas has been opened; look again after that.
+    settings.imported_1x = v["canvas"].is_object();
     let (launcher, c) = (&v["launcher"], &v["canvas"]);
 
     let control = &launcher["control"];
@@ -72,4 +73,16 @@ pub fn parse_export(text: &str) -> Option<Imported> {
         *slot = background;
     }
     Some(Imported { settings, show })
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use super::*;
+
+    #[test]
+    fn an_export_without_canvas_settings_is_read_again() {
+        let export = |canvas: &str| parse_export(&format!(r#"{{"kind":"screen-display-settings","canvas":{canvas}}}"#)).unwrap();
+        assert!(!export("null").settings.imported_1x);
+        assert!(export("{}").settings.imported_1x);
+    }
 }

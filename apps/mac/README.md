@@ -15,4 +15,4 @@ Unattended check (turns on camera, NDI and full screen, then quits):
     open -n -W --env SD_DATA=/tmp/sd-proof --env SD_PROOF=60 --env SD_PROOF_FILE=/tmp/proof.txt build/Build/Products/Release/ScreenDisplay.app
 
 This development build keeps its data in `screen-display-engine-dev`. It copies `settings-export.json`
-(written by 1.1.1) from 1.x's `screen-display` folder once; `SD_1X` names another folder.
+(written by 1.1.1) from 1.x's `screen-display` folder; `SD_1X` names another folder.

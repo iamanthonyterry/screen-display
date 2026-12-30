@@ -51,3 +51,27 @@ fn reads_the_pictures_the_show_names() {
     engine.stop().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_new_port_moves_the_web_remote_and_bad_settings_are_ignored() {
+    let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let answers = |port| std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+    let dir = std::env::temp_dir().join(format!("sd-engine-port-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let engine = sd_engine::Engine::start(dir.clone()).unwrap();
+    let mut options = engine.options();
+    let (old, new) = (free(), free());
+    options.port = old;
+    engine.set_options(options.clone());
+    engine.remote_set_on(true);
+    assert!(answers(old));
+    options.port = new;
+    options.web_pens = Vec::new();
+    options.notes_side = "nowhere".into();
+    engine.set_options(options);
+    assert!(answers(new) && !answers(old));
+    let now = engine.options();
+    assert_eq!((now.web_pens.len(), now.notes_side.as_str()), (9, "right"));
+    engine.stop().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

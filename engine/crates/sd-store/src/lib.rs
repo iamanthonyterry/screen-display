@@ -170,7 +170,6 @@ fn merge(from_1x: Settings, current: Settings) -> Settings {
             out[key] = value.clone();
         }
     }
-    out["imported1x"] = true.into();
     serde_json::from_value(out).expect("both sides were settings")
 }
 
