@@ -38,6 +38,7 @@ struct ContentView: View {
                 model.send(["c": "ink.toggle"])
             }
             Toggle("NDI", systemImage: "antenna.radiowaves.left.and.right", isOn: $model.ndi)
+            Toggle("Syphon", systemImage: "rectangle.on.rectangle", isOn: $model.syphon)
             Toggle("Full screen output", systemImage: "rectangle.inset.filled", isOn: $model.fullScreen)
             Toggle("Controls", systemImage: "sidebar.right", isOn: $model.showControls)
         }

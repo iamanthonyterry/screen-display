@@ -3,8 +3,9 @@
     ./build.sh
     open build/Build/Products/Release/ScreenDisplay.app
 
-Needs Xcode, XcodeGen and Rust. A first slice: a writing surface over black or the camera, pens,
-picture layers, a layer list, full-screen output on a chosen display, NDI, MIDI, 1.x's single-key shortcuts
+Needs Xcode, XcodeGen and Rust. Syphon needs its framework: `pnpm run setup` in the repository root
+fetches it, or point `SYPHON_FRAMEWORK` at a copy; without it the app builds and Syphon says it is missing. A first slice: a writing surface over black or the camera, pens,
+picture layers, a layer list, full-screen output on a chosen display, NDI, Syphon, MIDI, 1.x's single-key shortcuts
 and triple-tap clear, and 1.x's web remote for drawing from a phone or iPad, with the camera and pictures under the drawing
 (sent as JPEG frames; 10 Mbit/s a device on the moving test pattern, and a real camera will need more). It saves to `screen-display-engine-dev` in Application Support, not the
 released app's folder, and is signed for this computer only.

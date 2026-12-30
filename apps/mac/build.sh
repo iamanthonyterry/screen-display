@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the engine, its Swift bindings and the app. NDI's library is copied in when its SDK is here.
+# Builds the engine, its Swift bindings and the app. NDI's library and Syphon's framework are copied
+# in when they are here.
 set -e
 cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=15.0
@@ -12,6 +13,15 @@ if [ -f "$ndi" ]; then
   mkdir -p "$app/Contents/Frameworks"
   cp "$ndi" "$app/Contents/Frameworks/"
   codesign -f -s - "$app/Contents/Frameworks/libndi.dylib"
+  codesign -f -s - "$app"
+fi
+# Syphon's framework: the one `pnpm run setup` fetches for 1.x (pinned there), or SYPHON_FRAMEWORK.
+syphon="${SYPHON_FRAMEWORK:-../../node_modules/node-syphon/dist/Frameworks/Syphon.framework}"
+if [ -d "$syphon" ]; then
+  mkdir -p "$app/Contents/Frameworks"
+  rm -rf "$app/Contents/Frameworks/Syphon.framework"
+  cp -R "$syphon" "$app/Contents/Frameworks/"
+  codesign -f -s - "$app/Contents/Frameworks/Syphon.framework"
   codesign -f -s - "$app"
 fi
 echo "Built $PWD/$app"

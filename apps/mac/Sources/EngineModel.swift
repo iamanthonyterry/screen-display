@@ -31,6 +31,7 @@ final class EngineModel {
     var showControls = true
     var fullScreen = false { didSet { placeOutput(reopen: false) } }
     var ndi = false { didSet { engine?.setNdi(on: ndi) } }
+    var syphon = false { didSet { engine?.setSyphon(on: syphon) } }
 
     init() {
         do {

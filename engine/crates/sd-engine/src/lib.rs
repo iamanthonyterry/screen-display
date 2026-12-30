@@ -22,6 +22,7 @@ const FPS: u32 = 30;
 /// Where pictures used by the show are kept, inside the data folder.
 pub const IMAGES: &str = "images";
 const NDI_NAME: &str = "Screen Display Program";
+const SYPHON_NAME: &str = "Screen Display Program";
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
@@ -42,6 +43,7 @@ enum Msg {
     Attach { id: u32, layer: usize, width: u32, height: u32 },
     Resize { id: u32, width: u32, height: u32 },
     Detach { id: u32, done: SyncSender<()> },
+    Syphon(bool),
     Ndi(bool),
     Stop,
 }
@@ -108,6 +110,11 @@ impl Engine {
         if self.tx.send(Msg::Detach { id, done }).is_ok() {
             let _ = wait.recv_timeout(Duration::from_secs(5));
         }
+    }
+
+    /// Shares the program picture with other apps on this Mac.
+    pub fn set_syphon(&self, on: bool) {
+        let _ = self.tx.send(Msg::Syphon(on));
     }
 
     pub fn set_ndi(&self, on: bool) {
@@ -230,6 +237,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
     let mut program = c.output(PixelFormat::None);
     let mut ndi: Option<(sd_ndi::Sender, Output)> = None;
+    let mut syphon: Option<sd_share::Server> = None;
     // The camera follows the show: it is open while the scene on air uses it.
     let mut wanted: Option<(String, Option<String>)> = None;
     let mut camera: Option<sd_media::LiveSource> = None;
@@ -269,6 +277,12 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                     windows.remove(&id);
                     let _ = done.send(());
                 }
+                Msg::Syphon(false) => syphon = None,
+                Msg::Syphon(true) if syphon.is_none() => match sd_share::Server::new(&gpu.device, SYPHON_NAME) {
+                    Ok(server) => syphon = Some(server),
+                    Err(e) => other_error = e,
+                },
+                Msg::Syphon(true) => {}
                 Msg::Ndi(false) => ndi = None,
                 Msg::Ndi(true) if ndi.is_none() => match sd_ndi::Ndi::get().and_then(|n| sd_ndi::Sender::new(n, NDI_NAME)) {
                     Ok(sender) => ndi = Some((sender, c.output(PixelFormat::Uyvy))),
@@ -346,6 +360,9 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
             }
         }
         c.render(&show, &mut program, false);
+        if let Some(server) = &syphon {
+            server.publish(&gpu.queue, program.texture());
+        }
         if let Some((sender, out)) = &mut ndi {
             c.render(&show, out, false);
             let _ = gpu.device.poll(sd_render::wgpu_poll());

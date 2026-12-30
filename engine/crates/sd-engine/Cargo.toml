@@ -14,6 +14,7 @@ sd-core.workspace = true
 sd-render.workspace = true
 sd-net.workspace = true
 sd-ndi.workspace = true
+sd-share.workspace = true
 sd-media = { workspace = true, features = ["camera"] }
 sd-store.workspace = true
 serde_json.workspace = true
