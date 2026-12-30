@@ -16,6 +16,7 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
 sd-core.workspace = true
+sd-net.workspace = true
 sd-engine.workspace = true
 uniffi = { workspace = true, features = ["cli"] }
 thiserror.workspace = true

@@ -2,6 +2,7 @@
 //! windows the app attached and to NDI. The app only sends commands and reads state, so nothing
 //! its interface does can hold a frame back.
 
+pub mod beam;
 pub mod midi;
 pub mod remote;
 
@@ -48,6 +49,7 @@ enum Msg {
     Syphon(bool),
     Ndi(bool),
     NdiSetup { name: String, clean: bool },
+    Join(String),
     Stop,
 }
 
@@ -61,6 +63,7 @@ pub struct Engine {
     listener: Mutex<Option<midi::Listener>>,
     remote: remote::Remote,
     videos: Videos,
+    beam: beam::Beam,
 }
 
 impl Engine {
@@ -83,7 +86,8 @@ impl Engine {
         let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
-        let engine = Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote, videos };
+        let beam = beam::Beam::new(&dir)?;
+        let engine = Engine { hub, tx, stats, thread: Mutex::new(Some(thread)), dir, midi, listener, remote, videos, beam };
         engine.send_ndi_setup();
         Ok(engine)
     }
@@ -195,6 +199,36 @@ impl Engine {
         self.remote.set_pin(pin);
     }
 
+    /// Lets phones join, or stops; the join code on the canvas follows.
+    pub fn beam_set_on(&self, on: bool) {
+        let url = self.beam.set_on(on);
+        let _ = self.tx.send(Msg::Join(url));
+    }
+
+    pub fn beam_status(&self) -> beam::Status {
+        // The certificate and the join code carry the address, so a new network means both again.
+        if self.beam.moved() {
+            self.beam_set_on(true);
+        }
+        self.beam.status()
+    }
+
+    pub fn beam_set_look(&self, look: sd_net::beam::Look) {
+        self.beam.set_look(look);
+    }
+
+    pub fn beam_start(&self, bpm: f64, seconds: f64, flashes: u32) {
+        self.beam.with(|s| _ = s.start_show(bpm, seconds, flashes));
+    }
+
+    pub fn beam_stop(&self) {
+        self.beam.with(|s| s.stop_show());
+    }
+
+    pub fn beam_flash(&self) {
+        self.beam.with(|s| s.flash());
+    }
+
     pub fn save(&self) -> Result<(), String> {
         sd_store::save_settings(&self.dir, &self.midi.settings.lock().unwrap_or_else(|e| e.into_inner())).map_err(|e| e.to_string())?;
         sd_store::save_show(&self.dir, &self.show()).map_err(|e| e.to_string())
@@ -202,6 +236,7 @@ impl Engine {
 
     pub fn stop(&self) -> Result<(), String> {
         self.remote.close();
+        self.beam.set_on(false);
         drop(self.listener.lock().unwrap_or_else(|e| e.into_inner()).take());
         let _ = self.tx.send(Msg::Stop);
         if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -384,6 +419,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
                     Err(e) => other_error = e,
                 },
                 Msg::Watch { id, scene } => _ = watched.insert(id, scene),
+                Msg::Join(url) => c.set_join_url(&url),
                 Msg::Resize { id, width, height } => {
                     if let Some(w) = windows.get_mut(&id) {
                         (w.config.width, w.config.height) = (width.max(1), height.max(1));

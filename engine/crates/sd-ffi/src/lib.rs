@@ -43,6 +43,29 @@ pub struct MidiStatus {
 }
 
 #[derive(uniffi::Record)]
+pub struct BeamPhone {
+    pub number: u32,
+    pub name: String,
+    pub online: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct BeamLook {
+    pub color: String,
+    pub pattern: String,
+    pub screen_only: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct BeamStatus {
+    pub on: bool,
+    pub url: String,
+    pub error: String,
+    pub phones: Vec<BeamPhone>,
+    pub look: BeamLook,
+}
+
+#[derive(uniffi::Record)]
 pub struct RemoteStatus {
     pub on: bool,
     pub urls: Vec<String>,
@@ -211,6 +234,33 @@ impl Engine {
 
     pub fn remote_set_pin(&self, pin: String) {
         self.0.remote_set_pin(&pin)
+    }
+
+    pub fn beam_set_on(&self, on: bool) {
+        self.0.beam_set_on(on)
+    }
+
+    pub fn beam_status(&self) -> BeamStatus {
+        let s = self.0.beam_status();
+        let phones = s.phones.into_iter().map(|p| BeamPhone { number: p.number, name: p.name, online: p.online }).collect();
+        let look = BeamLook { color: s.look.color, pattern: s.look.pattern, screen_only: s.look.screen_only };
+        BeamStatus { on: s.on, url: s.url, error: s.error, phones, look }
+    }
+
+    pub fn beam_set_look(&self, look: BeamLook) {
+        self.0.beam_set_look(sd_net::beam::Look { color: look.color, pattern: look.pattern, screen_only: look.screen_only })
+    }
+
+    pub fn beam_start(&self, bpm: f64, seconds: f64, flashes: u32) {
+        self.0.beam_start(bpm, seconds, flashes)
+    }
+
+    pub fn beam_stop(&self) {
+        self.0.beam_stop()
+    }
+
+    pub fn beam_flash(&self) {
+        self.0.beam_flash()
     }
 
     pub fn stop(&self) -> Result<(), EngineError> {

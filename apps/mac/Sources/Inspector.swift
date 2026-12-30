@@ -31,6 +31,7 @@ struct Inspector: View {
             video
             midi
             remote
+            BeamControls(model: model)
             if let options = model.options {
                 webPage(options)
                 Section("Notices") {
@@ -211,7 +212,7 @@ struct Inspector: View {
                             }
                             .disabled(index <= 1)
                         }
-                        if layer.type == "image" {
+                        if layer.type == "image" || layer.type == "beamJoin" {
                             Button("Remove \(layer.name)", systemImage: "trash") {
                                 model.send(["c": "layer.remove", "id": layer.id])
                             }

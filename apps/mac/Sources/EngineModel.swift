@@ -29,6 +29,7 @@ final class EngineModel {
     private(set) var engineProblem = ""
     private(set) var midi: MidiStatus?
     private(set) var remote: RemoteStatus?
+    private(set) var beam: BeamStatus?
     private(set) var cameras: [String] = []
     /// The layer with a box on the canvas, to be moved and resized.
     var placing: String?
@@ -80,6 +81,8 @@ final class EngineModel {
                 guard let self, let engine = self.engine else { return }
                 let remote = engine.remoteStatus()
                 if remote != self.remote { self.remote = remote }
+                let beam = engine.beamStatus()
+                if beam != self.beam { self.beam = beam }
                 let outputs = VideoPlayers.soundOutputs()
                 if outputs.map(\.id) != self.soundOutputs.map(\.id) { self.soundOutputs = outputs }
                 let error = engine.stats().error
@@ -89,6 +92,7 @@ final class EngineModel {
         // Notes arrive on the engine's side; look often enough that the controls keep up.
         midi = engine?.midiStatus()
         remote = engine?.remoteStatus()
+        beam = engine?.beamStatus()
         options = engine?.options()
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -177,6 +181,30 @@ final class EngineModel {
     func setRemotePin(_ pin: String) {
         engine?.remoteSetPin(pin: pin)
         remote = engine?.remoteStatus()
+    }
+
+    func setBeam(_ on: Bool) {
+        engine?.beamSetOn(on: on)
+        beam = engine?.beamStatus()
+    }
+
+    func setBeamLook(_ look: BeamLook) {
+        engine?.beamSetLook(look: look)
+        beam = engine?.beamStatus()
+    }
+
+    func beamStart(_ bpm: Double, _ seconds: Double, _ flashes: Int) {
+        engine?.beamStart(bpm: bpm, seconds: seconds, flashes: UInt32(flashes))
+    }
+
+    func beamStop() { engine?.beamStop() }
+
+    func beamFlash() { engine?.beamFlash() }
+
+    /// Beam's QR code as a layer; it shows nothing while phones can't join.
+    func addJoinCode() {
+        add(["id": "j" + String(UUID().uuidString.prefix(8)), "name": "Join code", "type": "beamJoin",
+             "rect": ["x": 1400, "y": 560, "w": 440, "h": 440]])
     }
 
     func midiLearn(_ action: String) {

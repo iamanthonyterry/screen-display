@@ -17,7 +17,7 @@ targets:
       properties:
         CFBundleDisplayName: Screen Display Dev
         NSCameraUsageDescription: Screen Display shows your camera behind the drawing.
-        NSLocalNetworkUsageDescription: Screen Display sends its picture to NDI receivers on your network.
+        NSLocalNetworkUsageDescription: Screen Display sends its picture to NDI receivers, and lets phones and iPads join, on your network.
         NSBonjourServices: [_ndi._tcp]
     settings:
       base:

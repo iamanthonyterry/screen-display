@@ -5,6 +5,7 @@
 //! - [`control`]: the Canopy control connection, protocol 1 exactly as 1.1 serves it
 //!   (screen-display PR 14, `docs/canopy-control.md`).
 
+pub mod beam;
 pub mod control;
 mod hub;
 pub mod key;

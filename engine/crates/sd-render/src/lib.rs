@@ -545,6 +545,10 @@ impl Compositor {
 
     /// Sets the address Beam's join code points at. Join layers draw nothing until it is set.
     pub fn set_join_url(&mut self, url: &str) {
+        if url.is_empty() {
+            self.join = None;
+            return;
+        }
         if self.join.as_ref().is_some_and(|(u, _)| u == url) {
             return;
         }
