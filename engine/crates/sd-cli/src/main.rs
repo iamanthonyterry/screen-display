@@ -189,7 +189,9 @@ impl Live {
             "camera" => {
                 let s = sd_media::LiveSource::camera(rest, 1280, 720, fps.round() as u32).map_err(|e| e.to_string())?;
                 let d = s.description.clone();
-                Ok((Live::Media(s), sd_core::SourceKind::Camera { device: rest.into() }, d))
+                // No name opens the first camera, but a show has to name one.
+                let device = if rest.is_empty() { "0" } else { rest };
+                Ok((Live::Media(s), sd_core::SourceKind::Camera { device: device.into() }, d))
             }
             "ndi" if !rest.is_empty() => {
                 let ndi = sd_ndi::Ndi::get().map_err(|e| e.to_string())?;
