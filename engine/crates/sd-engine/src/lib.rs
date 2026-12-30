@@ -139,6 +139,19 @@ impl Engine {
         self.midi.select(input);
     }
 
+    /// The last on-screen notice, numbered so a new one can be told from the one before.
+    pub fn notice(&self) -> (u64, String) {
+        self.hub.notice()
+    }
+
+    pub fn options(&self) -> remote::Options {
+        self.remote.options()
+    }
+
+    pub fn set_options(&self, options: remote::Options) {
+        self.remote.set_options(options);
+    }
+
     pub fn remote_status(&self) -> remote::Status {
         self.remote.status()
     }

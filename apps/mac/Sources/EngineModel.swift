@@ -19,6 +19,12 @@ final class EngineModel {
     private(set) var midi: MidiStatus?
     private(set) var remote: RemoteStatus?
     private(set) var cameras: [String] = []
+    private(set) var options: Options?
+    /// 1.x's few words after an action, gone again after a moment.
+    private(set) var notice = "" { didSet { outputNotice?.stringValue = notice; outputNotice?.isHidden = notice.isEmpty } }
+    @ObservationIgnored private var noticeCount: UInt64 = 0
+    @ObservationIgnored private var noticeTimer: Timer?
+    @ObservationIgnored private var outputNotice: NSTextField?
     private(set) var screens = NSScreen.screens.map(\.localizedName)
 
     /// Kept by name, so a display that is unplugged is used again when it comes back.
@@ -34,6 +40,7 @@ final class EngineModel {
     var syphon = false { didSet { engine?.setSyphon(on: syphon) } }
 
     init() {
+        bringOver1x()
         do {
             engine = try Engine(dataDir: folder.path)
             refresh()
@@ -60,8 +67,12 @@ final class EngineModel {
         // Notes arrive on the engine's side; look often enough that the controls keep up.
         midi = engine?.midiStatus()
         remote = engine?.remoteStatus()
+        options = engine?.options()
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readMidi() }
+            MainActor.assumeIsolated {
+                self?.readMidi()
+                self?.readNotice()
+            }
         }
         for name in [NSApplication.didChangeScreenParametersNotification, AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -98,6 +109,40 @@ final class EngineModel {
         let played = next.heard != midi?.heard
         midi = next
         if played { refresh() }
+    }
+
+    /// This development build keeps a folder of its own, so the settings 1.x exports are copied
+    /// into it once. `SD_1X` names another 1.x folder, for trying it out.
+    private func bringOver1x() {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SD_DATA"] == nil || env["SD_1X"] != nil else { return }
+        let old = env["SD_1X"].map { URL(filePath: $0) } ?? URL.applicationSupportDirectory.appending(path: "screen-display")
+        let name = "settings-export.json"
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Fails, harmlessly, when there is no export or it was brought over before.
+        try? FileManager.default.copyItem(at: old.appending(path: name), to: folder.appending(path: name))
+    }
+
+    private func readNotice() {
+        guard let next = engine?.notice(), next.count != noticeCount else { return }
+        noticeCount = next.count
+        // A notice can follow a change the controls haven't seen, such as one from the web remote.
+        refresh()
+        guard options?.notify == true else { return }
+        notice = next.text
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.notice = "" }
+        }
+    }
+
+    func setOptions(_ edit: (inout Options) -> Void) {
+        guard var next = options else { return }
+        edit(&next)
+        engine?.setOptions(options: next)
+        options = engine?.options()
+        remote = engine?.remoteStatus()
+        if options?.notify == false { notice = "" }
     }
 
     func setRemote(_ on: Bool) {
@@ -242,7 +287,22 @@ final class EngineModel {
         // 1.x is drawn on where it is shown, so this takes the pointer as the main window does.
         let picture = MetalView(engine: engine, id: 1)
         picture.onStroke = { [weak self] in self?.send($0) }
-        window.contentView = LetterboxView(picture)
+        let content = LetterboxView(picture)
+        // Over the picture on this screen only; the engine's outputs never carry it.
+        let words = NSTextField(labelWithString: notice)
+        words.isHidden = notice.isEmpty
+        words.font = .systemFont(ofSize: 24, weight: .medium)
+        words.textColor = .white
+        words.drawsBackground = true
+        words.backgroundColor = NSColor(white: 0.1, alpha: 0.9)
+        words.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(words)
+        NSLayoutConstraint.activate([
+            words.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -40),
+        ])
+        outputNotice = words
+        window.contentView = content
         window.onEscape = { [weak self] in self?.fullScreen = false }
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)

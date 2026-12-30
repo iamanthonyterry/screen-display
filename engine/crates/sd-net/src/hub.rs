@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use sd_core::pens::PENS;
 use sd_core::protocol::{self, EventState};
 use sd_core::{Applied, Command, CommandError, Show};
 use serde_json::Value;
@@ -21,6 +22,8 @@ pub struct Hub {
     tx: broadcast::Sender<Push>,
     /// The newest picture (JPEG) of what is under the drawing, for web remotes.
     picture: watch::Sender<Picture>,
+    /// The last on-screen notice and how many there have been, so a reader can tell a new one.
+    notice: Arc<Mutex<(u64, String)>>,
 }
 
 /// A JPEG, or none while there is nothing to show but a plain color.
@@ -29,7 +32,17 @@ pub type Picture = Option<Arc<[u8]>>;
 impl Hub {
     pub fn new(show: Show) -> Self {
         let (tx, _) = broadcast::channel(256);
-        Hub { show: Arc::new(Mutex::new(show)), tx, picture: watch::Sender::new(None) }
+        Hub { show: Arc::new(Mutex::new(show)), tx, picture: watch::Sender::new(None), notice: Arc::default() }
+    }
+
+    /// Puts a few words on the operator's screen, as 1.x does; never on an output.
+    pub fn notify(&self, text: String) {
+        let mut notice = self.notice.lock().unwrap_or_else(|e| e.into_inner());
+        *notice = (notice.0 + 1, text);
+    }
+
+    pub fn notice(&self) -> (u64, String) {
+        self.notice.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Push> {
@@ -81,11 +94,25 @@ impl Hub {
 
     /// Runs a command from any input.
     pub fn apply(&self, cmd: Command) -> Result<Applied, CommandError> {
+        // 1.x's words, said even when there was nothing to clear or undo.
+        let words: Option<fn(&Show) -> String> = match cmd {
+            Command::InkClear {} => Some(|_| "Cleared".into()),
+            Command::InkUndo {} => Some(|_| "Undo".into()),
+            Command::InkHide {} | Command::InkShow {} | Command::InkToggle {} => {
+                Some(|s| if s.ink.hidden { "Drawing hidden" } else { "Drawing shown" }.into())
+            }
+            Command::PenSet { .. } | Command::PenNext {} | Command::PenPrev {} => Some(|s| format!("Pen: {}", PENS[s.pen].name)),
+            _ => None,
+        };
         let mut show = self.show();
         let before = EventState::of(&show);
         let r = show.apply(cmd);
         let after = EventState::of(&show);
+        let said = words.filter(|_| r.is_ok()).map(|w| w(&show));
         drop(show);
+        if let Some(said) = said {
+            self.notify(said);
+        }
         self.after(&before, &after, matches!(r, Ok(Applied::Changed)));
         r
     }
@@ -111,5 +138,24 @@ impl Hub {
             drop(show);
             let _ = self.tx.send(Push::Changed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_what_was_done() {
+        let hub = Hub::new(Show::new());
+        assert_eq!(hub.notice(), (0, String::new()));
+        hub.apply(Command::PenSet { pen: Some(1), name: None }).unwrap();
+        assert_eq!(hub.notice(), (1, format!("Pen: {}", PENS[1].name)));
+        hub.apply(Command::InkToggle {}).unwrap();
+        assert_eq!(hub.notice(), (2, "Drawing hidden".into()));
+        hub.apply(Command::InkClear {}).unwrap();
+        assert_eq!(hub.notice(), (3, "Cleared".into()));
+        assert!(hub.apply(Command::PenSet { pen: Some(99), name: None }).is_err());
+        assert_eq!(hub.notice().0, 3);
     }
 }

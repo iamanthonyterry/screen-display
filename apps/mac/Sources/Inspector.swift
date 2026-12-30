@@ -4,6 +4,8 @@ import SwiftUI
 struct Inspector: View {
     let model: EngineModel
     @State private var showNotes = false
+    @State private var showPage = false
+    @State private var newPin = ""
 
     var body: some View {
         Form {
@@ -24,6 +26,12 @@ struct Inspector: View {
             layers
             midi
             remote
+            if let options = model.options {
+                webPage(options)
+                Section("Notices") {
+                    Toggle("Show notification text", isOn: Binding(get: { options.notify }, set: { on in model.setOptions { $0.notify = on } }))
+                }
+            }
             Section("Output") {
                 Picker("Screen", selection: Binding(get: { model.outputScreen }, set: { model.outputScreen = $0 })) {
                     Text("Last display").tag("")
@@ -173,10 +181,44 @@ struct Inspector: View {
                     ForEach(remote.urls, id: \.self) { Text($0).textSelection(.enabled) }
                     LabeledContent("PIN", value: remote.pin.isEmpty ? "the one set before" : remote.pin)
                     Button("New PIN") { model.setRemotePin("") }
+                    TextField("Set PIN", text: $newPin, prompt: Text("4 to 8 digits"))
+                        .onSubmit {
+                            model.setRemotePin(newPin)
+                            newPin = ""
+                        }
                     LabeledContent("Connected", value: "\(remote.viewers)")
                 } else if remote.on, remote.error.isEmpty {
                     Text("Not on a network.")
                 }
+            }
+        }
+    }
+
+    private static let webTools = [("custom", "Custom color"), ("size", "Size"), ("undo", "Undo"), ("clear", "Clear"),
+                                   ("hide", "Hide / show drawing"), ("penOnly", "Pencil only"), ("fullscreen", "Fullscreen"),
+                                   ("hideBar", "Hide toolbar")]
+
+    private func webPage(_ options: Options) -> some View {
+        Section("Web page", isExpanded: $showPage) {
+            TextField("Port", value: Binding(get: { Int(options.port) }, set: { port in
+                if let port = UInt16(exactly: port) { model.setOptions { $0.port = port } }
+            }), format: .number.grouping(.never))
+            Picker("Notes side", selection: Binding(get: { options.notesSide }, set: { side in model.setOptions { $0.notesSide = side } })) {
+                ForEach(["right", "left", "top", "bottom"], id: \.self) { Text($0.capitalized).tag($0) }
+            }
+            Text("Pens on the page").font(.headline)
+            ForEach(EngineModel.pens.indices, id: \.self) { index in
+                let pen = UInt32(index)
+                Toggle(EngineModel.pens[index], isOn: Binding(get: { options.webPens.contains(pen) }, set: { on in
+                    model.setOptions { $0.webPens = on ? $0.webPens + [pen] : $0.webPens.filter { $0 != pen } }
+                }))
+                .disabled(options.webPens == [pen])
+            }
+            Text("Tools on the page").font(.headline)
+            ForEach(Self.webTools, id: \.0) { id, label in
+                Toggle(label, isOn: Binding(get: { options.webTools.contains(id) }, set: { on in
+                    model.setOptions { $0.webTools = on ? $0.webTools + [id] : $0.webTools.filter { $0 != id } }
+                }))
             }
         }
     }

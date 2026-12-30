@@ -45,10 +45,28 @@ pub struct RemoteConfig {
     /// 0 picks a free port (tests).
     pub port: u16,
     pub check: CheckPin,
+    /// Shared, so a change reaches devices that are already connected.
+    pub page: Arc<Mutex<Page>>,
+}
+
+/// How the page is set up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
     /// Which pens and tools the page shows; `None` for all of them.
     pub pens: Option<Vec<usize>>,
     pub tools: Option<Vec<String>>,
     pub notes_side: String,
+}
+
+impl Page {
+    fn web(&self) -> Value {
+        let pens = self.pens.clone().unwrap_or_else(|| (0..sd_core::pens::PENS.len()).collect());
+        let mut web = json!({ "pens": pens });
+        if let Some(tools) = &self.tools {
+            web["tools"] = json!(tools);
+        }
+        web
+    }
 }
 
 #[derive(Default)]
@@ -326,18 +344,29 @@ struct Viewer {
     /// The page's name for each line it is drawing now.
     open: HashMap<String, u64>,
     look: Option<Look>,
+    page: Option<Page>,
 }
 
 impl Viewer {
     fn new(id: String) -> Self {
-        Viewer { id, known: HashMap::new(), open: HashMap::new(), look: None }
+        Viewer { id, known: HashMap::new(), open: HashMap::new(), look: None, page: None }
     }
 
     /// What the page must be told to match the show.
     fn sync(&mut self, hub: &Hub, cfg: &RemoteConfig) -> Vec<Value> {
         let show = hub.show();
         let now = look(&show);
+        let page = lock(&cfg.page).clone();
         let mut out = Vec::new();
+        // A device that has its state is told only what changed about the page.
+        if let Some(old) = self.page.replace(page.clone())
+            && old != page
+        {
+            let mut web = page.web();
+            web["t"] = json!("web");
+            out.push(web);
+            out.push(json!({ "t": "notesSide", "side": page.notes_side }));
+        }
         let finished = show.ink.strokes.iter().map(|s| (s, false));
         let drawing = show.ink.remote.iter().chain(show.ink.live.iter()).map(|s| (s, true));
         let strokes = finished.chain(drawing);
@@ -354,14 +383,9 @@ impl Viewer {
                     m
                 })
                 .collect();
-            let pens = cfg.pens.clone().unwrap_or_else(|| (0..sd_core::pens::PENS.len()).collect());
-            let mut web = json!({ "pens": pens });
-            if let Some(tools) = &cfg.tools {
-                web["tools"] = json!(tools);
-            }
             out.push(json!({
                 "t": "state", "view": { "w": now.area.w, "h": now.area.h }, "bg": background(now), "hidden": now.hidden,
-                "notesSide": cfg.notes_side, "web": web, "strokes": list,
+                "notesSide": page.notes_side, "web": page.web(), "strokes": list,
             }));
             self.look = Some(now);
             return out;

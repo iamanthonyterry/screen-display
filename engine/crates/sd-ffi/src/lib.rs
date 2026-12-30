@@ -51,6 +51,21 @@ pub struct RemoteStatus {
     pub error: String,
 }
 
+#[derive(uniffi::Record)]
+pub struct Notice {
+    pub count: u64,
+    pub text: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct Options {
+    pub notify: bool,
+    pub port: u16,
+    pub notes_side: String,
+    pub web_pens: Vec<u32>,
+    pub web_tools: Vec<String>,
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine(sd_engine::Engine);
 
@@ -131,6 +146,29 @@ impl Engine {
 
     pub fn midi_select(&self, input: String) {
         self.0.midi_select(&input)
+    }
+
+    pub fn notice(&self) -> Notice {
+        let (count, text) = self.0.notice();
+        Notice { count, text }
+    }
+
+    pub fn options(&self) -> Options {
+        let o = self.0.options();
+        let web_pens = o.web_pens.into_iter().map(|p| p as u32).collect();
+        Options { notify: o.notify, port: o.port, notes_side: o.notes_side, web_pens, web_tools: o.web_tools }
+    }
+
+    pub fn set_options(&self, options: Options) {
+        let o = options;
+        let web_pens = o.web_pens.into_iter().map(|p| p as usize).collect();
+        self.0.set_options(sd_engine::remote::Options {
+            notify: o.notify,
+            port: o.port,
+            notes_side: o.notes_side,
+            web_pens,
+            web_tools: o.web_tools,
+        })
     }
 
     pub fn remote_status(&self) -> RemoteStatus {

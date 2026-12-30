@@ -1,10 +1,10 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use sd_core::Command;
 use sd_core::Show;
-use sd_net::{Hub, RemoteConfig, RemoteServer};
+use sd_net::{Hub, Page, RemoteConfig, RemoteServer};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -56,7 +56,11 @@ async fn connect(port: u16, pin: &str) -> (Socket, Value) {
 #[tokio::test]
 async fn signs_in_draws_and_follows_the_show() {
     let hub = Hub::new(Show::default());
-    let cfg = RemoteConfig { port: 0, check: Arc::new(|p| p == "246810"), pens: None, tools: None, notes_side: "right".into() };
+    let cfg = RemoteConfig {
+        port: 0,
+        check: Arc::new(|p| p == "246810"),
+        page: Arc::new(Mutex::new(Page { pens: None, tools: None, notes_side: "right".into() })),
+    };
     let server = RemoteServer::start(cfg, hub.clone()).await.unwrap();
     let port = server.port();
 

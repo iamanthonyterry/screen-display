@@ -86,6 +86,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// As 1.x writes it: C4 (60).
+fn note_name(note: u8) -> String {
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    format!("{}{} ({note})", NAMES[usize::from(note % 12)], i32::from(note / 12) - 1)
+}
+
 /// The note bound to an action. An empty map means nothing was ever changed.
 fn note_of(map: &BTreeMap<String, Option<u8>>, action: &Action) -> Option<u8> {
     if map.is_empty() { action.default } else { map.get(&action.id).copied().flatten() }
@@ -110,6 +116,7 @@ impl Map {
         };
         if !learning.is_empty() {
             self.bind(&learning, Some(note));
+            self.hub.notify(format!("Bound {}", note_name(note)));
             return;
         }
         let bound: Vec<Command> = {

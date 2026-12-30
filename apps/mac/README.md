@@ -5,7 +5,7 @@
 
 Needs Xcode, XcodeGen and Rust. Syphon needs its framework: `pnpm install --frozen-lockfile --ignore-scripts`
 then `pnpm run setup` in the repository root fetch it, or point `SYPHON_FRAMEWORK` at a copy; without it the app builds and Syphon says it is missing. A first slice: a writing surface over black or the camera, pens,
-picture layers, a layer list, full-screen output on a chosen display, NDI, Syphon, MIDI, 1.x's single-key shortcuts
+picture layers, a layer list, full-screen output on a chosen display, NDI, Syphon, MIDI, on-screen notices, 1.x's single-key shortcuts
 and triple-tap clear, and 1.x's web remote for drawing from a phone or iPad, with the camera and pictures under the drawing
 (sent as JPEG frames; 10 Mbit/s a device on the moving test pattern, and a real camera will need more). It saves to `screen-display-engine-dev` in Application Support, not the
 released app's folder, and is signed for this computer only.
@@ -13,3 +13,6 @@ released app's folder, and is signed for this computer only.
 Unattended check (turns on camera, NDI and full screen, then quits):
 
     open -n -W --env SD_DATA=/tmp/sd-proof --env SD_PROOF=60 --env SD_PROOF_FILE=/tmp/proof.txt build/Build/Products/Release/ScreenDisplay.app
+
+This development build keeps its data in `screen-display-engine-dev`. It copies `settings-export.json`
+(written by 1.1.1) from 1.x's `screen-display` folder once; `SD_1X` names another folder.

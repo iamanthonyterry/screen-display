@@ -4,7 +4,8 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use sd_core::layer::Rect;
-use sd_net::{Hub, RemoteConfig, RemoteServer};
+use sd_core::pens::PENS;
+use sd_net::{Hub, Page, RemoteConfig, RemoteServer};
 use sd_store::PinHash;
 use tokio::runtime::Runtime;
 
@@ -57,6 +58,20 @@ pub struct Status {
     pub error: String,
 }
 
+/// The page's tools, by 1.x's ids.
+const TOOLS: [&str; 8] = ["custom", "size", "undo", "clear", "hide", "penOnly", "fullscreen", "hideBar"];
+
+/// What can be set up about notices and the web remote.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Options {
+    /// Whether the app shows its on-screen notices.
+    pub notify: bool,
+    pub port: u16,
+    pub notes_side: String,
+    pub web_pens: Vec<usize>,
+    pub web_tools: Vec<String>,
+}
+
 #[derive(Default)]
 struct Live {
     server: Option<RemoteServer>,
@@ -68,6 +83,7 @@ pub(crate) struct Remote {
     /// Holds the settings, shared with MIDI.
     map: Arc<Map>,
     pin: Arc<Mutex<String>>,
+    page: Arc<Mutex<Page>>,
     live: Mutex<Live>,
     runtime: Runtime,
 }
@@ -86,7 +102,8 @@ fn new_pin() -> String {
 impl Remote {
     pub(crate) fn new(hub: Hub, map: Arc<Map>) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(|e| e.to_string())?;
-        let remote = Remote { hub, map, pin: Arc::default(), live: Mutex::default(), runtime };
+        let page = Arc::new(Mutex::new(page_of(&lock(&map.settings))));
+        let remote = Remote { hub, map, pin: Arc::default(), page, live: Mutex::default(), runtime };
         if lock(&remote.map.settings).remote_on {
             remote.open();
         }
@@ -117,6 +134,42 @@ impl Remote {
         lock(&self.live).error.clear();
     }
 
+    pub(crate) fn options(&self) -> Options {
+        let s = lock(&self.map.settings);
+        Options {
+            notify: s.notify,
+            port: s.remote_port,
+            notes_side: s.notes_side.clone(),
+            web_pens: s.web_pens.clone().unwrap_or_else(|| (0..PENS.len()).collect()),
+            web_tools: s.web_tools.clone().unwrap_or_else(|| TOOLS.map(String::from).to_vec()),
+        }
+    }
+
+    /// Takes what is valid of `next`, remembers it, and tells connected devices.
+    pub(crate) fn set_options(&self, next: Options) {
+        let before = lock(&self.map.settings).remote_port;
+        let port = if next.port >= 1024 { next.port } else { before };
+        self.map.change(|s| {
+            s.notify = next.notify;
+            s.remote_port = port;
+            if ["left", "right", "top", "bottom"].contains(&next.notes_side.as_str()) {
+                s.notes_side = next.notes_side;
+            }
+            let pens: Vec<usize> = (0..PENS.len()).filter(|p| next.web_pens.contains(p)).collect();
+            // 1.x keeps at least one pen on the page.
+            if !pens.is_empty() {
+                s.web_pens = Some(pens);
+            }
+            s.web_tools = Some(TOOLS.into_iter().filter(|t| next.web_tools.iter().any(|n| n == t)).map(String::from).collect());
+        });
+        *lock(&self.page) = page_of(&lock(&self.map.settings));
+        // A new port needs a new server; devices have to open the new address.
+        if port != before && lock(&self.map.settings).remote_on {
+            self.close();
+            self.open();
+        }
+    }
+
     fn open(&self) {
         if lock(&self.live).server.is_some() {
             return;
@@ -129,9 +182,7 @@ impl Remote {
             let (map, pin) = (self.map.clone(), self.pin.clone());
             RemoteConfig {
                 port: s.remote_port,
-                pens: s.web_pens.clone(),
-                tools: s.web_tools.clone(),
-                notes_side: s.notes_side.clone(),
+                page: self.page.clone(),
                 check: Arc::new(move |given| {
                     let known = lock(&pin).clone();
                     if !known.is_empty() {
@@ -179,4 +230,8 @@ impl Remote {
         }
         status
     }
+}
+
+fn page_of(s: &sd_store::Settings) -> Page {
+    Page { pens: s.web_pens.clone(), tools: s.web_tools.clone(), notes_side: s.notes_side.clone() }
 }

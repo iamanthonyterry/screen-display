@@ -10,6 +10,16 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
                 .accessibilityLabel("Writing surface")
+                .overlay(alignment: .bottom) {
+                    if !model.notice.isEmpty {
+                        Text(model.notice).padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(.black.opacity(0.85), in: Capsule()).foregroundStyle(.white)
+                            .padding(.bottom, 24).allowsHitTesting(false)
+                    }
+                }
+                .onChange(of: model.notice) { _, text in
+                    if !text.isEmpty { AccessibilityNotification.Announcement(text).post() }
+                }
             if !model.message.isEmpty {
                 Text(model.message).foregroundStyle(.red).padding(4)
             }
