@@ -8,7 +8,13 @@ fn draws_takes_commands_and_saves() {
     engine.command(r#"{"c":"pen.set","pen":4}"#).unwrap();
     assert!(engine.command(r#"{"c":"pen.set","pen":99}"#).is_err());
     assert!(engine.command("nonsense").is_err());
-    std::thread::sleep(Duration::from_millis(500));
+    // A software GPU on a CI runner can take seconds to draw its first frames.
+    for _ in 0..200 {
+        if engine.stats().frames > 5 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(engine.stats().frames > 5);
     engine.stop().unwrap();
     assert_eq!(sd_store::load(&dir).unwrap().1.pen, 4);
