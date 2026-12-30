@@ -37,8 +37,8 @@ pub const COLORS: [&str; 4] = ["white", "warm", "red", "blue"];
 pub const PATTERNS: [&str; 4] = ["all", "alternate", "rolling", "random"];
 /// The sequencer's rows. A phone plays the row its join number falls in.
 pub const GROUPS: usize = 4;
-/// How long a sequence runs if nobody stops it, the same ceiling as a beat show.
-const SEQUENCE_MS: f64 = 600_000.0;
+/// How much of a sequence a phone is sent at once. The app sends it again well before this runs out.
+const SEQUENCE_MS: f64 = 120_000.0;
 /// The authority's name, as phones list it.
 pub const CA_NAME: &str = "Screen Display Beam CA";
 /// More than any room holds; past it a made-up id can't grow the list.
@@ -140,19 +140,31 @@ struct Sequence {
 }
 
 impl Sequence {
+    /// The same grid at a new tempo, started so that now is still the same place in the bar.
+    fn retimed(self, bpm: f64, now: u64) -> Self {
+        if now <= self.start_at || bpm == self.bpm {
+            return Sequence { bpm, ..self };
+        }
+        let into = ((now - self.start_at) as f64 * self.bpm / bpm) % (240_000.0 / bpm);
+        Sequence { bpm, start_at: now - into.round() as u64, ..self }
+    }
+
     /// What one phone is told to play. A row with nothing in it stops the phone, since the join
     /// page keeps its old beats when it is given none.
-    fn command(&self, number: u32) -> Value {
+    fn command(&self, number: u32, now: u64) -> Value {
         let row = self.rows[(number as usize).saturating_sub(1) % GROUPS];
         if row == 0 {
             return json!({ "action": "stopBeats" });
         }
         // Four steps to a beat.
         let step = 15000.0 / self.bpm;
+        // From the bar that is playing, so the message stays small however long it has run.
+        let bar = step * 16.0;
+        let start_at = self.start_at + ((now.saturating_sub(self.start_at) as f64 / bar).floor() * bar).round() as u64;
         let beats: Vec<u64> =
             (0..(SEQUENCE_MS / step) as u32).filter(|i| row >> (i % 16) & 1 == 1).map(|i| (f64::from(i) * step).round() as u64).collect();
         let on_ms = (step * 0.6).round().max(40.0);
-        json!({ "action": "schedule", "startAt": self.start_at, "beats": beats, "onMs": on_ms, "flashes": 1,
+        json!({ "action": "schedule", "startAt": start_at, "beats": beats, "onMs": on_ms, "flashes": 1,
             "beatMs": step.round(), "pattern": "all", "index": number })
     }
 }
@@ -425,7 +437,7 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         let _ = tx.try_send(command(held_light(seat.phone.light)));
         let _ = tx.try_send(command(quality(seat.sharp)));
         if let Some(sequence) = sequence {
-            let _ = tx.try_send(command(sequence.command(number)));
+            let _ = tx.try_send(command(sequence.command(number, now_ms())));
         }
         seat.phone.online = true;
         seat.to = Some(tx.clone());
@@ -600,6 +612,13 @@ impl BeamServer {
         for (i, _) in changed.iter().enumerate().filter(|(_, c)| **c) {
             room.tell(|n| looks(&look, n)[i].clone());
         }
+        // A new pattern would thin out the sequencer's steps on the phone, so give them again.
+        if changed[1]
+            && let Some(sequence) = room.sequence
+        {
+            let now = now_ms();
+            room.tell(|n| sequence.command(n, now));
+        }
     }
 
     /// Starts a steady beat on every connected phone, with 1.x's limits. Returns how many.
@@ -621,17 +640,20 @@ impl BeamServer {
         })
     }
 
-    /// Loops the sequencer's grid, or changes it while it plays: the start stays put, so phones
-    /// keep their place in the bar.
-    pub fn play_sequence(&self, bpm: f64, rows: &[u16]) {
+    /// Loops the sequencer's grid, or changes it while it plays without losing its place in the
+    /// bar. Returns when its first step is, in Unix milliseconds.
+    pub fn play_sequence(&self, bpm: f64, rows: &[u16]) -> u64 {
         let mut room = lock(&self.room);
-        let sequence = Sequence {
-            start_at: room.sequence.map_or_else(|| now_ms() + LEAD_MS, |s| s.start_at),
-            bpm: if bpm.is_finite() { bpm.clamp(40.0, 220.0) } else { 120.0 },
-            rows: std::array::from_fn(|i| rows.get(i).copied().unwrap_or(0)),
+        let now = now_ms();
+        let bpm = if bpm.is_finite() { bpm.clamp(40.0, 220.0) } else { 120.0 };
+        let rows = std::array::from_fn(|i| rows.get(i).copied().unwrap_or(0));
+        let sequence = match room.sequence {
+            Some(playing) => Sequence { rows, ..playing.retimed(bpm, now) },
+            None => Sequence { start_at: now + LEAD_MS, bpm, rows },
         };
         room.sequence = Some(sequence);
-        room.tell(|n| sequence.command(n));
+        room.tell(|n| sequence.command(n, now));
+        sequence.start_at
     }
 
     pub fn stop_show(&self) {
@@ -664,10 +686,17 @@ mod sequence_tests {
     fn each_group_gets_its_own_steps() {
         let sequence = Sequence { start_at: 1000, bpm: 120.0, rows: [0b0101, 0, 0, 1 << 15] };
         // 120 a minute is 125 ms a step, and a bar is two seconds.
-        let beats = |n| sequence.command(n)["beats"].as_array().unwrap().iter().take(3).map(|v| v.as_u64().unwrap()).collect::<Vec<_>>();
+        let beats = |n| sequence.command(n, 0)["beats"].as_array().unwrap().iter().take(3).map(|v| v.as_u64().unwrap()).collect::<Vec<_>>();
         assert_eq!(beats(1), [0, 250, 2000]);
         assert_eq!(beats(4), [1875, 3875, 5875]);
         assert_eq!(beats(5), beats(1));
-        assert_eq!(sequence.command(2)["action"], "stopBeats");
+        assert_eq!(sequence.command(2, 0)["action"], "stopBeats");
+        // Eleven minutes in, it starts from the bar that is playing.
+        let late = sequence.command(1, 1000 + 660_500);
+        assert_eq!(late["startAt"], 1000 + 660_000);
+        assert_eq!(late["beats"][1], 250);
+        // A new tempo keeps the place: half way through the bar stays half way.
+        let faster = sequence.retimed(240.0, 1000 + 1000);
+        assert_eq!((faster.bpm, 2000 - faster.start_at), (240.0, 500));
     }
 }

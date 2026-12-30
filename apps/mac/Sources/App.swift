@@ -11,7 +11,7 @@ struct ScreenDisplayApp: App {
         }
         Window("Show Control", id: ShowControl.id) {
             ShowControl(model: delegate.model)
-                .frame(minWidth: 900, minHeight: 560)
+                .frame(minWidth: 900, minHeight: 760)
         }
         // Tall enough to show the sequencer without scrolling.
         .defaultSize(width: 1100, height: 900)

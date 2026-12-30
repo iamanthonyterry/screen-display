@@ -18,6 +18,7 @@ final class EngineModel {
     var steps: [UInt16] = [0x1111, 0x4444, 0x5555, 0x8080] { didSet { if sequenceStart != nil { playSequence() } } }
     /// When the sequence's first step lands on the phones; nil while it is stopped.
     private(set) var sequenceStart: Date?
+    @ObservationIgnored private var ticks = 0
     @ObservationIgnored let phoneVideo = PhoneVideo()
     /// The scene that was on air before a phone took over.
     private(set) var sceneBeforePhone = ""
@@ -96,6 +97,9 @@ final class EngineModel {
                 if remote != self.remote { self.remote = remote }
                 let beam = engine.beamStatus()
                 if beam != self.beam { self.beam = beam }
+                // Phones are sent two minutes of the sequence, so send it again as it goes.
+                self.ticks += 1
+                if self.sequenceStart != nil, self.ticks % 30 == 0 { self.playSequence() }
                 self.phoneVideo.keep(Set(beam.phones.filter(\.video).map(\.id)))
                 // A closed window doesn't always say so, so look.
                 engine.beamPreview(on: NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue.hasPrefix(ShowControl.id) == true })
@@ -224,9 +228,9 @@ final class EngineModel {
     }
 
     func playSequence() {
-        // The engine gives phones three seconds to get ready.
-        if sequenceStart == nil { sequenceStart = Date().addingTimeInterval(3) }
-        engine?.beamSequence(bpm: bpm, rows: steps)
+        // The engine says where the first step falls, so the grid's playhead matches the phones.
+        let start = engine?.beamSequence(bpm: bpm, rows: steps) ?? 0
+        sequenceStart = start == 0 ? nil : Date(timeIntervalSince1970: Double(start) / 1000)
     }
 
     func beamFlash() { engine?.beamFlash() }

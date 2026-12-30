@@ -311,8 +311,11 @@ impl Engine {
         self.beam.with(|s| _ = s.start_show(bpm, seconds, flashes));
     }
 
-    pub fn beam_sequence(&self, bpm: f64, rows: &[u16]) {
-        self.beam.with(|s| s.play_sequence(bpm, rows));
+    /// When the sequence's first step is, in Unix milliseconds; 0 while phones can't join.
+    pub fn beam_sequence(&self, bpm: f64, rows: &[u16]) -> u64 {
+        let mut start = 0;
+        self.beam.with(|s| start = s.play_sequence(bpm, rows));
+        start
     }
 
     pub fn beam_stop(&self) {
