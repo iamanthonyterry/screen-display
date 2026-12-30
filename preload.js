@@ -5,6 +5,14 @@ contextBridge.exposeInMainWorld('updater', {
   check: () => ipcRenderer.invoke('updater:check'),
   install: () => ipcRenderer.invoke('updater:install'),
   onStatus: cb => ipcRenderer.on('updater:status', (_e, s) => cb(s)),
+  notice: () => ipcRenderer.invoke('updater:notice'),
+  openNotice: () => ipcRenderer.invoke('updater:open-notice'),
+  onNotice: cb => ipcRenderer.on('updater:notice', (_e, n) => cb(n)),
+});
+
+// Canvas window: copy its settings into the export 2.0 imports (settings-export.js)
+contextBridge.exposeInMainWorld('settingsExport', {
+  canvas: raw => ipcRenderer.send('settings:canvas', raw),
 });
 
 contextBridge.exposeInMainWorld('remote', {

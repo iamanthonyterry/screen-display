@@ -1,6 +1,6 @@
 {
   "name": "screen-display",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Canvas drawing and Beam phone light show with shared NDI, Syphon and display outputs",
   "main": "main.js",
   "author": "Roses as Humans",
@@ -13,7 +13,7 @@
     "release:mac": "electron-builder --mac dmg zip --universal --publish always",
     "setup": "node scripts/setup.js",
     "test": "pnpm run test:units && pnpm run test:app && pnpm run test:beam",
-    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs test/control-protocol.test.cjs test/control-server.test.cjs",
+    "test:units": "node --test --test-timeout=30000 test/remote-server.test.cjs test/beam-server.test.cjs test/settings-export.test.cjs test/updater.test.cjs test/control-protocol.test.cjs test/control-server.test.cjs",
     "test:app": "electron test/app.electron.cjs",
     "test:beam": "electron beam/test/beam.test.cjs"
   },
@@ -34,6 +34,7 @@
       "output.html",
       "remote.html",
       "remote-server.js",
+      "settings-export.js",
       "control-server.js",
       "control-protocol.js",
       "syphon.js",

@@ -40,10 +40,29 @@ const ACTIONS = [
 
 // ---------- state ----------
 const $ = id => document.getElementById(id);
+// Every saved setting is also copied to the settings export that 2.0 imports (settings-export.js).
+// Notes pushed to the remote stay out of it.
+function exportCanvasSettings() {
+  if (!window.settingsExport) return;
+  const raw = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('sd.') || key.startsWith('sd.pushed')) continue;
+      try { raw[key.slice(3)] = JSON.parse(localStorage.getItem(key)); } catch { /* unreadable values stay out */ }
+    }
+  } catch { return; }
+  window.settingsExport.canvas(raw);
+}
+let exportQueued = false;
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sd.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('sd.' + k, JSON.stringify(v)); } catch {} },
+  set(k, v) {
+    try { localStorage.setItem('sd.' + k, JSON.stringify(v)); } catch {}
+    if (!exportQueued) { exportQueued = true; queueMicrotask(() => { exportQueued = false; exportCanvasSettings(); }); }
+  },
 };
+queueMicrotask(exportCanvasSettings);
 
 let penIndex = store.get('pen', 0);
 let sizeMul = store.get('size', 1);

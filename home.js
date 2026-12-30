@@ -184,6 +184,19 @@ $('beamSyphon').onchange = async e => {
     btn.textContent = ready ? 'Restart to update' : 'Check for updates';
   });
   btn.onclick = () => ready ? window.updater.install() : window.updater.check();
+
+  // "2.0 is available": shown only when turned on in the repo's update-notice.json
+  const showNotice = n => {
+    $('notice').hidden = !n;
+    if (!n) return;
+    $('noticeTitle').textContent = n.title;
+    $('noticeText').textContent = n.message;
+  };
+  if (window.updater.notice) {
+    window.updater.notice().then(showNotice);
+    window.updater.onNotice(showNotice);
+    $('noticeBtn').onclick = () => window.updater.openNotice();
+  }
 })();
 
 // ---------- Canopy control ----------

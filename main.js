@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, ipcMain, screen, dialog, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, session, ipcMain, screen, dialog, shell, powerSaveBlocker, net } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -14,6 +14,8 @@ const syphon = require('./syphon');
 const ndi = require('./ndi');
 const { checkLocalNetwork, SETTINGS_URL } = require('./beam/electron/local-network.cjs');
 const { setupUpdater } = require('./beam/electron/updater.cjs');
+const { NOTICE_URL } = require('./beam/electron/update-notice.cjs');
+const settingsExport = require('./settings-export');
 const { restartServer: restartBeamProcess } = require('./beam/electron/server-lifecycle.cjs');
 
 const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
@@ -92,7 +94,33 @@ function saveSettings() {
     fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
     fs.writeFileSync(settingsFile(), JSON.stringify({ ndiSize: ndiSizeKey, control: { ...controlSettings } }, null, 2));
   } catch { /* settings still work for this run */ }
+  exportSettings();
 }
+
+// ---------- settings export for 2.0 (settings-export.js) ----------
+let exportedCanvas = null;
+let exportTimer = null;
+function exportSettings() {
+  clearTimeout(exportTimer);
+  exportTimer = setTimeout(() => {
+    try {
+      const dir = app.getPath('userData');
+      if (exportedCanvas === null) exportedCanvas = settingsExport.readExport(dir)?.canvas || {};
+      settingsExport.writeExport(dir, settingsExport.buildExport({
+        appVersion: app.getVersion(),
+        launcher: { ndiSize: ndiSizeKey, control: { ...controlSettings } },
+        canvas: exportedCanvas,
+      }));
+    } catch { /* the export is a copy; the app's own settings are unaffected */ }
+  }, 500);
+}
+// Canvas sends its settings whenever they change, and once when it opens.
+ipcMain.on('settings:canvas', (e, raw) => {
+  if (!canvasWin || e.sender !== canvasWin.webContents || !raw || typeof raw !== 'object') return;
+  const previous = exportedCanvas ?? settingsExport.readExport(app.getPath('userData'))?.canvas ?? {};
+  exportedCanvas = settingsExport.cleanCanvas(raw, previous || {});
+  exportSettings();
+});
 
 // ---------- home window ----------
 function createHomeWindow() {
@@ -1105,14 +1133,24 @@ function sendStatus(s) {
   send(homeWin, 'updater:status', s);
   send(beamWin, 'updater:status', s);
 }
+function sendNotice(n) {
+  send(homeWin, 'updater:notice', n);
+}
+async function fetchNotice() {
+  const res = await net.fetch(NOTICE_URL, { cache: 'no-store' });
+  if (!res.ok) return null;
+  const text = await res.text();
+  return text.length <= 4000 ? JSON.parse(text) : null;
+}
 
 // ---------- app start ----------
 app.whenReady().then(() => {
   loadSettings();
+  exportSettings();
   if (!app.isPackaged && process.platform === 'darwin' && app.dock) app.dock.setIcon(APP_ICON);
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(ALLOWED.has(perm)));
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => ALLOWED.has(perm));
-  setupUpdater({ app, ipcMain, autoUpdater, sendStatus });
+  setupUpdater({ app, ipcMain, autoUpdater, sendStatus, sendNotice, fetchNotice, openExternal: url => shell.openExternal(url) });
   ipcMain.handle('beam:check-local-network', () =>
     checkLocalNetwork({ platform: process.platform, packaged: app.isPackaged }));
   ipcMain.handle('beam:open-local-network-settings', () => openLocalNetworkSettings());
