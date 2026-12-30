@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use sd_net::beam::{BeamConfig, BeamServer, Look, Phone};
+use sd_net::beam::{BeamConfig, BeamServer, CA_NAME, Look, Phone};
 use tokio::runtime::Runtime;
 
 /// 1.x's ports: the setup page sends phones to 8443.
@@ -24,6 +24,8 @@ pub struct Status {
 
 #[derive(Default)]
 struct Live {
+    /// The host asked for phones to be let in.
+    wanted: bool,
     server: Option<BeamServer>,
     ip: Option<Ipv4Addr>,
     error: String,
@@ -44,6 +46,10 @@ fn lan_ip() -> Option<Ipv4Addr> {
         std::net::IpAddr::V4(ip) if ip.is_private() => Some(ip),
         _ => None,
     })
+}
+
+fn has(ip: Ipv4Addr) -> bool {
+    if_addrs::get_if_addrs().unwrap_or_default().iter().any(|i| i.ip() == ip)
 }
 
 fn openssl(dir: &Path, args: &[&str]) -> Result<(), String> {
@@ -68,9 +74,10 @@ fn certificates(dir: &Path, ip: Ipv4Addr) -> Result<(String, String, String), St
     if !dir.join("ca.crt").exists() || !dir.join("ca.key").exists() {
         write(
             "ca.cnf",
-            "[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\nprompt=no\n[dn]\nCN=Screen Display Beam CA\n\
+            format!(
+                "[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\nprompt=no\n[dn]\nCN={CA_NAME}\n\
              [v3_ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
-                .into(),
+            ),
         )?;
         openssl(
             dir,
@@ -136,6 +143,10 @@ fn certificates(dir: &Path, ip: Ipv4Addr) -> Result<(String, String, String), St
         )?;
         write("server.ip", ip.to_string())?;
     }
+    #[cfg(unix)]
+    for key in ["ca.key", "server.key"] {
+        std::fs::set_permissions(dir.join(key), std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(io)?;
+    }
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(io);
     Ok((read("server.crt")?, read("server.key")?, read("ca.crt")?))
 }
@@ -157,6 +168,7 @@ impl Beam {
             self.runtime.block_on(server.stop());
         }
         live.ip = None;
+        live.wanted = on;
         live.error.clear();
         if !on {
             return String::new();
@@ -186,10 +198,15 @@ impl Beam {
         }
     }
 
-    /// True once this computer has moved to another network while phones can join.
+    /// True once the address phones use is gone and there is another to use. A second network
+    /// coming up is not a move: restarting would drop every phone. Also true when a restart
+    /// failed, so it is tried again.
     pub(crate) fn moved(&self) -> bool {
-        let ip = self.live().ip;
-        ip.is_some() && lan_ip().is_some_and(|now| Some(now) != ip)
+        let live = self.live();
+        match live.ip {
+            Some(ip) => live.wanted && !has(ip) && lan_ip().is_some(),
+            None => live.wanted && lan_ip().is_some(),
+        }
     }
 
     pub(crate) fn status(&self) -> Status {

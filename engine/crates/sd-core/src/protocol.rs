@@ -215,7 +215,7 @@ pub fn status(show: &Show, info: &AppInfo, clients: Value) -> Value {
         "canvas": canvas_status(show),
         // Outputs and Beam come to the engine later; until then they read as not available.
         "output": { "target": "", "label": "", "wanted": "", "note": "", "error": "", "ndiSize": "1080", "displays": [], "available": { "ndi": false, "syphon": false } },
-        "beam": { "available": false, "reason": "Beam is not in 2.0 yet", "open": false },
+        "beam": { "available": false, "reason": "Canopy can't control Beam in 2.0 yet", "open": false },
         "clients": clients,
     })
 }

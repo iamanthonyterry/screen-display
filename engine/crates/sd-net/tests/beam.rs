@@ -73,6 +73,15 @@ async fn phones_join_follow_the_show_and_keep_their_number() {
     server.set_look(Look { color: "plaid".into(), pattern: "rolling".into(), screen_only: true });
     assert_eq!(server.look(), Look { color: "white".into(), pattern: "rolling".into(), screen_only: true });
 
+    // A new color alone must not make phones redo their light mode.
+    let (s, seen) = &mut phones[0];
+    until(s, seen, r#""action":"lightMode","mode":"screen""#).await;
+    until(s, seen, r#""pattern":"rolling""#).await;
+    seen.clear();
+    server.set_look(Look { color: "red".into(), pattern: "rolling".into(), screen_only: true });
+    until(s, seen, r#""color":"red""#).await;
+    assert!(!seen.contains("lightMode") && !seen.contains(r#""action":"pattern""#));
+
     let before = server.phones()[4].clone();
     drop(phones.remove(4));
     online(&server, 29).await;

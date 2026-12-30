@@ -31,6 +31,8 @@ const STYLE: &str = include_str!("../../../../beam/public/style.css");
 
 pub const COLORS: [&str; 4] = ["white", "warm", "red", "blue"];
 pub const PATTERNS: [&str; 4] = ["all", "alternate", "rolling", "random"];
+/// The authority's name, as phones list it.
+pub const CA_NAME: &str = "Screen Display Beam CA";
 /// More than any room holds; past it a made-up id can't grow the list.
 const MAX_PHONES: usize = 1000;
 /// How long before the first beat, so every phone has it and has set its clock.
@@ -94,6 +96,9 @@ impl Room {
     fn seat(&mut self, id: &str) -> Option<&mut Seat> {
         if !self.seats.contains_key(id) {
             if self.seats.len() >= MAX_PHONES {
+                self.seats.retain(|_, s| s.phone.online);
+            }
+            if self.seats.len() >= MAX_PHONES {
                 return None;
             }
             self.next += 1;
@@ -137,6 +142,7 @@ fn lock(room: &Shared) -> MutexGuard<'_, Room> {
 #[derive(Clone)]
 struct App {
     room: Shared,
+    https_port: u16,
     stop: watch::Receiver<bool>,
 }
 
@@ -217,12 +223,17 @@ impl Accepted for Tls {
     type Conn = (tokio_rustls::server::TlsStream<TcpStream>, SocketAddr);
 }
 
+/// 1.x's page under this app's name, so the certificate a phone is told to trust is the one it got.
+fn renamed(page: &str) -> String {
+    page.replace("Lifepoint Beam Test CA", CA_NAME).replace("Lifepoint Beam", "Screen Display")
+}
+
 fn routes(app: App, secure: bool, ca: &str) -> Router {
-    fn file(kind: &'static str, body: &'static str) -> Response {
+    fn file(kind: &'static str, body: impl IntoResponse) -> Response {
         ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "no-store")], body).into_response()
     }
-    let page = move || async move { file("text/html; charset=utf-8", if secure { JOIN_PAGE } else { SETUP_PAGE }) };
-    let setup = || async { file("text/html; charset=utf-8", SETUP_PAGE) };
+    let page = move || async move { file("text/html; charset=utf-8", renamed(if secure { JOIN_PAGE } else { SETUP_PAGE })) };
+    let setup = || async { file("text/html; charset=utf-8", renamed(SETUP_PAGE)) };
     let ca = ca.to_string();
     Router::new()
         .route("/", get(page))
@@ -257,6 +268,7 @@ async fn info(State(app): State<App>) -> Json<Value> {
     let look = lock(&app.room).look.clone();
     Json(json!({
         "publicDomain": "",
+        "httpsPort": app.https_port,
         "mode": "show",
         "settings": {
             "lightMode": if look.screen_only { "screen" } else { "auto" },
@@ -341,7 +353,7 @@ impl BeamServer {
         let (http_port, addr) = (plain.local_addr()?.port(), secure.local_addr()?);
         let room = Shared::default();
         let (stop, stopped) = watch::channel(false);
-        let app = App { room: room.clone(), stop: stopped.clone() };
+        let app = App { room: room.clone(), https_port: addr.port(), stop: stopped.clone() };
         let (ready_tx, ready) = mpsc::channel(64);
         let mut tasks = JoinSet::new();
         tasks.spawn(handshakes(secure, tls, ready_tx));
@@ -384,8 +396,10 @@ impl BeamServer {
             look.pattern = PATTERNS[0].into();
         }
         let mut room = lock(&self.room);
-        room.look = look.clone();
-        for i in 0..3 {
+        let was = std::mem::replace(&mut room.look, look.clone());
+        // A repeated light mode makes the page set its camera up again, so send only what changed.
+        let changed = [was.screen_only != look.screen_only, was.pattern != look.pattern, was.color != look.color];
+        for (i, _) in changed.iter().enumerate().filter(|(_, c)| **c) {
             room.tell(|n| looks(&look, n)[i].clone());
         }
     }
