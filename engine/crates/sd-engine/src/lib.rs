@@ -277,11 +277,10 @@ enum Feed {
     Ndi(String),
 }
 
-/// The cameras and NDI sources on screen, by source id. A fade still draws the scene it is
-/// leaving, and a multiview tile draws a scene that isn't on air.
-fn wanted_cameras<'a>(show: &'a Show, watched: impl Iterator<Item = &'a String>) -> HashMap<String, Feed> {
-    let scenes = [Some(&show.program), show.take.as_ref().map(|t| &t.from)];
-    let used = scenes.into_iter().flatten().chain(watched).flat_map(|scene| show.sources_in(scene));
+/// The cameras and NDI sources any scene draws, by source id. All stay open, so that cutting or
+/// fading to a scene never waits for one to start.
+fn wanted_cameras(show: &Show) -> HashMap<String, Feed> {
+    let used = show.scenes.iter().flat_map(|scene| show.sources_in(&scene.id));
     used.filter_map(|id| match &show.source(id)?.kind {
         SourceKind::Camera { device } => Some((id.to_string(), Feed::Camera(Some(device.clone())))),
         SourceKind::TestPattern => Some((id.to_string(), Feed::Camera(None))),
@@ -468,7 +467,7 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
         }
 
         // A camera that failed is not retried until the show asks for something else.
-        let wanted = wanted_cameras(&show, watched.values());
+        let wanted = wanted_cameras(&show);
         cameras.retain(|id, camera| {
             let keep = wanted.get(id) == Some(&camera.from);
             if !keep {
@@ -497,7 +496,10 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
             }
         }
         videos.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, frames| {
-            let keep = show.source(id).is_some();
+            // A video that has left the screen is forgotten, so its last picture can't flash up
+            // when it next starts from the top.
+            let scenes = [Some(&show.program), show.take.as_ref().map(|t| &t.from)];
+            let keep = scenes.into_iter().flatten().any(|scene| show.sources_in(scene).contains(&id.as_str()));
             match frames.get() {
                 Some((number, frame)) if keep => c.set_live_frame(id, number, &frame),
                 _ => c.forget_live(id),

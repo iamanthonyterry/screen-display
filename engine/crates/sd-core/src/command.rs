@@ -450,6 +450,14 @@ impl Show {
                 if l.locked && locked != Some(false) && (rect.is_some() || name.is_some() || opacity.is_some() || content.is_some()) {
                     return Err(CommandError::Locked);
                 }
+                // Checked before anything changes, so a refused update leaves the layer as it was.
+                if let Some(v) = &content {
+                    // The background and the drawing have commands of their own.
+                    let fixed = matches!(l.kind, LayerKind::Ink | LayerKind::Background(_));
+                    if fixed || std::mem::discriminant(v) != std::mem::discriminant(&l.kind) {
+                        return Err(bad("content must be the layer's own type"));
+                    }
+                }
                 let before = l.clone();
                 if let Some(v) = locked {
                     l.locked = v;
@@ -467,11 +475,6 @@ impl Show {
                     l.visible = v;
                 }
                 if let Some(v) = content {
-                    // The background and the drawing have commands of their own.
-                    let fixed = matches!(l.kind, LayerKind::Ink | LayerKind::Background(_));
-                    if fixed || std::mem::discriminant(&v) != std::mem::discriminant(&l.kind) {
-                        return Err(bad("content must be the layer's own type"));
-                    }
                     l.kind = v;
                 }
                 Ok(changed_if(*l != before))

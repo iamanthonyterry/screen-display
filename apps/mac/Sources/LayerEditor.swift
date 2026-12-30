@@ -9,6 +9,7 @@ struct LayerEditor: View {
 
     var body: some View {
         VStack(alignment: .leading) {
+            Group {
             if layer.type == "text" {
                 HStack {
                     TextField("Words", text: $words, axis: .vertical).onSubmit { change("text", words) }
@@ -37,13 +38,17 @@ struct LayerEditor: View {
                         Button("Set", action: setMinutes).accessibilityLabel("Set the minutes of \(layer.name)")
                     }
                 }
+            }
+            }
+            .disabled(layer.locked)
+            // A locked timer still runs.
+            if layer.type == "timer" {
                 HStack {
                     Button(layer.since == nil ? "Start" : "Pause") { timer(layer.since == nil ? "start" : "pause") }
                     Button("Reset") { timer("reset") }
                 }
             }
         }
-        .disabled(layer.locked)
         .onAppear {
             words = layer.text ?? ""
             minutes = String(format: "%g", Double(layer.duration ?? 300) / 60)

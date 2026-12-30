@@ -80,6 +80,8 @@ final class EngineModel {
                 guard let self, let engine = self.engine else { return }
                 let remote = engine.remoteStatus()
                 if remote != self.remote { self.remote = remote }
+                let outputs = VideoPlayers.soundOutputs()
+                if outputs.map(\.id) != self.soundOutputs.map(\.id) { self.soundOutputs = outputs }
                 let error = engine.stats().error
                 if error != self.engineProblem { self.engineProblem = error }
             }
@@ -241,20 +243,38 @@ final class EngineModel {
         send(["c": "background.set", "mode": "blank", "color": hex])
     }
 
-    func useCamera(_ name: String) {
-        if show.sources.first(where: { $0.id == "cam" })?.device != name {
-            if show.sources.contains(where: { $0.id == "cam" }) {
-                send(["c": "source.remove", "id": "cam"])
-            }
-            send(["c": "source.add", "source": ["id": "cam", "name": "Camera", "kind": "camera", "device": name]])
-        }
-        send(["c": "background.set", "mode": "camera", "source": "cam", "fit": show.background?.fit ?? "cover"])
+    /// The show's source for a camera, adding one if there is none. Each camera has its own, so
+    /// choosing one for a scene leaves the others' as they were.
+    private func cameraSource(_ name: String) -> String? {
+        if let have = show.sources.first(where: { $0.device.map(camera) == name }) { return have.id }
+        makeRoomForSource()
+        let id = "c" + String(UUID().uuidString.prefix(8))
+        send(["c": "source.add", "source": ["id": id, "name": name, "kind": "camera", "device": name]])
+        return problem.isEmpty ? id : nil
     }
 
-    /// The camera the show names; an imported 1.x show says "0", meaning the first one.
+    /// A show holds 16 sources, so those no scene uses any more make room.
+    private func makeRoomForSource() {
+        let used = Set(show.scenes.flatMap(\.layers).compactMap(\.source))
+        for old in show.sources where !used.contains(old.id) {
+            send(["c": "source.remove", "id": old.id])
+        }
+    }
+
+    /// The camera a source's device means; an imported 1.x show says "0", meaning the first one.
+    private func camera(_ device: String) -> String {
+        cameras.contains(device) ? device : cameras.first ?? device
+    }
+
+    func useCamera(_ name: String) {
+        guard let id = cameraSource(name) else { return }
+        send(["c": "background.set", "mode": "camera", "source": id, "fit": show.background?.fit ?? "cover"])
+    }
+
+    /// The camera the background shows, or would.
     var cameraName: String {
-        let device = show.sources.first { $0.id == "cam" }?.device ?? ""
-        return cameras.contains(device) ? device : cameras.first ?? ""
+        let device = show.sources.first { $0.id == show.background?.source }?.device ?? ""
+        return camera(device)
     }
 
     // MARK: Pictures
@@ -277,7 +297,7 @@ final class EngineModel {
     }
 
     /// Copies a chosen video into the settings folder and makes a source of it. Returns its id.
-    private func importVideo() -> (id: String, name: String)? {
+    private func importVideo() async -> (id: String, name: String)? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType(filenameExtension: "m4v") ?? .mpeg4Movie]
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
@@ -285,30 +305,35 @@ final class EngineModel {
         let file = "\(id).\(url.pathExtension.lowercased())"
         let media = folder.appending(path: "media")
         do {
-            try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: url, to: media.appending(path: file))
+            // Off the main thread, which is also handing over the pictures of any video on air.
+            try await Task.detached {
+                try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: url, to: media.appending(path: file))
+            }.value
         } catch {
             problem = error.localizedDescription
             return nil
         }
-        // A show holds 16 sources, so videos no scene uses any more make room.
-        let used = Set(show.scenes.flatMap(\.layers).compactMap(\.source))
-        for old in show.sources where old.file != nil && !used.contains(old.id) {
-            send(["c": "source.remove", "id": old.id])
-        }
+        makeRoomForSource()
         let name = url.deletingPathExtension().lastPathComponent
         send(["c": "source.add", "source": ["id": id, "name": name, "kind": "video", "file": file]])
         return problem.isEmpty ? (id, name) : nil
     }
 
     func chooseVideoBackground() {
-        guard let video = importVideo() else { return }
-        send(["c": "background.set", "mode": "live", "source": video.id, "fit": "cover"])
+        let scene = show.program
+        Task {
+            guard let video = await importVideo() else { return }
+            // The scene it was chosen for, even if another is on screen by now.
+            send(["c": "background.set", "mode": "live", "source": video.id, "fit": "cover", "scene": scene])
+        }
     }
 
     func addVideoLayer() {
-        guard let video = importVideo() else { return }
-        add(["id": video.id, "name": video.name, "type": "live", "source": video.id, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
+        Task {
+            guard let video = await importVideo() else { return }
+            add(["id": video.id, "name": video.name, "type": "live", "source": video.id, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
+        }
     }
 
     func findNdi() {
@@ -316,7 +341,12 @@ final class EngineModel {
         lookingForNdi = true
         Task {
             let found = await Task.detached { engine.ndiSources() }.value
-            ndiSources = found
+            // Not the app's own feeds: showing Program inside itself would loop on air.
+            let base = (options?.ndiName).flatMap { $0.isEmpty ? nil : $0 } ?? "Screen Display"
+            let host = ProcessInfo.processInfo.hostName.lowercased()
+            ndiSources = found.filter { name in
+                !(name.lowercased().hasPrefix(host) && ["Program", "Clean"].contains { name.hasSuffix("(\(base) \($0))") })
+            }
             lookingForNdi = false
         }
     }
@@ -324,6 +354,7 @@ final class EngineModel {
     /// The show's source for an NDI name, adding one if there is none.
     private func ndiSource(_ name: String) -> String? {
         if let have = show.sources.first(where: { $0.source == name }) { return have.id }
+        makeRoomForSource()
         let id = "n" + String(UUID().uuidString.prefix(8))
         send(["c": "source.add", "source": ["id": id, "name": name, "kind": "ndi", "source": name]])
         return problem.isEmpty ? id : nil
@@ -357,17 +388,10 @@ final class EngineModel {
         send(["c": "layer.update", "id": id, "rect": ["x": box.minX, "y": box.minY, "w": box.width, "h": box.height]], reread: done)
     }
 
-    /// The camera in a small box over everything but the drawing.
-    func addCameraBox() {
-        let name = cameraName
-        guard !name.isEmpty else {
-            problem = "No camera was found."
-            return
-        }
-        if !show.sources.contains(where: { $0.id == "cam" }) {
-            send(["c": "source.add", "source": ["id": "cam", "name": "Camera", "kind": "camera", "device": name]])
-        }
-        add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": "Camera box", "type": "live", "source": "cam", "fit": "cover",
+    /// A camera in a small box over everything but the drawing.
+    func addCameraBox(_ name: String) {
+        guard let source = cameraSource(name) else { return }
+        add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": name, "type": "live", "source": source, "fit": "cover",
              "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
     }
 

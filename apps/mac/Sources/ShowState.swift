@@ -55,7 +55,7 @@ struct ShowState: Decodable {
     /// The video files among the sources the scene on screen draws, as source id to file.
     var playing: [String: String] {
         var files: [String: String] = [:]
-        for layer in layers {
+        for layer in layers where layer.visible {
             if let source = sources.first(where: { $0.id == layer.source }), let file = source.file { files[source.id] = file }
         }
         return files

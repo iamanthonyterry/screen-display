@@ -228,7 +228,10 @@ struct Inspector: View {
                 }
             }
             Button("Add picture…", systemImage: "plus") { model.addPictureLayer() }
-            Button("Add camera box", systemImage: "video") { model.addCameraBox() }
+            Menu("Add camera box", systemImage: "video") {
+                ForEach(model.cameras, id: \.self) { name in Button(name) { model.addCameraBox(name) } }
+            }
+            .disabled(model.cameras.isEmpty)
             Button("Add video…", systemImage: "film") { model.addVideoLayer() }
             HStack {
                 Button("Add text") { model.addWords("text") }
