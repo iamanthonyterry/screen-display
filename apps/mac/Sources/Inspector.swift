@@ -4,6 +4,7 @@ import SwiftUI
 struct Inspector: View {
     let model: EngineModel
     @State private var showNotes = false
+    @State private var editing: String?
     @State private var showPage = false
     @State private var newPin = ""
     @State private var ndiName = ""
@@ -147,9 +148,21 @@ struct Inspector: View {
                            in: 0...1) { Text("\(layer.name) opacity") }
                         .labelsHidden()
                         .disabled(layer.locked)
+                    if ["text", "clock", "timer"].contains(layer.type) {
+                        // A button, since a DisclosureGroup ignores VoiceOver's press here.
+                        Button(editing == layer.id ? "Done with \(layer.name)" : "Edit \(layer.name)") {
+                            editing = editing == layer.id ? nil : layer.id
+                        }
+                        if editing == layer.id { LayerEditor(model: model, layer: layer).id(layer.id) }
+                    }
                 }
             }
             Button("Add picture…", systemImage: "plus") { model.addPictureLayer() }
+            HStack {
+                Button("Add text") { model.addWords("text") }
+                Button("Add clock") { model.addWords("clock") }
+                Button("Add timer") { model.addWords("timer") }
+            }
         }
     }
 

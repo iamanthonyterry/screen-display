@@ -264,8 +264,28 @@ final class EngineModel {
         guard let picture = importPicture() else { return }
         let id = "p" + UUID().uuidString.prefix(8)
         // Placed in the middle at half size; "contain" keeps its shape inside that box.
-        send(["c": "layer.add", "layer": ["id": id, "name": picture.name, "type": "image", "file": picture.file,
-                                          "rect": ["x": 480, "y": 270, "w": 960, "h": 540]]])
+        add(["id": id, "name": picture.name, "type": "image", "file": picture.file, "rect": ["x": 480, "y": 270, "w": 960, "h": 540]])
+    }
+
+    /// A new layer goes just under the drawing, which stays on top.
+    private func add(_ layer: [String: Any]) {
+        let under = show.layers.firstIndex { $0.type == "ink" }
+        send(["c": "layer.add", "layer": layer])
+        if let under, let id = layer["id"], problem.isEmpty { send(["c": "layer.move", "id": id, "index": under]) }
+    }
+
+    func addWords(_ type: String) {
+        let id = type.prefix(1) + UUID().uuidString.prefix(8)
+        let box: (Int, Int, Int, Int), size: Int
+        switch type {
+        case "clock": (box, size) = ((1360, 40, 520, 160), 96)
+        case "timer": (box, size) = ((560, 380, 800, 320), 220)
+        default: (box, size) = ((160, 780, 1600, 200), 96)
+        }
+        var layer: [String: Any] = ["id": String(id), "name": type.capitalized, "type": type, "size": size,
+                                    "rect": ["x": box.0, "y": box.1, "w": box.2, "h": box.3]]
+        if type == "text" { layer["text"] = "Welcome" }
+        add(layer)
     }
 
     // MARK: Full screen

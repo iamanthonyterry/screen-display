@@ -15,6 +15,22 @@ struct ShowState: Decodable {
         var opacity: Double
         var visible: Bool
         var locked: Bool
+        var text: String?
+        var size: Double?
+        var fill: String?
+        var seconds: Bool?
+        var hour24: Bool?
+        var down: Bool?
+        var duration: Int?
+        var since: UInt64?
+        var held: UInt64?
+
+        /// What a text, clock or timer layer shows, as `layer.update` takes it.
+        var content: [String: Any] {
+            let all: [String: Any?] = ["type": type, "text": text, "color": color, "size": size, "fill": fill, "seconds": seconds,
+                                       "hour24": hour24, "down": down, "duration": duration, "since": since, "held": held]
+            return all.compactMapValues { $0 }
+        }
     }
     struct Scene: Decodable { var id: String; var layers: [Layer] }
     struct Source: Decodable { var id: String; var device: String? }

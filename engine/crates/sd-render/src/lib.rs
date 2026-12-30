@@ -7,6 +7,7 @@
 pub mod fit;
 pub mod ink_mesh;
 mod output;
+mod words;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -93,7 +94,7 @@ struct Tex {
 }
 
 /// Which picture a quad draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Src<'a> {
     White,
     Image(&'a str),
@@ -101,6 +102,7 @@ enum Src<'a> {
     Join,
     Ink,
     Fade,
+    Words(&'a sd_core::Layer),
 }
 
 struct QuadDraw<'a> {
@@ -136,6 +138,9 @@ pub struct Compositor {
     nearest: wgpu::Sampler,
     white: Tex,
     images: HashMap<String, Tex>,
+    words: words::Words,
+    /// When the frame being drawn was started, so its clocks and timers agree.
+    now: chrono::DateTime<chrono::Local>,
     live: HashMap<String, LiveTex>,
     join: Option<(String, Tex)>,
     ink: Tex,
@@ -402,6 +407,8 @@ impl Compositor {
             nearest,
             white,
             images: HashMap::new(),
+            words: words::Words::new(),
+            now: chrono::Local::now(),
             live: HashMap::new(),
             join: None,
             ink,
@@ -450,6 +457,7 @@ impl Compositor {
             Src::Join => self.join.as_ref().map(|(_, t)| t),
             Src::Ink => Some(&self.ink),
             Src::Fade => Some(&self.fade),
+            Src::Words(l) => self.images.get(&words::Look::of(l, self.now)?.key()),
         }
     }
 
@@ -472,6 +480,24 @@ impl Compositor {
         self.upload(&t, &px);
         self.images.insert(name.to_string(), t);
         true
+    }
+
+    /// Makes a picture of every text, clock and timer layer as it reads now. They are kept by
+    /// what they show, and dropped once no layer shows it.
+    fn prepare_words(&mut self, show: &Show) {
+        self.now = chrono::Local::now();
+        let mut used = std::collections::HashSet::new();
+        for l in show.scenes.iter().flat_map(|s| &s.layers).filter(|l| l.visible) {
+            let Some(look) = words::Look::of(l, self.now) else { continue };
+            let key = look.key();
+            if !self.images.contains_key(&key) {
+                let picture = self.words.draw(&look);
+                self.load_image(&key, &picture);
+            }
+            used.insert(key);
+        }
+        // A colon can't be in a picture file's name, so these never clash with real pictures.
+        self.images.retain(|name, _| !name.starts_with("text:") || used.contains(name));
     }
 
     pub fn forget_image(&mut self, name: &str) {
@@ -559,6 +585,7 @@ impl Compositor {
         if !clean {
             self.encode_ink(show, enc);
         }
+        self.prepare_words(show);
         let fade = show.take.as_ref().and_then(|t| Some((show.scene(&t.from)?, show.scene(&t.to)?, t.progress())));
         // (target, clear first, quads)
         let mut passes: Vec<(&wgpu::TextureView, bool, Vec<QuadDraw>)> = Vec::new();
@@ -637,6 +664,9 @@ impl Compositor {
                     picture(Src::Live(source), *f, *crop)
                 }
                 LayerKind::BeamJoin { .. } => picture(Src::Join, Fit::Contain, Crop::Center),
+                LayerKind::Text { .. } | LayerKind::Clock { .. } | LayerKind::Timer { .. } => {
+                    Some(QuadDraw { src: Src::Words(l), inst: QuadInstance::new(to_clip(l.rect), [0.0, 0.0, 1.0, 1.0], tint) })
+                }
                 LayerKind::Ink if clean || show.ink.hidden => None,
                 // The ink surface covers the whole frame; the layer's box is the drawing area,
                 // so only that part of the surface shows.

@@ -97,11 +97,77 @@ pub enum LayerKind {
         #[serde(default)]
         crop: Crop,
     },
+    /// Words on the canvas: a title, or with `fill` a lower third.
+    Text {
+        text: String,
+        #[serde(default = "white")]
+        color: Rgba,
+        /// Letter height in frame pixels.
+        #[serde(default = "text_size")]
+        size: f32,
+        /// A box of this color behind the words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<Rgba>,
+    },
+    /// The time of day on this computer.
+    Clock {
+        #[serde(default = "white")]
+        color: Rgba,
+        #[serde(default = "text_size")]
+        size: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<Rgba>,
+        #[serde(default)]
+        seconds: bool,
+        #[serde(default)]
+        hour24: bool,
+    },
+    /// A countdown, or with `down` off a count up. Times are milliseconds; `since` is when it was
+    /// last started (Unix time), absent while it is stopped.
+    Timer {
+        #[serde(default = "white")]
+        color: Rgba,
+        #[serde(default = "text_size")]
+        size: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<Rgba>,
+        #[serde(default = "yes")]
+        down: bool,
+        /// Where a countdown starts, in seconds.
+        #[serde(default = "five_minutes")]
+        duration: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<u64>,
+        /// Time counted before the last start.
+        #[serde(default)]
+        held: u64,
+    },
     /// Beam's join code: a QR code for the join address, with a caption.
     BeamJoin {
         #[serde(default = "join_caption")]
         caption: String,
     },
+}
+
+fn white() -> Rgba {
+    Rgba::WHITE
+}
+fn text_size() -> f32 {
+    96.0
+}
+fn five_minutes() -> u32 {
+    300
+}
+
+pub const MAX_TEXT: usize = 2000;
+
+/// What a timer shows at `now` (Unix milliseconds): a countdown rounds up, so it reads 0:00
+/// only once the time is out.
+pub fn timer_words(down: bool, duration: u32, since: Option<u64>, held: u64, now: u64) -> String {
+    let counted = held.saturating_add(since.map_or(0, |s| now.saturating_sub(s)));
+    let seconds = if down { (u64::from(duration) * 1000).saturating_sub(counted).div_ceil(1000) } else { counted / 1000 };
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
 fn join_caption() -> String {
@@ -137,5 +203,20 @@ impl Layer {
 
     pub fn is_ink(&self) -> bool {
         matches!(self.kind, LayerKind::Ink)
+    }
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::timer_words;
+
+    #[test]
+    fn counts_down_and_up_from_the_time_it_was_started() {
+        assert_eq!(timer_words(true, 300, None, 0, 0), "5:00");
+        // Rounds up: it reads 0:00 only when the time is out.
+        assert_eq!(timer_words(true, 300, Some(1_000), 0, 1_001), "5:00");
+        assert_eq!(timer_words(true, 300, Some(1_000), 60_000, 61_000), "3:00");
+        assert_eq!(timer_words(true, 300, Some(0), 0, 900_000), "0:00");
+        assert_eq!(timer_words(false, 0, Some(0), 0, 3_725_500), "1:02:05");
     }
 }

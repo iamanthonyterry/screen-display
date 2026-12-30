@@ -123,6 +123,16 @@ pub enum Command {
         visible: Option<bool>,
         #[serde(default)]
         locked: Option<bool>,
+        /// New words, colors and the like; the layer keeps its type.
+        #[serde(default)]
+        content: Option<LayerKind>,
+    },
+    #[serde(rename = "timer.set")]
+    TimerSet {
+        id: String,
+        action: TimerAction,
+        #[serde(default)]
+        scene: Option<String>,
     },
     #[serde(rename = "layer.remove")]
     LayerRemove {
@@ -163,6 +173,18 @@ fn full() -> f32 {
 }
 fn fade_ms() -> u32 {
     500
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimerAction {
+    Start,
+    Pause,
+    Reset,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// What a command did. `Already` is protocol 1's `already: true`: nothing needed to change.
@@ -380,19 +402,7 @@ impl Show {
             }
 
             LayerAdd { layer, scene } => {
-                if let LayerKind::Image { file, .. } | LayerKind::Background(Background::Image { file, .. }) = &layer.kind
-                    && !valid_file(file)
-                {
-                    return Err(bad("file must be a picture name in the settings folder"));
-                }
-                if !valid_id(&layer.id) {
-                    return Err(bad("layer id must be 1 to 16 letters or digits"));
-                }
-                if let LayerKind::Live { source, .. } | LayerKind::Background(Background::Live { source, .. }) = &layer.kind
-                    && self.source(source).is_none()
-                {
-                    return Err(CommandError::NotFound("source"));
-                }
+                self.check_layer(&layer)?;
                 let target = scene.unwrap_or_else(|| self.edit_target().to_string());
                 let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
                 if scene.layers.len() >= MAX_LAYERS {
@@ -407,12 +417,15 @@ impl Show {
                 scene.layers.push(layer);
                 Ok(Changed)
             }
-            LayerUpdate { id, scene, name, rect, opacity, visible, locked } => {
+            LayerUpdate { id, scene, name, rect, opacity, visible, locked, content } => {
+                if let Some(kind) = &content {
+                    self.check_kind(kind)?;
+                }
                 let target = scene.unwrap_or_else(|| self.edit_target().to_string());
                 let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
                 let l = scene.layers.iter_mut().find(|l| l.id == id).ok_or(CommandError::NotFound("layer"))?;
                 // A locked layer can still be unlocked, shown and hidden; it can't be moved or renamed.
-                if l.locked && locked != Some(false) && (rect.is_some() || name.is_some() || opacity.is_some()) {
+                if l.locked && locked != Some(false) && (rect.is_some() || name.is_some() || opacity.is_some() || content.is_some()) {
                     return Err(CommandError::Locked);
                 }
                 let before = l.clone();
@@ -431,7 +444,32 @@ impl Show {
                 if let Some(v) = visible {
                     l.visible = v;
                 }
+                if let Some(v) = content {
+                    // The background and the drawing have commands of their own.
+                    let fixed = matches!(l.kind, LayerKind::Ink | LayerKind::Background(_));
+                    if fixed || std::mem::discriminant(&v) != std::mem::discriminant(&l.kind) {
+                        return Err(bad("content must be the layer's own type"));
+                    }
+                    l.kind = v;
+                }
                 Ok(changed_if(*l != before))
+            }
+            TimerSet { id, action, scene } => {
+                let target = scene.unwrap_or_else(|| self.edit_target().to_string());
+                let scene = self.scene_mut(&target).ok_or(CommandError::NotFound("scene"))?;
+                let l = scene.layers.iter_mut().find(|l| l.id == id).ok_or(CommandError::NotFound("layer"))?;
+                let LayerKind::Timer { since, held, .. } = &mut l.kind else { return Err(bad("that layer isn't a timer")) };
+                let before = (*since, *held);
+                match action {
+                    TimerAction::Start => _ = since.get_or_insert_with(now_ms),
+                    TimerAction::Pause => {
+                        if let Some(s) = since.take() {
+                            *held = held.saturating_add(now_ms().saturating_sub(s));
+                        }
+                    }
+                    TimerAction::Reset => (*since, *held) = (None, 0),
+                }
+                Ok(changed_if(before != (*since, *held)))
             }
             LayerRemove { id, scene } => {
                 let target = scene.unwrap_or_else(|| self.edit_target().to_string());
@@ -469,6 +507,17 @@ impl Show {
                 if scene.layers.len() > MAX_LAYERS {
                     return Err(CommandError::TooMany("layers"));
                 }
+                let mut scene = scene;
+                for (i, layer) in scene.layers.iter().enumerate() {
+                    self.check_layer(layer)?;
+                    if scene.layers[..i].iter().any(|l| l.id == layer.id) {
+                        return Err(bad("layer ids must differ"));
+                    }
+                }
+                for layer in &mut scene.layers {
+                    layer.rect = layer.rect.clamped();
+                    layer.opacity = layer.opacity.clamp(0.0, 1.0);
+                }
                 self.scenes.push(scene);
                 Ok(Changed)
             }
@@ -502,6 +551,31 @@ impl Show {
                 self.live = on;
                 Ok(changed_if(changed))
             }
+        }
+    }
+
+    fn check_layer(&self, layer: &Layer) -> Result<(), CommandError> {
+        if !valid_id(&layer.id) {
+            return Err(bad("layer id must be 1 to 16 letters or digits"));
+        }
+        self.check_kind(&layer.kind)
+    }
+
+    fn check_kind(&self, kind: &LayerKind) -> Result<(), CommandError> {
+        let size_ok = |s: &f32| (8.0..=400.0).contains(s);
+        match kind {
+            LayerKind::Image { file, .. } | LayerKind::Background(Background::Image { file, .. }) if !valid_file(file) => {
+                Err(bad("file must be a picture name in the settings folder"))
+            }
+            LayerKind::Live { source, .. } | LayerKind::Background(Background::Live { source, .. }) if self.source(source).is_none() => {
+                Err(CommandError::NotFound("source"))
+            }
+            LayerKind::Text { size, .. } | LayerKind::Clock { size, .. } | LayerKind::Timer { size, .. } if !size_ok(size) => {
+                Err(bad("size must be 8 to 400"))
+            }
+            LayerKind::Text { text, .. } if text.len() > crate::layer::MAX_TEXT => Err(bad("that is too much text")),
+            LayerKind::Timer { duration, .. } if *duration > 86_400 => Err(bad("a timer can be a day at most")),
+            _ => Ok(()),
         }
     }
 
@@ -581,4 +655,28 @@ fn valid_file(f: &str) -> bool {
     (1..=32).contains(&stem.len())
         && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         && ["png", "jpg", "jpeg"].contains(&ext.to_ascii_lowercase().as_str())
+}
+
+#[cfg(test)]
+mod layer_content_tests {
+    use crate::{Command, Show};
+
+    fn run(show: &mut Show, json: &str) -> bool {
+        show.apply(serde_json::from_str::<Command>(json).unwrap()).is_ok()
+    }
+
+    #[test]
+    fn words_and_timers_are_checked_on_the_way_in() {
+        let mut show = Show::default();
+        assert!(run(
+            &mut show,
+            r#"{"c":"layer.add","layer":{"id":"t1","name":"Timer","type":"timer","rect":{"x":0,"y":0,"w":800,"h":300}}}"#
+        ));
+        assert!(run(&mut show, r#"{"c":"timer.set","id":"t1","action":"start"}"#));
+        assert!(!run(&mut show, r#"{"c":"layer.update","id":"t1","content":{"type":"text","text":"a"}}"#));
+        assert!(!run(&mut show, r#"{"c":"layer.update","id":"t1","content":{"type":"timer","size":9000}}"#));
+        // A whole scene gets the same checks as one layer: a picture can't name a path.
+        let scene = r#"{"c":"scene.add","scene":{"id":"s2","name":"Two","layers":[{"id":"a","name":"a","type":"image","file":"../x.png","rect":{"x":0,"y":0,"w":9,"h":9}}]}}"#;
+        assert!(!run(&mut show, scene));
+    }
 }
