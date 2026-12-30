@@ -23,7 +23,9 @@ fn certificate() -> (String, String) {
 
 async fn server() -> BeamServer {
     let (cert, key) = certificate();
-    BeamServer::start(BeamConfig { http_port: 0, https_port: 0, ca: cert.clone(), cert, key }).await.unwrap()
+    BeamServer::start(BeamConfig { ip: std::net::Ipv4Addr::LOCALHOST, http_port: 0, https_port: 0, ca: cert.clone(), cert, key })
+        .await
+        .unwrap()
 }
 
 /// Reads from `stream` until what has arrived holds `want`.
@@ -97,7 +99,112 @@ async fn phones_join_follow_the_show_and_keep_their_number() {
 async fn a_port_in_use_is_refused() {
     let first = server().await;
     let (cert, key) = certificate();
-    let again = BeamServer::start(BeamConfig { http_port: first.http_port, https_port: 0, ca: cert.clone(), cert, key }).await;
+    let again = BeamServer::start(BeamConfig {
+        ip: std::net::Ipv4Addr::LOCALHOST,
+        http_port: first.http_port,
+        https_port: 0,
+        ca: cert.clone(),
+        cert,
+        key,
+    })
+    .await;
     assert_eq!(again.err().unwrap().kind(), std::io::ErrorKind::AddrInUse);
     first.stop().await;
+}
+
+async fn post(port: u16, path: &str, body: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    s.write_all((head + body).as_bytes()).await.unwrap();
+    let mut seen = String::new();
+    until(&mut s, &mut seen, "}").await;
+    seen
+}
+
+#[tokio::test]
+async fn an_asked_phone_sends_its_camera() {
+    use str0m::media::{Direction, MediaKind, MediaTime};
+    use str0m::net::{Protocol, Receive};
+    use str0m::{Candidate, Event, Input, Output, RtcConfig};
+
+    let server = server().await;
+    let (mut events, mut seen) = open(server.http_port, "cam").await;
+    online(&server, 1).await;
+
+    let now = std::time::Instant::now();
+    let mut phone = RtcConfig::new()
+        .clear_codecs()
+        .enable_h264(true)
+        .set_crypto_provider(std::sync::Arc::new(str0m::crypto::from_feature_flags()))
+        .build(now);
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = socket.local_addr().unwrap();
+    phone.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let mut change = phone.sdp_api();
+    let mid = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+    let (offer, pending) = change.apply().unwrap();
+    let body =
+        serde_json::json!({ "id": "cam", "kind": "offer", "offerId": "7", "sdp": { "type": "offer", "sdp": offer.to_sdp_string() } })
+            .to_string();
+
+    // Nobody asked yet, so nothing is answered.
+    assert!(post(server.http_port, "/api/signal", &body).await.contains(r#"{"ok":false}"#));
+    server.want_video(&["cam".into()]);
+    until(&mut events, &mut seen, r#""action":"video","on":true"#).await;
+    assert!(post(server.http_port, "/api/signal", &body).await.contains(r#"{"ok":true}"#));
+    until(&mut events, &mut seen, r#""offerId":"7""#).await;
+    until(&mut events, &mut seen, "\"type\":\"answer\"}").await;
+    let data = seen.split("event: answer\ndata: ").nth(1).unwrap().split('\n').next().unwrap();
+    let answer: serde_json::Value = serde_json::from_str(data).unwrap();
+    let answer = str0m::change::SdpAnswer::from_sdp_string(answer["sdp"]["sdp"].as_str().unwrap()).unwrap();
+    phone.sdp_api().accept_answer(pending, answer).unwrap();
+
+    // Parameter sets and a whole picture, as a camera sends them.
+    let picture: &[u8] =
+        &[0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0x8c, 0x8d, 0x40, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0, 0x10];
+    let mut buf = vec![0; 2000];
+    let (mut sent, start) = (0u64, std::time::Instant::now());
+    let got = loop {
+        assert!(start.elapsed() < Duration::from_secs(8), "no picture arrived");
+        let timeout = loop {
+            match phone.poll_output().unwrap() {
+                Output::Timeout(t) => break t,
+                Output::Transmit(t) => {
+                    let _ = socket.send_to(&t.contents, t.destination).await;
+                }
+                Output::Event(Event::Connected) => sent = 1,
+                Output::Event(_) => {}
+            }
+        };
+        if let Some(got) = server.take_video().into_iter().next() {
+            break got;
+        }
+        if sent > 0 {
+            let writer = phone.writer(mid).unwrap();
+            let pt = writer.payload_params().next().unwrap().pt();
+            writer.write(pt, std::time::Instant::now(), MediaTime::from_90khz(sent * 6000), picture).unwrap();
+            sent += 1;
+            while let Output::Transmit(t) = phone.poll_output().unwrap() {
+                let _ = socket.send_to(&t.contents, t.destination).await;
+            }
+        }
+        let wait = timeout.min(std::time::Instant::now() + Duration::from_millis(30));
+        tokio::select! {
+            r = socket.recv_from(&mut buf) => {
+                let (n, source) = r.unwrap();
+                let contents = buf[..n].try_into().unwrap();
+                phone.handle_input(Input::Receive(std::time::Instant::now(), Receive { proto: Protocol::Udp, source, destination: local, contents })).unwrap();
+            }
+            _ = tokio::time::sleep_until(wait.into()) => phone.handle_input(Input::Timeout(std::time::Instant::now())).unwrap(),
+        }
+    };
+    assert_eq!(got.id, "cam");
+    assert!(got.keyframe && got.data.starts_with(&[0, 0, 0, 1]));
+
+    // No longer wanted: told so, and nothing more is kept.
+    server.want_video(&[]);
+    until(&mut events, &mut seen, r#""action":"video","on":false"#).await;
 }

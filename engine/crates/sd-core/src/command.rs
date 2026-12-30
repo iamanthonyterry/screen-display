@@ -406,6 +406,7 @@ impl Show {
                 match &source.kind {
                     SourceKind::Camera { device } if !name_ok(device) => return Err(bad("give the camera's name")),
                     SourceKind::Ndi { source: n } if !name_ok(n) => return Err(bad("give the NDI source's name")),
+                    SourceKind::Phone { phone } if !name_ok(phone) => return Err(bad("give the phone's id")),
                     SourceKind::Video { file } if !plain_name(file, &["mp4", "mov", "m4v"]) => {
                         return Err(bad("file must be a video name in the settings folder"));
                     }

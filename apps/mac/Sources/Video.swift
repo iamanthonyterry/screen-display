@@ -63,17 +63,12 @@ final class VideoPlayers {
             let time = p.output.itemTime(forHostTime: CACurrentMediaTime())
             guard p.output.hasNewPixelBuffer(forItemTime: time), let buffer = p.output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
             else { continue }
-            CVPixelBufferLockBaseAddress(buffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-            guard let base = CVPixelBufferGetBaseAddress(buffer) else { continue }
-            let stride = CVPixelBufferGetBytesPerRow(buffer), height = CVPixelBufferGetHeight(buffer)
-            engine.videoFrame(source: id, width: UInt32(CVPixelBufferGetWidth(buffer)), height: UInt32(height), stride: UInt32(stride),
-                              data: Data(bytes: base, count: stride * height))
+            engine.videoFrame(source: id, buffer: buffer)
         }
     }
 
     /// The Mac's sound outputs, as (the id AVPlayer takes, name).
-    static func soundOutputs() -> [(id: String, name: String)] {
+    nonisolated static func soundOutputs() -> [(id: String, name: String)] {
         func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal)
             -> AudioObjectPropertyAddress {
             AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)

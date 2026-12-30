@@ -44,9 +44,19 @@ pub struct MidiStatus {
 
 #[derive(uniffi::Record)]
 pub struct BeamPhone {
+    pub id: String,
     pub number: u32,
     pub name: String,
     pub online: bool,
+    pub no_video: bool,
+}
+
+/// One H.264 picture from a phone, in Annex B form, for the source it belongs to.
+#[derive(uniffi::Record)]
+pub struct PhoneSample {
+    pub source: String,
+    pub keyframe: bool,
+    pub data: Vec<u8>,
 }
 
 #[derive(uniffi::Record)]
@@ -242,9 +252,22 @@ impl Engine {
 
     pub fn beam_status(&self) -> BeamStatus {
         let s = self.0.beam_status();
-        let phones = s.phones.into_iter().map(|p| BeamPhone { number: p.number, name: p.name, online: p.online }).collect();
+        let phones = s
+            .phones
+            .into_iter()
+            .map(|p| BeamPhone { id: p.id, number: p.number, name: p.name, online: p.online, no_video: p.no_video })
+            .collect();
         let look = BeamLook { color: s.look.color, pattern: s.look.pattern, screen_only: s.look.screen_only };
         BeamStatus { on: s.on, url: s.url, error: s.error, phones, look }
+    }
+
+    pub fn phone_video(&self) -> Vec<PhoneSample> {
+        let named = |(source, s): (String, sd_net::beam::Sample)| PhoneSample { source, keyframe: s.keyframe, data: s.data.to_vec() };
+        self.0.phone_video().into_iter().map(named).collect()
+    }
+
+    pub fn phone_keyframe(&self, source: String) {
+        self.0.phone_keyframe(&source)
     }
 
     pub fn beam_set_look(&self, look: BeamLook) {

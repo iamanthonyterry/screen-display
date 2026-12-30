@@ -45,6 +45,9 @@ pub enum SourceKind {
     Ndi { source: String },
     /// A video file kept in the settings folder. The app plays it and hands over its frames.
     Video { file: String },
+    /// A Beam phone's camera, by the id its page keeps. The app decodes and hands over its frames.
+    // shortcut: the id lasts as long as the phone's tab; a phone that closes it is added again.
+    Phone { phone: String },
     /// Moving bars and a frame counter, for testing without a camera.
     TestPattern,
 }

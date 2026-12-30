@@ -39,7 +39,7 @@ struct ShowState: Decodable {
         }
     }
     struct Scene: Decodable, Identifiable { var id: String; var name: String; var layers: [Layer] }
-    struct Source: Decodable { var id: String; var name: String; var device: String?; var file: String?; var source: String?; var kind: String }
+    struct Source: Decodable { var id: String; var name: String; var device: String?; var file: String?; var source: String?; var phone: String?; var kind: String }
 
     var pen = 0
     var size = 1.0

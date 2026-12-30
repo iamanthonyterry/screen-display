@@ -12,6 +12,7 @@ final class EngineModel {
     @ObservationIgnored private var outputWindow: NSWindow?
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
+    @ObservationIgnored private let phoneVideo = PhoneVideo()
     @ObservationIgnored private(set) lazy var videos = VideoPlayers(folder: folder.appending(path: "media"))
     private(set) var ndiSources: [String] = []
     private(set) var lookingForNdi = false
@@ -74,6 +75,7 @@ final class EngineModel {
             MainActor.assumeIsolated {
                 guard let self, let engine = self.engine else { return }
                 self.videos.send(to: engine)
+                self.phoneVideo.send(to: engine)
             }
         }, forMode: .common)
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -83,8 +85,11 @@ final class EngineModel {
                 if remote != self.remote { self.remote = remote }
                 let beam = engine.beamStatus()
                 if beam != self.beam { self.beam = beam }
-                let outputs = VideoPlayers.soundOutputs()
-                if outputs.map(\.id) != self.soundOutputs.map(\.id) { self.soundOutputs = outputs }
+                // CoreAudio can take most of a second to answer, which would freeze the video.
+                Task {
+                    let outputs = await Task.detached { VideoPlayers.soundOutputs() }.value
+                    if outputs.map(\.id) != self.soundOutputs.map(\.id) { self.soundOutputs = outputs }
+                }
                 let error = engine.stats().error
                 if error != self.engineProblem { self.engineProblem = error }
             }
@@ -420,6 +425,21 @@ final class EngineModel {
     func addCameraBox(_ name: String) {
         guard let source = cameraSource(name) else { return }
         add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": name, "type": "live", "source": source, "fit": "cover",
+             "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
+    }
+
+    /// A box showing a phone's camera. The phone is asked for video while the box is in the show.
+    func addPhoneBox(_ phone: BeamPhone) {
+        let source: String
+        if let have = show.sources.first(where: { $0.phone == phone.id }) {
+            source = have.id
+        } else {
+            makeRoomForSource()
+            source = "p" + String(UUID().uuidString.prefix(8))
+            send(["c": "source.add", "source": ["id": source, "name": phone.name, "kind": "phone", "phone": phone.id]])
+            guard problem.isEmpty else { return }
+        }
+        add(["id": "v" + String(UUID().uuidString.prefix(8)), "name": phone.name, "type": "live", "source": source, "fit": "cover",
              "rect": ["x": 1232, "y": 668, "w": 640, "h": 360]])
     }
 

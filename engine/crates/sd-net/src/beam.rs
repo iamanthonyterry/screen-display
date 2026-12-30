@@ -2,7 +2,9 @@
 //! to every phone that has it open. The messages are the ones 1.x's server sends. Nothing here
 //! changes the show from the network: the app is the only host.
 
-use std::collections::BTreeMap;
+mod video;
+
+use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,12 +18,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
-use tokio::task::JoinSet;
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::task::{AbortHandle, JoinSet};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+pub use video::Sample;
 
 const JOIN_PAGE: &str = include_str!("../../../../beam/public/join.html");
 const JOIN_JS: &str = include_str!("../../../../beam/public/join.js");
@@ -37,6 +41,8 @@ pub const CA_NAME: &str = "Screen Display Beam CA";
 const MAX_PHONES: usize = 1000;
 /// How long before the first beat, so every phone has it and has set its clock.
 const LEAD_MS: u64 = 3000;
+/// Pictures waiting for the app, per phone: two seconds at 15 a second.
+const QUEUE: usize = 30;
 
 const FIRST: [&str; 16] = [
     "Turbo", "Wobbly", "Cosmic", "Sneaky", "Jolly", "Fuzzy", "Zippy", "Mighty", "Sleepy", "Bouncy", "Dizzy", "Lucky", "Spicy", "Groovy",
@@ -48,6 +54,8 @@ const SECOND: [&str; 16] = [
 ];
 
 pub struct BeamConfig {
+    /// The address phones send their video to: the one in the join link.
+    pub ip: Ipv4Addr,
     /// 0 picks a free port (tests). The setup page expects 8443 for HTTPS.
     pub http_port: u16,
     pub https_port: u16,
@@ -74,14 +82,33 @@ impl Default for Look {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Phone {
+    /// The page's own id, which lasts as long as its tab.
+    pub id: String,
     pub number: u32,
     pub name: String,
     pub online: bool,
+    /// Its camera can't be shown: it offers no H.264.
+    pub no_video: bool,
 }
 
 struct Seat {
     phone: Phone,
     to: Option<mpsc::Sender<Event>>,
+    /// The host has its picture on the canvas.
+    wanted: bool,
+    link: Option<Link>,
+}
+
+/// A phone's video connection; dropping it closes it.
+struct Link {
+    task: AbortHandle,
+    again: Arc<Notify>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 #[derive(Default)]
@@ -89,6 +116,7 @@ struct Room {
     seats: BTreeMap<String, Seat>,
     look: Look,
     next: u32,
+    samples: VecDeque<Sample>,
 }
 
 impl Room {
@@ -105,9 +133,20 @@ impl Room {
             let n = self.next as usize;
             // Every pair differs for the first 256 phones.
             let name = format!("{} {}", FIRST[n % 16], SECOND[(n / 16 + n * 5) % 16]);
-            self.seats.insert(id.into(), Seat { phone: Phone { number: self.next, name, online: false }, to: None });
+            let phone = Phone { id: id.into(), number: self.next, name, online: false, no_video: false };
+            self.seats.insert(id.into(), Seat { phone, to: None, wanted: false, link: None });
         }
         self.seats.get_mut(id)
+    }
+
+    /// Keeps a picture for the app. False, with that phone's pictures dropped, when it is behind.
+    fn queue(&mut self, sample: Sample) -> bool {
+        if self.samples.iter().filter(|s| s.id == sample.id).count() >= QUEUE {
+            self.samples.retain(|s| s.id != sample.id);
+            return false;
+        }
+        self.samples.push_back(sample);
+        true
     }
 
     /// Sends a command to every connected phone, made for each from its number.
@@ -143,6 +182,7 @@ fn lock(room: &Shared) -> MutexGuard<'_, Room> {
 struct App {
     room: Shared,
     https_port: u16,
+    ip: Ipv4Addr,
     stop: watch::Receiver<bool>,
 }
 
@@ -258,8 +298,7 @@ fn routes(app: App, secure: bool, ca: &str) -> Router {
         .route("/api/time", get(|| async { Json(json!({ "t": now_ms() })) }))
         .route("/api/events", get(events))
         .route("/api/report", post(report))
-        // Phone video comes later; phones are told it is off, so this only answers politely.
-        .route("/api/signal", post(|| async { Json(json!({ "ok": true })) }))
+        .route("/api/signal", post(signal).layer(DefaultBodyLimit::max(256 * 1024)))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(app)
 }
@@ -300,6 +339,7 @@ impl Drop for Line {
         {
             seat.to = None;
             seat.phone.online = false;
+            seat.link = None;
         }
     }
 }
@@ -319,7 +359,7 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         let hello = json!({ "id": id, "index": number, "name": name });
         let _ = tx.try_send(Event::default().retry(Duration::from_secs(1)).event("hello").data(hello.to_string()));
         let [light, pattern, color] = looks(&look, number);
-        for m in [light, json!({ "action": "video", "on": false }), pattern, color, json!({ "action": "mode", "mode": "show" })] {
+        for m in [light, json!({ "action": "video", "on": seat.wanted }), pattern, color, json!({ "action": "mode", "mode": "show" })] {
             let _ = tx.try_send(command(m));
         }
         seat.phone.online = true;
@@ -335,6 +375,35 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         Some((Ok::<_, Infallible>(event), (line, stop)))
     });
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(10))).into_response()
+}
+
+/// A phone's offer of its camera. Only a phone the host asked for is answered.
+async fn signal(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    let id = body["id"].as_str().unwrap_or_default().to_string();
+    let asked = |room: &Room| room.seats.get(&id).is_some_and(|s| s.wanted && s.to.is_some());
+    let offer = body["sdp"]["sdp"].as_str().unwrap_or_default();
+    if body["kind"] != "offer" || !asked(&lock(&app.room)) {
+        return Json(json!({ "ok": false })).into_response();
+    }
+    let Ok((rtc, socket, sdp, h264)) = video::answer(app.ip, offer).await else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let mut room = lock(&app.room);
+    // The host may have changed its mind while the answer was made.
+    if !asked(&room) {
+        return Json(json!({ "ok": false })).into_response();
+    }
+    room.samples.retain(|s| s.id != id);
+    let Some(seat) = room.seats.get_mut(&id) else { return StatusCode::BAD_REQUEST.into_response() };
+    seat.phone.no_video = !h264;
+    let again = Arc::new(Notify::new());
+    let task = tokio::spawn(video::run(rtc, socket, app.room.clone(), id.clone(), again.clone())).abort_handle();
+    seat.link = Some(Link { task, again });
+    let answer = json!({ "sdp": { "type": "answer", "sdp": sdp }, "offerId": body["offerId"] });
+    if let Some(to) = &seat.to {
+        let _ = to.try_send(Event::default().event("answer").data(answer.to_string()));
+    }
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn report(State(app): State<App>, Json(body): Json<Value>) -> Response {
@@ -353,7 +422,7 @@ impl BeamServer {
         let (http_port, addr) = (plain.local_addr()?.port(), secure.local_addr()?);
         let room = Shared::default();
         let (stop, stopped) = watch::channel(false);
-        let app = App { room: room.clone(), https_port: addr.port(), stop: stopped.clone() };
+        let app = App { room: room.clone(), https_port: addr.port(), ip: cfg.ip, stop: stopped.clone() };
         let (ready_tx, ready) = mpsc::channel(64);
         let mut tasks = JoinSet::new();
         tasks.spawn(handshakes(secure, tls, ready_tx));
@@ -381,6 +450,38 @@ impl BeamServer {
         let mut all: Vec<Phone> = lock(&self.room).seats.values().map(|s| s.phone.clone()).collect();
         all.sort_by_key(|p| p.number);
         all
+    }
+
+    /// Asks these phones for their video, and no others.
+    pub fn want_video(&self, ids: &[String]) {
+        let mut room = lock(&self.room);
+        let mut gone = Vec::new();
+        for (id, seat) in &mut room.seats {
+            let wanted = ids.contains(id);
+            if std::mem::replace(&mut seat.wanted, wanted) == wanted {
+                continue;
+            }
+            if let Some(to) = &seat.to {
+                let _ = to.try_send(command(json!({ "action": "video", "on": wanted })));
+            }
+            if !wanted {
+                seat.link = None;
+                gone.push(id.clone());
+            }
+        }
+        room.samples.retain(|s| !gone.contains(&s.id));
+    }
+
+    /// The pictures that have arrived since the last call.
+    pub fn take_video(&self) -> Vec<Sample> {
+        lock(&self.room).samples.drain(..).collect()
+    }
+
+    /// Asks a phone for a whole picture, when the decoder has nothing to build on.
+    pub fn keyframe(&self, id: &str) {
+        if let Some(link) = lock(&self.room).seats.get(id).and_then(|s| s.link.as_ref()) {
+            link.again.notify_one();
+        }
     }
 
     pub fn look(&self) -> Look {
@@ -435,6 +536,9 @@ impl BeamServer {
     pub async fn stop(mut self) {
         let _ = self.stop.send(true);
         self.tasks.abort_all();
+        for seat in lock(&self.room).seats.values_mut() {
+            seat.link = None;
+        }
         while self.tasks.join_next().await.is_some() {}
     }
 }

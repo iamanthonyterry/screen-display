@@ -178,7 +178,7 @@ impl Beam {
             return String::new();
         };
         let started = certificates(&self.dir, ip).and_then(|(cert, key, ca)| {
-            let cfg = BeamConfig { http_port: HTTP_PORT, https_port: HTTPS_PORT, cert, key, ca };
+            let cfg = BeamConfig { ip, http_port: HTTP_PORT, https_port: HTTPS_PORT, cert, key, ca };
             self.runtime.block_on(BeamServer::start(cfg)).map_err(|e| match e.kind() {
                 std::io::ErrorKind::AddrInUse => format!("Beam's {e}. Is Screen Display 1.x running?"),
                 _ => e.to_string(),

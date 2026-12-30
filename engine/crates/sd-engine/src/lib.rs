@@ -41,6 +41,9 @@ pub struct Stats {
     pub error: String,
 }
 
+/// More than this and the Wi-Fi and the decoder are the limit, not the canvas.
+const MAX_PHONE_VIDEO: usize = 8;
+
 enum Msg {
     Attach { id: u32, layer: usize, width: u32, height: u32 },
     Resize { id: u32, width: u32, height: u32 },
@@ -100,7 +103,7 @@ impl Engine {
 
     /// A frame of a video source the app is playing. Only the newest one is kept.
     pub fn video_frame(&self, source: &str, frame: VideoFrame) {
-        let known = matches!(self.hub.show().source(source).map(|s| &s.kind), Some(SourceKind::Video { .. }));
+        let known = matches!(self.hub.show().source(source).map(|s| &s.kind), Some(SourceKind::Video { .. } | SourceKind::Phone { .. }));
         if known {
             self.videos.lock().unwrap_or_else(|e| e.into_inner()).entry(source.to_string()).or_default().put(frame);
         }
@@ -206,11 +209,56 @@ impl Engine {
     }
 
     pub fn beam_status(&self) -> beam::Status {
-        // The certificate and the join code carry the address, so a new network means both again.
         if self.beam.moved() {
             self.beam_set_on(true);
         }
-        self.beam.status()
+        // Only phones the show has a place for send video, so the rest leave the Wi-Fi alone.
+        let phones = self.phone_sources();
+        let wanted: Vec<String> = phones.iter().map(|(_, phone)| phone.clone()).take(MAX_PHONE_VIDEO).collect();
+        self.beam.with(|s| s.want_video(&wanted));
+        let status = self.beam.status();
+        // A phone that left mustn't stay on screen as a frozen picture.
+        let here = |phone: &str| status.phones.iter().any(|p| p.online && p.id == phone);
+        let mut videos = self.videos.lock().unwrap_or_else(|e| e.into_inner());
+        for (source, phone) in &phones {
+            // Emptied, not removed: the drawing thread then lets go of the picture it holds.
+            if !here(phone)
+                && let Some(frames) = videos.get_mut(source)
+            {
+                *frames = LatestFrame::default();
+            }
+        }
+        status
+    }
+
+    /// The show's phone sources that some scene draws, as (source id, phone id).
+    fn phone_sources(&self) -> Vec<(String, String)> {
+        let show = self.hub.show().clone();
+        let used: Vec<&str> = show.scenes.iter().flat_map(|scene| show.sources_in(&scene.id)).collect();
+        let phone = |s: &sd_core::SourceDef| match &s.kind {
+            SourceKind::Phone { phone } if used.contains(&s.id.as_str()) => Some((s.id.clone(), phone.clone())),
+            _ => None,
+        };
+        show.sources.iter().filter_map(phone).collect()
+    }
+
+    /// The phones' pictures since the last call, as H.264 for the app to decode, by source id.
+    pub fn phone_video(&self) -> Vec<(String, sd_net::beam::Sample)> {
+        let mut samples = Vec::new();
+        self.beam.with(|s| samples = s.take_video());
+        if samples.is_empty() {
+            return Vec::new();
+        }
+        let sources = self.phone_sources();
+        let named = |sample: sd_net::beam::Sample| sources.iter().find(|(_, p)| *p == sample.id).map(|(id, _)| (id.clone(), sample));
+        samples.into_iter().filter_map(named).collect()
+    }
+
+    /// Asks the phone behind a source for a whole picture.
+    pub fn phone_keyframe(&self, source: &str) {
+        if let Some((_, phone)) = self.phone_sources().into_iter().find(|(id, _)| id == source) {
+            self.beam.with(|s| s.keyframe(&phone));
+        }
     }
 
     pub fn beam_set_look(&self, look: sd_net::beam::Look) {
@@ -320,7 +368,7 @@ fn wanted_cameras(show: &Show) -> HashMap<String, Feed> {
         SourceKind::Camera { device } => Some((id.to_string(), Feed::Camera(Some(device.clone())))),
         SourceKind::TestPattern => Some((id.to_string(), Feed::Camera(None))),
         SourceKind::Ndi { source } => Some((id.to_string(), Feed::Ndi(source.clone()))),
-        SourceKind::Video { .. } => None,
+        SourceKind::Video { .. } | SourceKind::Phone { .. } => None,
     })
     .collect()
 }

@@ -28,7 +28,16 @@ struct BeamControls: View {
                         Button(showPhones ? "Hide the list" : "List them") { showPhones.toggle() }
                         if showPhones {
                             ForEach(beam.phones, id: \.number) { phone in
-                                LabeledContent("\(phone.number). \(phone.name)", value: phone.online ? "" : "gone")
+                                LabeledContent("\(phone.number). \(phone.name)") {
+                                    if !phone.online {
+                                        Text("gone")
+                                    } else if phone.noVideo {
+                                        Text("no H.264 video")
+                                    } else {
+                                        Button("Show camera") { model.addPhoneBox(phone) }
+                                            .accessibilityLabel("Show \(phone.name)'s camera")
+                                    }
+                                }
                             }
                         }
                     }
