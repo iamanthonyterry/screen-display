@@ -16,3 +16,14 @@ Unattended check (turns on camera, NDI and full screen, then quits):
 
 This development build keeps its data in `screen-display-engine-dev`. It copies `settings-export.json`
 (written by 1.1.1) from 1.x's `screen-display` folder; `SD_1X` names another folder.
+
+## Phones without a certificate to install
+
+By default Beam makes its own certificate, which every phone has to install once. With a certificate for a domain your organization owns, phones just scan and join.
+
+1. Pick a name, such as `beam.example.org`.
+2. Add a DNS A record pointing it at this Mac's local address (the Beam tab shows it), and reserve that address in your router. Some routers refuse public names that point at local addresses ("DNS rebinding protection").
+3. Get a certificate for the name from a public authority. Let's Encrypt's DNS check needs nothing open to the internet.
+4. In the Beam tab, under Your domain, enter the name and choose `fullchain.pem` and `privkey.pem`.
+
+The files are copied, so choose them again after each renewal. The private key stays on this Mac.

@@ -42,9 +42,61 @@ struct BeamControls: View {
                     LightShow(model: model, beam: beam)
                 }
             }
+            BeamDomain(model: model, beam: beam)
         }
     }
 
+}
+
+/// The organization's own certificate, so phones join with nothing to install.
+struct BeamDomain: View {
+    var model: EngineModel
+    var beam: BeamStatus
+    @State private var domain = ""
+    @State private var certificate: URL?
+    @State private var key: URL?
+    @State private var refused = ""
+
+    var body: some View {
+        Section("Your domain") {
+            if beam.domain.isEmpty {
+                Text("Phones have to install a certificate first. With one for your own domain they don't.")
+                    .foregroundStyle(.secondary)
+            } else {
+                LabeledContent("Domain", value: beam.domain)
+                LabeledContent("Certificate ends", value: beam.expires)
+            }
+            if !beam.address.isEmpty {
+                LabeledContent("Point its DNS record at") { Text(beam.address).textSelection(.enabled) }
+            }
+            TextField("Domain name", text: $domain, prompt: Text("beam.example.org"))
+                .autocorrectionDisabled()
+            file("Certificate (full chain)", $certificate)
+            file("Private key", $key)
+            Button("Use this certificate") {
+                guard let certificate, let key else { return }
+                refused = model.setBeamDomain(domain, certificate: certificate, key: key)
+                if refused.isEmpty { (domain, self.certificate, self.key) = ("", nil, nil) }
+            }
+            .disabled(domain.isEmpty || certificate == nil || key == nil)
+            if !beam.domain.isEmpty {
+                Button("Remove it") { refused = model.clearBeamDomain() }
+            }
+            if !refused.isEmpty {
+                Text(refused).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func file(_ title: String, _ chosen: Binding<URL?>) -> some View {
+        LabeledContent(title) {
+            Button(chosen.wrappedValue?.lastPathComponent ?? "Choose…") {
+                let panel = NSOpenPanel()
+                if panel.runModal() == .OK { chosen.wrappedValue = panel.url }
+            }
+            .accessibilityLabel("Choose the \(title.lowercased()) file")
+        }
+    }
 }
 
 /// The beat controls, used in the side panel and in show control.

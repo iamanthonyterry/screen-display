@@ -285,6 +285,27 @@ final class EngineModel {
         beam = engine?.beamStatus()
     }
 
+    /// Returns why it was refused, or nothing.
+    func setBeamDomain(_ domain: String, certificate: URL, key: URL) -> String {
+        defer { beam = engine?.beamStatus() }
+        do {
+            try engine?.beamSetDomain(domain: domain, cert: certificate.path, key: key.path)
+            return ""
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func clearBeamDomain() -> String {
+        defer { beam = engine?.beamStatus() }
+        do {
+            try engine?.beamClearDomain()
+            return ""
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func setBeamLook(_ look: BeamLook) {
         engine?.beamSetLook(look: look)
         beam = engine?.beamStatus()

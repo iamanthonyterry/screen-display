@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -21,9 +21,11 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::client::WebPkiServerVerifier;
+use tokio_rustls::rustls::client::danger::ServerCertVerifier;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
-use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use tokio_rustls::rustls::{CertificateError, Error, RootCertStore, ServerConfig};
 
 pub use video::Sample;
 
@@ -69,6 +71,9 @@ pub struct BeamConfig {
     pub cert: String,
     pub key: String,
     pub ca: String,
+    /// The organization's own name, when the certificate is a public one for it: phones then
+    /// have nothing to install.
+    pub domain: Option<String>,
 }
 
 /// What the host sets and every phone follows, including phones that join later.
@@ -250,6 +255,7 @@ struct App {
     room: Shared,
     https_port: u16,
     ip: Ipv4Addr,
+    domain: Option<String>,
     stop: watch::Receiver<bool>,
 }
 
@@ -282,6 +288,35 @@ fn acceptor(cert: &str, key: &str) -> std::io::Result<TlsAcceptor> {
         .with_single_cert(chain, key)
         .map_err(|e| bad(&e))?;
     Ok(TlsAcceptor::from(Arc::new(config)))
+}
+
+/// Whether a phone would accept this certificate and key for `domain`: the chain ends at one of
+/// `roots` (PEM), it covers the name, it is in date, and the key is its own.
+pub fn check_certificate(cert: &str, key: &str, domain: &str, roots: &str) -> Result<(), String> {
+    let chain = CertificateDer::pem_slice_iter(cert.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "The certificate file is not a PEM certificate.".to_string())?;
+    let Some((leaf, rest)) = chain.split_first() else {
+        return Err("The certificate file is not a PEM certificate.".into());
+    };
+    acceptor(cert, key).map_err(|_| "The private key does not belong to this certificate.".to_string())?;
+    let mut store = RootCertStore::empty();
+    store.add_parsable_certificates(CertificateDer::pem_slice_iter(roots.as_bytes()).flatten());
+    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(store), provider).build().map_err(|e| e.to_string())?;
+    let name = ServerName::try_from(domain.to_string()).map_err(|e| e.to_string())?;
+    verifier.verify_server_cert(leaf, rest, &name, &[], UnixTime::now()).map(|_| ()).map_err(|e| match e {
+        Error::InvalidCertificate(CertificateError::UnknownIssuer) => {
+            "Phones would not trust this certificate. Choose the full chain file (fullchain.pem) from a public authority.".into()
+        }
+        Error::InvalidCertificate(CertificateError::Expired | CertificateError::ExpiredContext { .. }) => {
+            "This certificate has expired. Renew it, then choose it again.".into()
+        }
+        Error::InvalidCertificate(CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }) => {
+            format!("This certificate is not for {domain}.")
+        }
+        e => format!("This certificate cannot be used: {e}"),
+    })
 }
 
 /// Hands axum connections that have finished their TLS handshake. Handshakes run side by side,
@@ -342,7 +377,10 @@ fn routes(app: App, secure: bool, ca: &str) -> Router {
     let page = move || async move { file("text/html; charset=utf-8", renamed(if secure { JOIN_PAGE } else { SETUP_PAGE })) };
     let setup = || async { file("text/html; charset=utf-8", renamed(SETUP_PAGE)) };
     let ca = ca.to_string();
-    Router::new()
+    // With a public certificate there is nothing to install: plain visits go to the named
+    // address. Temporary, so a phone does not remember it once the name is gone.
+    let join = app.domain.as_ref().map(|d| format!("https://{d}:{}/join", app.https_port));
+    let router = Router::new()
         .route("/", get(page))
         .route("/join", get(page))
         .route("/install", get(setup))
@@ -367,7 +405,21 @@ fn routes(app: App, secure: bool, ca: &str) -> Router {
         .route("/api/report", post(report))
         .route("/api/signal", post(signal).layer(DefaultBodyLimit::max(256 * 1024)))
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .with_state(app)
+        .with_state(app);
+    let Some(join) = join else {
+        return router;
+    };
+    router.layer(axum::middleware::from_fn(move |request: axum::extract::Request, next: axum::middleware::Next| {
+        let join = join.clone();
+        async move {
+            match request.uri().path() {
+                "/ca.crt" | "/setup.js" => StatusCode::NOT_FOUND.into_response(),
+                "/install" | "/setup.html" => Redirect::temporary(&join).into_response(),
+                "/" | "/join" if !secure => Redirect::temporary(&join).into_response(),
+                _ => next.run(request).await,
+            }
+        }
+    }))
 }
 
 async fn info(State(app): State<App>) -> Json<Value> {
@@ -499,7 +551,7 @@ impl BeamServer {
         let (http_port, addr) = (plain.local_addr()?.port(), secure.local_addr()?);
         let room = Shared::default();
         let (stop, stopped) = watch::channel(false);
-        let app = App { room: room.clone(), https_port: addr.port(), ip: cfg.ip, stop: stopped.clone() };
+        let app = App { room: room.clone(), https_port: addr.port(), ip: cfg.ip, domain: cfg.domain, stop: stopped.clone() };
         let (ready_tx, ready) = mpsc::channel(64);
         let mut tasks = JoinSet::new();
         tasks.spawn(handshakes(secure, tls, ready_tx));

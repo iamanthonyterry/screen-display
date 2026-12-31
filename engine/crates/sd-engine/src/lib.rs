@@ -263,6 +263,25 @@ impl Engine {
         let _ = self.tx.send(Msg::Join(url));
     }
 
+    /// Uses the organization's own certificate for Beam; phones then join with nothing to install.
+    pub fn beam_set_domain(&self, domain: &str, cert: &str, key: &str) -> Result<(), String> {
+        self.beam.set_domain(domain, cert.as_ref(), key.as_ref())?;
+        self.beam_restart();
+        Ok(())
+    }
+
+    pub fn beam_clear_domain(&self) -> Result<(), String> {
+        self.beam.clear_domain()?;
+        self.beam_restart();
+        Ok(())
+    }
+
+    fn beam_restart(&self) {
+        if self.beam.wanted() {
+            self.beam_set_on(true);
+        }
+    }
+
     pub fn beam_status(&self) -> beam::Status {
         if self.beam.moved() {
             self.beam_set_on(true);
