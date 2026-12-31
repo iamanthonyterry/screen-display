@@ -8,7 +8,7 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 xcodegen generate -q
 xcodebuild -project ScreenDisplay.xcodeproj -scheme ScreenDisplay -configuration Release -derivedDataPath build -quiet "$@" build
 app=build/Build/Products/Release/ScreenDisplay.app
-# 1.x's own icon, made into the Mac's format.
+# The app icon, made into the Mac's format.
 icons=build/AppIcon.iconset
 mkdir -p "$icons" "$app/Contents/Resources"
 for size in 16 32 128 256 512; do
