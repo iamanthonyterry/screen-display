@@ -225,6 +225,11 @@ impl Engine {
         self.remote.set_pin(pin);
     }
 
+    /// Moves when a controller changes the show.
+    pub fn revision(&self) -> u64 {
+        self.hub.revision()
+    }
+
     pub fn control_status(&self) -> control::Status {
         self.control.status()
     }
@@ -430,6 +435,11 @@ fn pictures(show: &Show) -> impl Iterator<Item = &str> {
 /// The NDI sources on the network, after two seconds of looking. Empty without the NDI runtime.
 pub fn ndi_sources() -> Vec<String> {
     sd_ndi::Ndi::get().map(|n| n.sources(Duration::from_secs(2))).unwrap_or_default()
+}
+
+/// Whether NDI's runtime loads.
+pub fn ndi_available() -> bool {
+    sd_ndi::Ndi::get().is_ok()
 }
 
 /// Where a live picture comes from.

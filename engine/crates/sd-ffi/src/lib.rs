@@ -259,6 +259,14 @@ impl Engine {
         self.0.remote_set_pin(&pin)
     }
 
+    pub fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+
+    pub fn ndi_available(&self) -> bool {
+        sd_engine::ndi_available()
+    }
+
     pub fn control_status(&self) -> ControlStatus {
         let s = self.0.control_status();
         ControlStatus { on: s.on, key: s.key, port: s.port, clients: s.clients, error: s.error }

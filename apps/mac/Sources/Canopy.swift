@@ -12,6 +12,10 @@ extension NSScreen {
 }
 
 extension EngineModel {
+    private static let hasSyphon = Bundle.main.privateFrameworksURL.map {
+        FileManager.default.fileExists(atPath: $0.appending(path: "Syphon.framework").path)
+    } ?? false
+
     func serveCanopy() {
         guard let engine else { return }
         let next = engine.controlStatus()
@@ -20,8 +24,12 @@ extension EngineModel {
         for request in engine.controlRequests() {
             if let request = (try? JSONSerialization.jsonObject(with: Data(request.utf8))) as? [String: Any] { run(request) }
         }
-        // A command may have changed the show.
-        if !next.clients.isEmpty { refresh() }
+        // Read the show again only when a command has changed it.
+        let changed = engine.revision()
+        if changed != revision {
+            revision = changed
+            refresh()
+        }
         if let data = try? JSONSerialization.data(withJSONObject: report(), options: .sortedKeys) {
             engine.controlReport(json: String(decoding: data, as: UTF8.self))
         }
@@ -50,7 +58,6 @@ extension EngineModel {
             } else {
                 fullScreen = false
             }
-        // shortcut: Canopy is told "ok" before these run; a failure shows in the status that follows.
         case "remote.set": setRemote(request["on"] as? Bool ?? false)
         case "beam.open": setBeam(true)
         case "beam.close": setBeam(false)
@@ -60,7 +67,8 @@ extension EngineModel {
             setBeamLook(look)
         case "beam.start":
             let bpm = request["bpm"] as? Double ?? 120
-            beamStart(bpm, (request["beats"] as? Double ?? 64) * 60 / bpm, request["flashes"] as? Int ?? 1)
+            // Half a beat short of the next one, so the count is the one asked for.
+            beamStart(bpm, ((request["beats"] as? Double ?? 64) - 0.5) * 60 / bpm, request["flashes"] as? Int ?? 1)
         case "beam.stop": beamStop()
         case "beam.flash": beamFlash(ms: request["ms"] as? Int ?? 120)
         default: break
@@ -79,14 +87,14 @@ extension EngineModel {
                 "target": target, "label": label, "wanted": wantedDisplay.isEmpty ? target : wantedDisplay,
                 "note": "", "error": engineProblem, "ndiSize": "1080",
                 "displays": screens.map { ["id": $0.displayID, "label": $0.localizedName] },
-                "available": ["ndi": true, "syphon": true],
+                "available": ["ndi": engine?.ndiAvailable() == true, "syphon": Self.hasSyphon],
             ] as [String: Any],
             "beam": [
-                "available": true, "reason": "", "open": beam?.on == true, "mode": "show",
+                "available": true, "reason": beam?.error ?? "", "open": beam?.on == true, "mode": "show",
                 "color": beam?.look.color ?? "white", "phones": beam?.phones.filter(\.online).count ?? 0,
                 "joinUrl": beam?.url ?? "", "locked": false,
             ] as [String: Any],
-            "remote": ["on": remote?.on == true, "viewers": Int(remote?.viewers ?? 0)] as [String: Any],
+            "remote": ["on": remote?.on == true && remote?.error.isEmpty == true, "error": remote?.error ?? "", "viewers": Int(remote?.viewers ?? 0)] as [String: Any],
         ]
     }
 }

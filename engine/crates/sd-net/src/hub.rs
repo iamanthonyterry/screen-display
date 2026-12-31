@@ -24,6 +24,8 @@ pub struct Hub {
     picture: watch::Sender<Picture>,
     /// The last on-screen notice and how many there have been, so a reader can tell a new one.
     notice: Arc<Mutex<(u64, String)>>,
+    /// How many controller commands have changed the show, so the app knows when to read it.
+    revision: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// A JPEG, or none while there is nothing to show but a plain color.
@@ -32,7 +34,7 @@ pub type Picture = Option<Arc<[u8]>>;
 impl Hub {
     pub fn new(show: Show) -> Self {
         let (tx, _) = broadcast::channel(256);
-        Hub { show: Arc::new(Mutex::new(show)), tx, picture: watch::Sender::new(None), notice: Arc::default() }
+        Hub { show: Arc::new(Mutex::new(show)), tx, picture: watch::Sender::new(None), notice: Arc::default(), revision: Arc::default() }
     }
 
     /// Puts a few words on the operator's screen, as 1.x does; never in NDI or Syphon.
@@ -43,6 +45,10 @@ impl Hub {
 
     pub fn notice(&self) -> (u64, String) {
         self.notice.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Push> {
@@ -133,6 +139,9 @@ impl Hub {
         let after = EventState::of(&show);
         drop(show);
         let changed = reply["ok"] == true && reply.get("already").is_none();
+        if changed {
+            self.revision.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.after(&before, &after, changed);
         Some(reply)
     }

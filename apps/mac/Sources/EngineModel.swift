@@ -14,6 +14,7 @@ final class EngineModel {
     /// The display the output was last opened on, so Canopy hears when it is lost.
     @ObservationIgnored var wantedDisplay = ""
     var canopy: ControlStatus?
+    @ObservationIgnored var revision: UInt64 = 0
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
     /// The tempo both the beat show and the sequencer play at.
@@ -130,9 +131,12 @@ final class EngineModel {
             MainActor.assumeIsolated {
                 self?.readMidi()
                 self?.readNotice()
-                self?.serveCanopy()
             }
         }
+        // Also while a menu, slider or file panel is held, so Canopy isn't left waiting.
+        RunLoop.main.add(Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.serveCanopy() }
+        }, forMode: .common)
         for name in [NSApplication.didChangeScreenParametersNotification, AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.devicesChanged() }
@@ -626,7 +630,8 @@ final class EngineModel {
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)
         outputWindow = window
-        wantedDisplay = screen.displayID
+        // Kept when the output falls back to another display, so that reads as lost.
+        if reopen || wantedDisplay.isEmpty { wantedDisplay = screen.displayID }
     }
 
     func quit() {

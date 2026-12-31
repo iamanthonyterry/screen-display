@@ -84,6 +84,17 @@ fn beam(report: &Value, m: &Value, c: &str) -> Outcome {
     }
 }
 
+/// What to tell a controller when the app tried and things did not change.
+pub fn why(report: &Value, m: &Value) -> String {
+    let c = m["c"].as_str().unwrap_or("");
+    let said = match c.split('.').next() {
+        Some("beam") => &report["beam"]["reason"],
+        Some("remote") => &report["remote"]["error"],
+        _ => &report["output"]["error"],
+    };
+    said.as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("Screen Display could not do {c}"), String::from)
+}
+
 /// The events 1.x sends when the app's side of the status goes from `a` to `b`.
 pub fn events(a: &Value, b: &Value) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();

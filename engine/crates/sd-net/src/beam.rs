@@ -623,8 +623,8 @@ impl BeamServer {
 
     /// Starts a steady beat on every connected phone, with 1.x's limits. Returns how many.
     pub fn start_show(&self, bpm: f64, seconds: f64, flashes: u32) -> usize {
-        let bpm = if bpm.is_finite() { bpm.clamp(40.0, 220.0) } else { 120.0 };
-        let seconds = if seconds.is_finite() { seconds.clamp(3.0, 600.0) } else { 30.0 };
+        let bpm = if bpm.is_finite() { bpm.clamp(40.0, 240.0) } else { 120.0 };
+        let seconds = if seconds.is_finite() { seconds.clamp(0.1, 750.0) } else { 30.0 };
         let flashes = flashes.clamp(1, 4);
         let step = 60000.0 / bpm;
         let beats: Vec<u64> = (0..).map(|i| (i as f64 * step).round() as u64).take_while(|t| *t as f64 <= seconds * 1000.0).collect();
