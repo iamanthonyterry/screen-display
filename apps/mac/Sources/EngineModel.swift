@@ -70,6 +70,7 @@ final class EngineModel {
     var fullScreen = false {
         didSet {
             if !fullScreen { wantedDisplay = "" }
+            fullScreenWaiting = false
             placeOutput(reopen: false)
             saveOutputs()
         }
@@ -90,11 +91,13 @@ final class EngineModel {
     /// Which outputs are on, kept beside the show so a restart or a crash brings them back.
     private struct Outputs: Codable { var fullScreen, ndi, syphon: Bool }
     @ObservationIgnored private var quitting = false
+    /// Full screen was on, and the second display hasn't turned up yet since the restart.
+    @ObservationIgnored private var fullScreenWaiting = false
 
     private func saveOutputs() {
         guard !quitting else { return }
         do {
-            let data = try JSONEncoder().encode(Outputs(fullScreen: fullScreen, ndi: ndi, syphon: syphon))
+            let data = try JSONEncoder().encode(Outputs(fullScreen: fullScreen || fullScreenWaiting, ndi: ndi, syphon: syphon))
             try data.write(to: folder.appending(path: "outputs.json"), options: .atomic)
         } catch {
             NSLog("Screen Display could not save its outputs: %@", error.localizedDescription)
@@ -104,10 +107,16 @@ final class EngineModel {
     func restoreOutputs() {
         guard let data = try? Data(contentsOf: folder.appending(path: "outputs.json")),
               let was = try? JSONDecoder().decode(Outputs.self, from: data) else { return }
+        // Before the others, whose changes save all three.
+        fullScreenWaiting = was.fullScreen
         ndi = was.ndi
         syphon = was.syphon
-        // With one display, full screen would cover the controls.
-        if was.fullScreen, NSScreen.screens.count > 1 { fullScreen = true }
+        openWaitingFullScreen()
+    }
+
+    /// With one display, full screen would cover the controls.
+    private func openWaitingFullScreen() {
+        if fullScreenWaiting, NSScreen.screens.count > 1 { fullScreen = true }
     }
 
     init() {
@@ -322,6 +331,7 @@ final class EngineModel {
     private func devicesChanged() {
         findCameras()
         screens = NSScreen.screens.map(\.localizedName)
+        openWaitingFullScreen()
         placeOutput(reopen: false)
     }
 

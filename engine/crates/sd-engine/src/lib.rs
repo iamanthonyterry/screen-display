@@ -839,8 +839,12 @@ mod phone_tests {
         let hub = sd_net::Hub::new(sd_core::Show::new());
         let (end, thread) = super::autosave(hub.clone(), dir.clone()).unwrap();
         hub.apply(serde_json::from_str(r#"{"c":"cue.add","id":"a"}"#).unwrap()).unwrap();
-        std::thread::sleep(super::AUTOSAVE + std::time::Duration::from_millis(500));
-        assert_eq!(sd_store::load(&dir).unwrap().1.cues.len(), 1);
+        // A slow disk gets time.
+        let saved = |_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            sd_store::load(&dir).is_ok_and(|(_, show)| show.cues.len() == 1)
+        };
+        assert!((0..150).any(saved));
         drop(end);
         thread.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();

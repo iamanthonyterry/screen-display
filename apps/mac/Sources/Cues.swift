@@ -38,8 +38,12 @@ struct Cues: View {
 
     private func row(_ index: Int, _ cue: ShowState.Cue) -> some View {
         let missing = !model.show.has(scene: cue.scene)
-        let state = cue.id == model.show.cue ? "On screen" : missing ? "Scene removed" : cue.id == model.show.nextCue?.id ? "Next" : ""
-        let icon = ["On screen": "checkmark.circle.fill", "Scene removed": "exclamationmark.triangle", "Next": "arrow.right.circle"][state] ?? "circle"
+        // A scene button or a phone cut can change the screen without moving the list.
+        let played = cue.id == model.show.cue
+        let state = missing ? "Scene removed" : played ? (cue.scene == model.show.program ? "On screen" : "Last played")
+            : cue.id == model.show.nextCue?.id ? "Next" : ""
+        let icon = ["On screen": "checkmark.circle.fill", "Last played": "checkmark.circle",
+                    "Scene removed": "exclamationmark.triangle", "Next": "arrow.right.circle"][state] ?? "circle"
         return HStack {
             Button {
                 model.jump(cue.id)
