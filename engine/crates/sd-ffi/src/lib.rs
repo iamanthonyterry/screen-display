@@ -88,6 +88,15 @@ pub struct RemoteStatus {
     pub error: String,
 }
 
+#[derive(uniffi::Record, PartialEq)]
+pub struct ControlStatus {
+    pub on: bool,
+    pub key: String,
+    pub port: u16,
+    pub clients: Vec<String>,
+    pub error: String,
+}
+
 #[derive(uniffi::Record)]
 pub struct Notice {
     pub count: u64,
@@ -250,6 +259,35 @@ impl Engine {
         self.0.remote_set_pin(&pin)
     }
 
+    pub fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+
+    pub fn ndi_available(&self) -> bool {
+        sd_engine::ndi_available()
+    }
+
+    pub fn control_status(&self) -> ControlStatus {
+        let s = self.0.control_status();
+        ControlStatus { on: s.on, key: s.key, port: s.port, clients: s.clients, error: s.error }
+    }
+
+    pub fn control_set_on(&self, on: bool) {
+        self.0.control_set_on(on)
+    }
+
+    pub fn control_new_key(&self) {
+        self.0.control_new_key()
+    }
+
+    pub fn control_report(&self, json: String) {
+        self.0.control_report(&json)
+    }
+
+    pub fn control_requests(&self) -> Vec<String> {
+        self.0.control_requests()
+    }
+
     pub fn beam_set_on(&self, on: bool) {
         self.0.beam_set_on(on)
     }
@@ -316,8 +354,8 @@ impl Engine {
         self.0.beam_stop()
     }
 
-    pub fn beam_flash(&self) {
-        self.0.beam_flash()
+    pub fn beam_flash(&self, on_ms: u32) {
+        self.0.beam_flash(on_ms)
     }
 
     pub fn stop(&self) -> Result<(), EngineError> {

@@ -65,6 +65,16 @@ pub enum ViewMode {
     LiveEdit,
 }
 
+/// What covers every output instead of the scene on air.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blank {
+    #[default]
+    Off,
+    Black,
+    Logo,
+}
+
 /// The drawing area, as 1.x and the Canopy `area.set` command name it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -124,6 +134,12 @@ pub struct Show {
     pub area_side: AreaSide,
     #[serde(skip)]
     pub take: Option<Take>,
+    /// Never read back: a show that was saved blacked out must not start that way.
+    #[serde(default, skip_deserializing)]
+    pub blank: Blank,
+    /// The logo's picture file in the settings folder, empty until one is chosen.
+    #[serde(default)]
+    pub logo: String,
 }
 
 impl Default for Show {
@@ -158,6 +174,8 @@ impl Show {
             area_width: AreaWidth::Full,
             area_side: AreaSide::Left,
             take: None,
+            blank: Blank::Off,
+            logo: String::new(),
         }
     }
 
@@ -240,6 +258,9 @@ impl Show {
         }
         if self.scene(&self.preview).is_none() {
             self.preview = first;
+        }
+        if !self.logo.is_empty() && !crate::command::valid_file(&self.logo) {
+            self.logo.clear();
         }
         self.pen = self.pen.min(crate::PENS.len() - 1);
         self.size = self.size.clamp(0.5, 3.0);

@@ -20,7 +20,7 @@ pub use frame::{LatestFrame, PixelLayout, VideoFrame};
 pub use ink::{Ink, Point, Stroke};
 pub use layer::{Background, Fit, Layer, LayerKind, Rect};
 pub use pens::{PENS, Pen};
-pub use show::{Scene, Show, SourceDef, SourceKind, Take, ViewMode};
+pub use show::{Blank, Scene, Show, SourceDef, SourceKind, Take, ViewMode};
 
 /// The fixed frame every scene is laid out in. Outputs scale it to their own size, so a stroke
 /// drawn on a 1080p preview lands in the same place on a 4K output.

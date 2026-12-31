@@ -255,3 +255,19 @@ fn drawing_on_a_hidden_surface_shows_it() {
     draw_line(&mut s);
     assert!(!s.ink.hidden);
 }
+
+#[test]
+fn black_and_logo_cover_the_outputs_and_are_never_loaded_on() {
+    let mut show = Show::new();
+    let run = |show: &mut Show, v: serde_json::Value| show.apply(serde_json::from_value(v).unwrap());
+    assert!(run(&mut show, serde_json::json!({"c": "blank.set", "mode": "logo"})).is_err());
+    assert!(run(&mut show, serde_json::json!({"c": "logo.set", "file": "../x.png"})).is_err());
+    run(&mut show, serde_json::json!({"c": "logo.set", "file": "img-1.png"})).unwrap();
+    run(&mut show, serde_json::json!({"c": "blank.set", "mode": "logo"})).unwrap();
+    let saved = serde_json::to_string(&show).unwrap();
+    let back: Show = serde_json::from_str(&saved).unwrap();
+    assert_eq!((back.blank, back.logo.as_str()), (sd_core::Blank::Off, "img-1.png"));
+    // Taking the logo away while it is up leaves black, not the scene.
+    run(&mut show, serde_json::json!({"c": "logo.set", "file": ""})).unwrap();
+    assert_eq!(show.blank, sd_core::Blank::Black);
+}

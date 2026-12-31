@@ -172,3 +172,46 @@ async fn preview_is_sent_only_to_clients_that_ask() {
     let _ = CloseCode::Normal;
     s.stop().await;
 }
+
+#[tokio::test]
+async fn the_apps_report_is_in_the_status_and_requests_reach_it() {
+    let (s, _) = server().await;
+    let report = |open: bool| {
+        json!({ "output": { "target": "window", "wanted": "", "displays": [], "available": { "ndi": true } },
+                "beam": { "available": true, "open": open }, "remote": { "on": false, "viewers": 0 } })
+    };
+    s.report(report(false));
+    let (mut ws, _) = pair(&s, KEY).await;
+    assert_eq!(until(&mut ws, "status").await["status"]["beam"]["open"], false);
+    // Two commands sent together: the second is judged after the first is in effect.
+    send(&mut ws, json!({ "t": "cmd", "id": 1, "c": "beam.open" })).await;
+    send(&mut ws, json!({ "t": "cmd", "id": 2, "c": "beam.start" })).await;
+    let taken = async |s: &ControlServer| loop {
+        let got = s.take_requests();
+        if !got.is_empty() {
+            break got;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(taken(&s).await, [json!({ "c": "beam.open" })]);
+    s.report(report(true));
+    assert_eq!(until(&mut ws, "result").await["ok"], true);
+    assert_eq!(taken(&s).await[0]["c"], "beam.start");
+    s.report(report(true));
+    assert_eq!(until(&mut ws, "result").await["ok"], true);
+    // Asked for, but the app couldn't: the reason comes back.
+    send(&mut ws, json!({ "t": "cmd", "id": 3, "c": "beam.close" })).await;
+    taken(&s).await;
+    let mut stuck = report(true);
+    stuck["beam"]["reason"] = json!("Port 8443 is in use");
+    s.report(stuck);
+    assert_eq!(until(&mut ws, "result").await["error"], "Port 8443 is in use");
+    s.report(report(false));
+    // Still not something 2.0 does.
+    send(&mut ws, json!({ "t": "cmd", "id": 2, "c": "notes.clear" })).await;
+    assert_eq!(until(&mut ws, "result").await["error"], "notes.clear is not available in 2.0 yet");
+    s.report(report(true));
+    assert_eq!(until(&mut ws, "event").await["name"], "beam.opened");
+    assert_eq!(until(&mut ws, "status").await["status"]["beam"]["open"], true);
+    s.stop().await;
+}

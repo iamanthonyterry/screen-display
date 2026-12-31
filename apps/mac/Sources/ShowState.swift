@@ -47,6 +47,9 @@ struct ShowState: Decodable {
     var areaWidth = "full"
     var areaSide = "left"
     var ink = Ink()
+    /// "off", "black" or "logo": what covers the outputs.
+    var blank = "off"
+    var logo = ""
     var program = ""
     var scenes: [Scene] = []
     var sources: [Source] = []

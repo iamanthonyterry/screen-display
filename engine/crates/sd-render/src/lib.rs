@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use sd_core::layer::{Background, Crop, Fit, LayerKind};
-use sd_core::{FRAME_H, FRAME_W, Rect, Scene, Show};
+use sd_core::{Blank, FRAME_H, FRAME_W, Rect, Scene, Show};
 use thiserror::Error;
 use wgpu::util::DeviceExt;
 
@@ -593,7 +593,8 @@ impl Compositor {
         let fade = show.take.as_ref().and_then(|t| Some((show.scene(&t.from)?, show.scene(&t.to)?, t.progress())));
         // (target, clear first, quads)
         let mut passes: Vec<(&wgpu::TextureView, bool, Vec<QuadDraw>)> = Vec::new();
-        match (fade, show.scene(&show.program)) {
+        let program = show.scene(&show.program).filter(|_| show.blank == Blank::Off);
+        match (fade.filter(|_| show.blank == Blank::Off), program) {
             (Some((from, to, p)), _) => {
                 passes.push((out.view(), true, self.scene_quads(show, from, clean)));
                 passes.push((&self.fade.view, true, self.scene_quads(show, to, clean)));
@@ -602,7 +603,7 @@ impl Compositor {
                 passes.push((out.view(), false, vec![QuadDraw { src: Src::Fade, inst: all }]));
             }
             (None, Some(scene)) => passes.push((out.view(), true, self.scene_quads(show, scene, clean))),
-            (None, None) => passes.push((out.view(), true, Vec::new())),
+            (None, None) => passes.push((out.view(), true, self.logo_quads(show))),
         }
 
         let all: Vec<QuadInstance> = passes.iter().flat_map(|(_, _, q)| q.iter().map(|d| d.inst)).collect();
@@ -639,6 +640,13 @@ impl Compositor {
             first += quads.len() as u32;
         }
         out.encode_readback(&self.pack_pipeline, enc);
+    }
+
+    /// What is drawn instead of a scene: the logo, whole and centered, or nothing but black.
+    fn logo_quads<'a>(&self, show: &'a Show) -> Vec<QuadDraw<'a>> {
+        let Some(t) = self.tex(Src::Image(&show.logo)).filter(|_| show.blank == Blank::Logo) else { return Vec::new() };
+        let p = fit::fit(t.w as f32, t.h as f32, Rect::FULL, Fit::Contain, Crop::Center);
+        vec![QuadDraw { src: Src::Image(&show.logo), inst: QuadInstance::new(to_clip(p.dest), p.uv, [1.0; 4]) }]
     }
 
     fn scene_quads<'a>(&self, show: &Show, scene: &'a Scene, clean: bool) -> Vec<QuadDraw<'a>> {

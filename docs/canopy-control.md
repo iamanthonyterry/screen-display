@@ -68,6 +68,15 @@ Notes go to every remote page that is open, and to pages that join later, once: 
 
 Beam's host PIN doesn't block these commands: the app talks to Beam with its own host cookie.
 
+Added in 2.0 (1.x answers "Unknown command"):
+
+| Command | Arguments | Notes |
+| --- | --- | --- |
+| `blank.set` | `mode`: `off`, `black`, `logo` | Covers every output. `canvas.blank` in the status says which. |
+| `logo.set` | `file`: a picture already in the settings folder, or empty | |
+
+2.0 answers "not available" to `ndi.size`, the `notes.*` commands, `beam.output` and Beam's `teams` and `quiz` modes.
+
 ## Status
 
 ```json

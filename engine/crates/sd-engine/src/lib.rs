@@ -3,6 +3,7 @@
 //! its interface does can hold a frame back.
 
 pub mod beam;
+pub mod control;
 pub mod midi;
 pub mod remote;
 
@@ -68,6 +69,7 @@ pub struct Engine {
     remote: remote::Remote,
     videos: Videos,
     beam: beam::Beam,
+    control: control::Control,
     previewing: AtomicBool,
     /// Phones the host asked to see, newest first, ahead of the other previews.
     preferred: Mutex<Vec<String>>,
@@ -82,18 +84,21 @@ impl Engine {
         let (tx, rx) = channel();
         let gpu = Gpu::headless().map_err(|e| e.to_string())?;
         let videos = Videos::default();
+        let canopy = control::Slot::default();
         let thread = {
+            let canopy = canopy.clone();
             let (hub, stats, videos) = (hub.clone(), stats.clone(), videos.clone());
             let images = dir.join(IMAGES);
             std::thread::Builder::new()
                 .name("engine".into())
-                .spawn(move || run(gpu, hub, stats, rx, &images, &videos))
+                .spawn(move || run(gpu, hub, stats, rx, &images, &videos, &canopy))
                 .map_err(|e| e.to_string())?
         };
         let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
         let beam = beam::Beam::new(&dir)?;
+        let control = control::Control::new(hub.clone(), midi.clone(), canopy)?;
         let engine = Engine {
             hub,
             tx,
@@ -105,6 +110,7 @@ impl Engine {
             remote,
             videos,
             beam,
+            control,
             previewing: AtomicBool::new(false),
             preferred: Mutex::default(),
         };
@@ -219,6 +225,34 @@ impl Engine {
         self.remote.set_pin(pin);
     }
 
+    /// Moves when a controller changes the show.
+    pub fn revision(&self) -> u64 {
+        self.hub.revision()
+    }
+
+    pub fn control_status(&self) -> control::Status {
+        self.control.status()
+    }
+
+    /// Lets Canopy control the app, or stops; remembered for next time.
+    pub fn control_set_on(&self, on: bool) {
+        self.control.set_on(on);
+    }
+
+    pub fn control_new_key(&self) {
+        self.control.new_key();
+    }
+
+    /// How the app's outputs, web remote and Beam stand, as JSON.
+    pub fn control_report(&self, json: &str) {
+        self.control.report(json);
+    }
+
+    /// What controllers asked the app to do since the last call, each as JSON.
+    pub fn control_requests(&self) -> Vec<String> {
+        self.control.requests()
+    }
+
     /// Lets phones join, or stops; the join code on the canvas follows.
     pub fn beam_set_on(&self, on: bool) {
         let url = self.beam.set_on(on);
@@ -322,8 +356,8 @@ impl Engine {
         self.beam.with(|s| s.stop_show());
     }
 
-    pub fn beam_flash(&self) {
-        self.beam.with(|s| s.flash());
+    pub fn beam_flash(&self, on_ms: u32) {
+        self.beam.with(|s| s.flash(on_ms));
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -332,6 +366,7 @@ impl Engine {
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        self.control.close();
         self.remote.close();
         self.beam.set_on(false);
         drop(self.listener.lock().unwrap_or_else(|e| e.into_inner()).take());
@@ -390,15 +425,21 @@ fn present(gpu: &Gpu, w: &Window, program: &Output) -> bool {
 
 /// The picture files the show's layers name.
 fn pictures(show: &Show) -> impl Iterator<Item = &str> {
-    show.scenes.iter().flat_map(|s| &s.layers).filter_map(|l| match &l.kind {
+    let layers = show.scenes.iter().flat_map(|s| &s.layers).filter_map(|l| match &l.kind {
         LayerKind::Image { file, .. } | LayerKind::Background(Background::Image { file, .. }) => Some(file.as_str()),
         _ => None,
-    })
+    });
+    layers.chain((!show.logo.is_empty()).then_some(show.logo.as_str()))
 }
 
 /// The NDI sources on the network, after two seconds of looking. Empty without the NDI runtime.
 pub fn ndi_sources() -> Vec<String> {
     sd_ndi::Ndi::get().map(|n| n.sources(Duration::from_secs(2))).unwrap_or_default()
+}
+
+/// Whether NDI's runtime loads.
+pub fn ndi_available() -> bool {
+    sd_ndi::Ndi::get().is_ok()
 }
 
 /// Where a live picture comes from.
@@ -478,7 +519,7 @@ impl Camera {
     }
 }
 
-fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path, videos: &Videos) {
+fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path, videos: &Videos, canopy: &control::Slot) {
     let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
     let mut program = c.output(PixelFormat::None);
     // One sender for Program and, if asked for, one for the clean feed (true).
@@ -505,6 +546,10 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut watched: HashMap<u32, String> = HashMap::new();
     let mut tile: Option<Output> = None;
     let jpegs = remote::encoder(hub.clone());
+    // Canopy's preview: drawn only while a controller asks, at the rate it asks for.
+    let previews = control::previewer(canopy.clone());
+    let mut shown: Option<Output> = None;
+    let mut preview_due = Instant::now();
     loop {
         let mut restart_ndi = false;
         while let Ok(msg) = rx.try_recv() {
@@ -675,6 +720,20 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
         } else if under.take().is_some() || !sd_net::has_picture(&show) {
             hub.put_picture(None);
         }
+        let want = canopy.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.preview_wanted());
+        if let Some((fps, width)) = want
+            && now >= preview_due
+        {
+            preview_due = now + Duration::from_millis(1000 / u64::from(fps));
+            let out = shown.get_or_insert_with(|| c.output(PixelFormat::Rgba));
+            c.render(&show, out, false);
+            let _ = gpu.device.poll(sd_render::wgpu_poll());
+            out.collect(|f| {
+                let _ = previews.try_send((f.bytes.to_vec(), f.stride, f.width, f.height, width));
+            });
+        } else if want.is_none() {
+            shown = None;
+        }
         for (_, w) in windows.iter().filter(|(id, _)| !watched.contains_key(id)) {
             if !present(&gpu, w, &program) {
                 s.missed_presents += 1;
@@ -687,7 +746,8 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
             let (w, scene, _) = tiles[s.frames as usize % tiles.len()];
             if show.scene(scene).is_some() {
                 let mut other = show.clone();
-                (other.program, other.take) = (scene.clone(), None);
+                // Tiles show the scenes themselves, even while the outputs are blanked.
+                (other.program, other.take, other.blank) = (scene.clone(), None, sd_core::Blank::Off);
                 let out = tile.get_or_insert_with(|| c.output(PixelFormat::Rgba));
                 c.render(&other, out, false);
                 present(&gpu, w, out);

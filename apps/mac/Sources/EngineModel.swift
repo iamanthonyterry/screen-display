@@ -10,7 +10,11 @@ final class EngineModel {
     static let pens = ["Red marker", "Highlighter", "White chalk", "Neon cyan", "Green pen", "Blue brush", "Black pen", "Custom", "Eraser"]
 
     @ObservationIgnored private(set) var engine: Engine?
-    @ObservationIgnored private var outputWindow: NSWindow?
+    @ObservationIgnored var outputWindow: NSWindow?
+    /// The display the output was last opened on, so Canopy hears when it is lost.
+    @ObservationIgnored var wantedDisplay = ""
+    var canopy: ControlStatus?
+    @ObservationIgnored var revision: UInt64 = 0
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
     /// The tempo both the beat show and the sequencer play at.
@@ -63,7 +67,12 @@ final class EngineModel {
         }
     }
     var showControls = true
-    var fullScreen = false { didSet { placeOutput(reopen: false) } }
+    var fullScreen = false {
+        didSet {
+            if !fullScreen { wantedDisplay = "" }
+            placeOutput(reopen: false)
+        }
+    }
     var ndi = false { didSet { engine?.setNdi(on: ndi) } }
     var syphon = false { didSet { engine?.setSyphon(on: syphon) } }
 
@@ -124,6 +133,10 @@ final class EngineModel {
                 self?.readNotice()
             }
         }
+        // Also while a menu, slider or file panel is held, so Canopy isn't left waiting.
+        RunLoop.main.add(Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.serveCanopy() }
+        }, forMode: .common)
         for name in [NSApplication.didChangeScreenParametersNotification, AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.devicesChanged() }
@@ -141,6 +154,9 @@ final class EngineModel {
         case "f": fullScreen.toggle()
         case "c": send(["c": "ink.clear"])
         case "h": send(["c": "ink.toggle"])
+        case "b": toggleBlank("black")
+        // No file panel from a key: it could open over the audience's screen.
+        case "l": toggleBlank("logo")
         case "z": send(["c": "ink.undo"])
         case "e": send(["c": "pen.eraser"])
         case "p": send(["c": "pen.next"])
@@ -234,7 +250,7 @@ final class EngineModel {
         sequenceStart = start == 0 ? nil : Date(timeIntervalSince1970: Double(start) / 1000)
     }
 
-    func beamFlash() { engine?.beamFlash() }
+    func beamFlash(ms: Int = 120) { engine?.beamFlash(onMs: UInt32(ms)) }
 
     /// Beam's QR code as a layer; it shows nothing while phones can't join.
     func addJoinCode() {
@@ -269,7 +285,7 @@ final class EngineModel {
         placeOutput(reopen: false)
     }
 
-    private func refresh() {
+    func refresh() {
         guard let json = engine?.showJson() else { return }
         do {
             show = try JSONDecoder().decode(ShowState.self, from: Data(json.utf8))
@@ -338,6 +354,18 @@ final class EngineModel {
     var cameraName: String {
         let device = show.sources.first { $0.id == show.background?.source }?.device ?? ""
         return camera(device)
+    }
+
+    // MARK: Black and logo
+
+    /// Covers every output, or uncovers it when it is already covered this way.
+    func toggleBlank(_ mode: String) {
+        send(["c": "blank.set", "mode": show.blank == mode ? "off" : mode])
+    }
+
+    func chooseLogo() {
+        guard let picture = importPicture() else { return }
+        send(["c": "logo.set", "file": picture.file])
     }
 
     // MARK: Pictures
@@ -602,6 +630,8 @@ final class EngineModel {
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)
         outputWindow = window
+        // Kept when the output falls back to another display, so that reads as lost.
+        if reopen || wantedDisplay.isEmpty { wantedDisplay = screen.displayID }
     }
 
     func quit() {

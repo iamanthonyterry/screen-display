@@ -26,6 +26,7 @@ use thiserror::Error;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
+use crate::host;
 use crate::hub::{Hub, Push};
 use crate::key;
 
@@ -101,7 +102,26 @@ struct Shared {
     preview: broadcast::Sender<Preview>,
     /// Told whenever the list of clients changes, so the status can be sent again.
     clients_changed: broadcast::Sender<()>,
+    /// How the app says its outputs, web remote and Beam stand; none without an app.
+    report: Mutex<Option<Value>>,
+    /// What controllers asked the app to do, oldest first.
+    requests: Mutex<Requests>,
+    /// The number of the last request the app has acted on and reported back.
+    done: watch::Sender<u64>,
 }
+
+#[derive(Default)]
+struct Requests {
+    waiting: Vec<(u64, Value)>,
+    last: u64,
+    taken: u64,
+}
+
+/// Long enough for Beam to make its certificates the first time.
+const APP_TIME: Duration = Duration::from_secs(10);
+
+/// More waiting than this and the app has stopped taking them.
+const MAX_REQUESTS: usize = 64;
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -124,7 +144,13 @@ impl Shared {
 
     fn status(&self) -> Value {
         let show = self.hub.show();
-        protocol::status(&show, &self.info, self.client_list())
+        let mut status = protocol::status(&show, &self.info, self.client_list());
+        if let Some(report) = lock(&self.report).as_ref() {
+            status["output"] = report["output"].clone();
+            status["beam"] = report["beam"].clone();
+            status["canvas"]["remote"] = report["remote"].clone();
+        }
+        status
     }
 }
 
@@ -158,6 +184,9 @@ impl ControlServer {
             seq: AtomicU64::new(0),
             preview: broadcast::channel(4).0,
             clients_changed: broadcast::channel(16).0,
+            report: Mutex::default(),
+            requests: Mutex::default(),
+            done: watch::channel(0).0,
         });
         let app = Router::new().route("/", get(info)).route("/info", get(info)).route("/control", get(upgrade)).with_state(shared.clone());
         let (stop, mut stopped) = watch::channel(false);
@@ -189,6 +218,27 @@ impl ControlServer {
         let mut list: Vec<Client> = lock(&self.shared.clients).values().cloned().collect();
         list.sort_by_key(|c| c.id);
         list
+    }
+
+    /// Takes the app's latest report and tells controllers what changed.
+    pub fn report(&self, next: Value) {
+        let before = lock(&self.shared.report).replace(next.clone());
+        // The app acts on what it took before it reports, so those are done now.
+        let taken = lock(&self.shared.requests).taken;
+        self.shared.done.send_if_modified(|d| std::mem::replace(d, taken) != taken);
+        if before.as_ref() == Some(&next) {
+            return;
+        }
+        let events = before.map(|b| host::events(&b, &next)).unwrap_or_default();
+        self.shared.hub.emit(events);
+    }
+
+    pub fn take_requests(&self) -> Vec<Value> {
+        let mut requests = lock(&self.shared.requests);
+        if let Some((n, _)) = requests.waiting.last() {
+            requests.taken = *n;
+        }
+        std::mem::take(&mut requests.waiting).into_iter().map(|(_, r)| r).collect()
     }
 
     /// A new pairing key: every connection closes and must pair again.
@@ -349,7 +399,11 @@ async fn connection(s: Arc<Shared>, mut socket: WebSocket, ip: IpAddr) {
             m = rx.next() => {
                 let Some(Ok(m)) = m else { break };
                 match m {
-                    Message::Text(t) => on_message(&s, id, &t),
+                    Message::Text(t) => match on_message(&s, id, &t) {
+                        Answer::Now(m) => m,
+                        // The next command isn't read until this one is in effect.
+                        Answer::Asked(n, m) => Some(finish(&s, n, &m).await),
+                    },
                     Message::Pong(_) => { alive = true; None }
                     Message::Close(_) => break,
                     _ => None,
@@ -423,13 +477,60 @@ fn check_auth(s: &Shared, ip: IpAddr, nonce: &str, proof: &str) -> AuthResult {
     AuthResult::Ok
 }
 
-/// One message from a paired client: returns what to send back.
-fn on_message(s: &Shared, id: u64, t: &str) -> Option<Message> {
-    let m: Value = serde_json::from_str(t).ok()?;
+enum Answer {
+    Now(Option<Message>),
+    /// Handed to the app as request `n`; the result waits until it has acted.
+    Asked(u64, Value),
+}
+
+fn failed(cid: String, error: impl Into<String>) -> Message {
+    text(&json!({ "t": "result", "id": cid, "ok": false, "error": error.into() }))
+}
+
+/// Waits for the app to act on request `n`, then answers by how things stand.
+async fn finish(s: &Shared, n: u64, m: &Value) -> Message {
+    let cid = protocol::command_id(m);
+    let mut done = s.done.subscribe();
+    let acted = tokio::time::timeout(APP_TIME, done.wait_for(|d| *d >= n)).await.is_ok();
+    if !acted {
+        // Withdrawn, so that it can't happen later, after Canopy has given up on it.
+        lock(&s.requests).waiting.retain(|(k, _)| *k != n);
+        return failed(cid, "Screen Display did not respond");
+    }
+    let report = lock(&s.report).clone().unwrap_or_default();
+    let once = matches!(m["c"].as_str(), Some("beam.start" | "beam.stop" | "beam.flash"));
+    match host::run(&report, m) {
+        Some(Err(error)) => failed(cid, error),
+        Some(Ok(Some(_))) if !once => failed(cid, host::why(&report, m)),
+        _ => text(&json!({ "t": "result", "id": cid, "ok": true })),
+    }
+}
+
+/// One message from a paired client: what to send back, or what to wait for.
+fn on_message(s: &Shared, id: u64, t: &str) -> Answer {
+    let Ok(m) = serde_json::from_str::<Value>(t) else { return Answer::Now(None) };
+    if m["t"] == "cmd" {
+        let report = lock(&s.report);
+        if let Some(Ok(Some(request))) = report.as_ref().and_then(|r| host::run(r, &m)) {
+            drop(report);
+            let mut requests = lock(&s.requests);
+            if requests.waiting.len() >= MAX_REQUESTS {
+                return Answer::Now(Some(failed(protocol::command_id(&m), "Screen Display is busy")));
+            }
+            requests.last += 1;
+            let n = requests.last;
+            requests.waiting.push((n, request));
+            return Answer::Asked(n, m);
+        }
+    }
+    Answer::Now(reply_to(s, id, t, &m))
+}
+
+fn reply_to(s: &Shared, id: u64, t: &str, m: &Value) -> Option<Message> {
     match m["t"].as_str()? {
         "ping" => Some(text(&json!({ "t": "pong" }))),
         "cmd" => {
-            let cid = protocol::command_id(&m);
+            let cid = protocol::command_id(m);
             let reply = |ok: bool, already: bool| {
                 let mut r = json!({ "t": "result", "id": cid, "ok": ok });
                 if already {
@@ -461,7 +562,12 @@ fn on_message(s: &Shared, id: u64, t: &str) -> Option<Message> {
                     let already = lock(&s.clients).get_mut(&id).map(|c| c.preview.take().is_none()).unwrap_or(true);
                     reply(true, already)
                 }
-                _ => s.hub.handle_protocol(t).map(|r| text(&r)),
+                _ => match lock(&s.report).as_ref().and_then(|r| host::run(r, m)) {
+                    // Requests went to the app above, so this is "already" or a refusal.
+                    Some(Ok(_)) => reply(true, true),
+                    Some(Err(error)) => Some(failed(cid, error)),
+                    None => s.hub.handle_protocol(t).map(|r| text(&r)),
+                },
             }
         }
         _ => None,

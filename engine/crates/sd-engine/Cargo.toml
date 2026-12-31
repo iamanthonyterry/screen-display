@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 tokio.workspace = true
+gethostname.workspace = true
 getrandom.workspace = true
 sd-core.workspace = true
 sd-render.workspace = true
