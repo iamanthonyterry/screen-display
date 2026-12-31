@@ -7,6 +7,7 @@
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::cue::{Cue, MAX_CUES};
 use crate::ink::{MAX_POINTS, MAX_STROKES};
 use crate::layer::{Background, Crop, Fit, Layer, LayerKind, Rect};
 use crate::pens::{self, CUSTOM, ERASER, PENS};
@@ -186,6 +187,38 @@ pub enum Command {
         #[serde(default = "fade_ms")]
         ms: u32,
     },
+
+    // ---- new: the cue list ----
+    /// A cue for `scene`, or for the scene on screen, at the end of the list.
+    #[serde(rename = "cue.add")]
+    CueAdd {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        scene: Option<String>,
+        #[serde(default)]
+        ms: u32,
+    },
+    #[serde(rename = "cue.update")]
+    CueUpdate {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        ms: Option<u32>,
+    },
+    /// Moves a cue up (`by` below 0) or down one place.
+    #[serde(rename = "cue.move")]
+    CueMove { id: String, by: i32 },
+    #[serde(rename = "cue.remove")]
+    CueRemove { id: String },
+    #[serde(rename = "cue.jump")]
+    CueJump { id: String },
+    #[serde(rename = "cue.go")]
+    CueGo {},
+    #[serde(rename = "cue.back")]
+    CueBack {},
 
     // ---- new: the view toggle ----
     #[serde(rename = "view.set")]
@@ -618,9 +651,7 @@ impl Show {
                 if self.scene(&id).is_none() {
                     return Err(CommandError::NotFound("scene"));
                 }
-                if ms != 0 && !(100..=5000).contains(&ms) {
-                    return Err(bad("ms must be 0, or 100 to 5000"));
-                }
+                check_fade(ms)?;
                 if self.program == id {
                     return Ok(Already);
                 }
@@ -644,6 +675,59 @@ impl Show {
                 }
                 Ok(self.take(ms))
             }
+
+            CueAdd { id, name, scene, ms } => {
+                if !valid_id(&id) || self.cues.iter().any(|c| c.id == id) {
+                    return Err(bad("cue id must be new, 1 to 16 letters or digits"));
+                }
+                if self.cues.len() >= MAX_CUES {
+                    return Err(CommandError::TooMany("cues"));
+                }
+                check_fade(ms)?;
+                let scene = scene.unwrap_or_else(|| self.program.clone());
+                let found = self.scene(&scene).ok_or(CommandError::NotFound("scene"))?;
+                let name = name.unwrap_or_else(|| found.name.clone()).chars().take(60).collect();
+                self.cues.push(Cue { id, name, scene, ms });
+                Ok(Changed)
+            }
+            CueUpdate { id, name, ms } => {
+                if let Some(ms) = ms {
+                    check_fade(ms)?;
+                }
+                let cue = self.cues.iter_mut().find(|c| c.id == id).ok_or(CommandError::NotFound("cue"))?;
+                let before = cue.clone();
+                if let Some(name) = name {
+                    cue.name = name.chars().take(60).collect();
+                }
+                cue.ms = ms.unwrap_or(cue.ms);
+                Ok(changed_if(*cue != before))
+            }
+            CueMove { id, by } => {
+                let i = self.cues.iter().position(|c| c.id == id).ok_or(CommandError::NotFound("cue"))?;
+                let j = if by < 0 { i.checked_sub(1) } else { (by > 0 && i + 1 < self.cues.len()).then_some(i + 1) };
+                if let Some(j) = j {
+                    self.cues.swap(i, j);
+                }
+                Ok(changed_if(j.is_some()))
+            }
+            CueRemove { id } => {
+                let i = self.cues.iter().position(|c| c.id == id).ok_or(CommandError::NotFound("cue"))?;
+                self.cues.remove(i);
+                if self.cue == id {
+                    // Go then carries on with the cue that followed it.
+                    self.cue = i.checked_sub(1).map(|p| self.cues[p].id.clone()).unwrap_or_default();
+                }
+                Ok(Changed)
+            }
+            CueJump { id } => {
+                let cue = self.cues.iter().find(|c| c.id == id).ok_or(CommandError::NotFound("cue"))?;
+                if self.scene(&cue.scene).is_none() {
+                    return Err(CommandError::NotFound("scene"));
+                }
+                Ok(self.play_cue(&id))
+            }
+            CueGo {} => Ok(self.cue_go()),
+            CueBack {} => Ok(self.cue_back()),
 
             ViewSet { mode } => {
                 let changed = self.view != mode;
@@ -751,6 +835,14 @@ impl Show {
         self.take = (ms > 0).then(|| Take { from, to: self.program.clone(), ms, elapsed_ms: 0 });
         Changed
     }
+}
+
+/// 0 is a cut.
+fn check_fade(ms: u32) -> Result<(), CommandError> {
+    if ms != 0 && !(100..=5000).contains(&ms) {
+        return Err(bad("ms must be 0, or 100 to 5000"));
+    }
+    Ok(())
 }
 
 fn valid_id(id: &str) -> bool {

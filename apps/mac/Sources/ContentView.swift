@@ -18,7 +18,7 @@ struct ContentView: View {
                 .accessibilityLabel("Writing surface")
                 .overlay(alignment: .top) {
                     if model.show.blank != "off" {
-                        Text(model.show.blank == "black" ? "Outputs are black" : "Outputs show the logo")
+                        Text(["black": "Outputs are black", "logo": "Outputs show the logo"][model.show.blank] ?? "Outputs show the test pattern")
                             .padding(.horizontal, 16).padding(.vertical, 8).background(.red, in: Capsule())
                             .foregroundStyle(.white).padding(.top, 16).allowsHitTesting(false)
                     }

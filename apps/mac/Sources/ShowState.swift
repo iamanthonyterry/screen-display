@@ -39,6 +39,7 @@ struct ShowState: Decodable {
         }
     }
     struct Scene: Decodable, Identifiable { var id: String; var name: String; var layers: [Layer] }
+    struct Cue: Decodable, Identifiable { var id: String; var name: String; var scene: String; var ms: Int }
     struct Source: Decodable { var id: String; var name: String; var device: String?; var file: String?; var source: String?; var phone: String?; var kind: String }
 
     var pen = 0
@@ -47,12 +48,22 @@ struct ShowState: Decodable {
     var areaWidth = "full"
     var areaSide = "left"
     var ink = Ink()
-    /// "off", "black" or "logo": what covers the outputs.
+    /// "off", "black", "logo" or "test": what covers the outputs.
     var blank = "off"
     var logo = ""
     var program = ""
     var scenes: [Scene] = []
     var sources: [Source] = []
+    var cues: [Cue] = []
+    /// The cue last played, empty before the first.
+    var cue = ""
+
+    func has(scene: String) -> Bool { scenes.contains { $0.id == scene } }
+    /// The cue Go would play.
+    var nextCue: Cue? {
+        let from = cues.firstIndex { $0.id == cue }.map { $0 + 1 } ?? 0
+        return cues.dropFirst(from).first { has(scene: $0.scene) }
+    }
 
     var layers: [Layer] { scenes.first { $0.id == program }?.layers ?? [] }
     /// The video files among the sources the scene on screen draws, as source id to file.

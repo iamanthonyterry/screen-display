@@ -71,10 +71,44 @@ final class EngineModel {
         didSet {
             if !fullScreen { wantedDisplay = "" }
             placeOutput(reopen: false)
+            saveOutputs()
         }
     }
-    var ndi = false { didSet { engine?.setNdi(on: ndi) } }
-    var syphon = false { didSet { engine?.setSyphon(on: syphon) } }
+    var ndi = false {
+        didSet {
+            engine?.setNdi(on: ndi)
+            saveOutputs()
+        }
+    }
+    var syphon = false {
+        didSet {
+            engine?.setSyphon(on: syphon)
+            saveOutputs()
+        }
+    }
+
+    /// Which outputs are on, kept beside the show so a restart or a crash brings them back.
+    private struct Outputs: Codable { var fullScreen, ndi, syphon: Bool }
+    @ObservationIgnored private var quitting = false
+
+    private func saveOutputs() {
+        guard !quitting else { return }
+        do {
+            let data = try JSONEncoder().encode(Outputs(fullScreen: fullScreen, ndi: ndi, syphon: syphon))
+            try data.write(to: folder.appending(path: "outputs.json"), options: .atomic)
+        } catch {
+            NSLog("Screen Display could not save its outputs: %@", error.localizedDescription)
+        }
+    }
+
+    func restoreOutputs() {
+        guard let data = try? Data(contentsOf: folder.appending(path: "outputs.json")),
+              let was = try? JSONDecoder().decode(Outputs.self, from: data) else { return }
+        ndi = was.ndi
+        syphon = was.syphon
+        // With one display, full screen would cover the controls.
+        if was.fullScreen, NSScreen.screens.count > 1 { fullScreen = true }
+    }
 
     init() {
         bringOver1x()
@@ -145,6 +179,12 @@ final class EngineModel {
     }
 
     private func shortcut(_ event: NSEvent) -> Bool {
+        // Page Down and Page Up, as a presentation clicker sends them: also while a name field
+        // has the cursor. A held key must not run through the show.
+        if !(event.window is NSPanel), event.keyCode == 121 || event.keyCode == 116 {
+            if !event.isARepeat { event.keyCode == 121 ? go() : back() }
+            return true
+        }
         // Not while typing, and not in the color or file panels.
         guard !(event.window is NSPanel), !(event.window?.firstResponder is NSText),
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -354,6 +394,17 @@ final class EngineModel {
     var cameraName: String {
         let device = show.sources.first { $0.id == show.background?.source }?.device ?? ""
         return camera(device)
+    }
+
+    // MARK: Cues
+
+    func go() { play(["c": "cue.go"]) }
+    func back() { play(["c": "cue.back"]) }
+    func jump(_ id: String) { play(["c": "cue.jump", "id": id]) }
+
+    private func play(_ command: [String: Any]) {
+        placing = nil
+        send(command)
     }
 
     // MARK: Black and logo
@@ -635,6 +686,7 @@ final class EngineModel {
     }
 
     func quit() {
+        quitting = true
         fullScreen = false
         do {
             try engine?.stop()

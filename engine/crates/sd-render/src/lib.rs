@@ -603,6 +603,7 @@ impl Compositor {
                 passes.push((out.view(), false, vec![QuadDraw { src: Src::Fade, inst: all }]));
             }
             (None, Some(scene)) => passes.push((out.view(), true, self.scene_quads(show, scene, clean))),
+            (None, None) if show.blank == Blank::Test => passes.push((out.view(), true, Self::test_quads())),
             (None, None) => passes.push((out.view(), true, self.logo_quads(show))),
         }
 
@@ -643,6 +644,22 @@ impl Compositor {
     }
 
     /// What is drawn instead of a scene: the logo, whole and centered, or nothing but black.
+    /// 75% color bars inside a white border, which shows a screen that crops the picture.
+    fn test_quads<'a>() -> Vec<QuadDraw<'a>> {
+        const BARS: [[f32; 3]; 7] = [[1., 1., 1.], [1., 1., 0.], [0., 1., 1.], [0., 1., 0.], [1., 0., 1.], [1., 0., 0.], [0., 0., 1.]];
+        const EDGE: f32 = 8.0;
+        let quad = |r: Rect, [red, green, blue]: [f32; 3]| QuadDraw {
+            src: Src::White,
+            inst: QuadInstance::new(to_clip(r), [0.0, 0.0, 1.0, 1.0], [red, green, blue, 1.0]),
+        };
+        let w = (FRAME_W - 2.0 * EDGE) / BARS.len() as f32;
+        let bars = BARS
+            .iter()
+            .enumerate()
+            .map(|(i, c)| quad(Rect { x: EDGE + i as f32 * w, y: EDGE, w, h: FRAME_H - 2.0 * EDGE }, c.map(|v| v * 0.75)));
+        std::iter::once(quad(Rect::FULL, [1.0; 3])).chain(bars).collect()
+    }
+
     fn logo_quads<'a>(&self, show: &'a Show) -> Vec<QuadDraw<'a>> {
         let Some(t) = self.tex(Src::Image(&show.logo)).filter(|_| show.blank == Blank::Logo) else { return Vec::new() };
         let p = fit::fit(t.w as f32, t.h as f32, Rect::FULL, Fit::Contain, Crop::Center);

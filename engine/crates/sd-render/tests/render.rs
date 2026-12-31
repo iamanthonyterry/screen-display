@@ -253,6 +253,10 @@ fn black_and_logo_replace_the_scene() {
     let p = shot(&mut c, &s, false);
     assert_eq!(p.at(960.0, 540.0), [0, 255, 0, 255]);
     assert_eq!(p.at(100.0, 540.0), [0, 0, 0, 255]);
+    run(&mut s, json!({"c": "blank.set", "mode": "test"}));
+    let p = shot(&mut c, &s, false);
+    assert_eq!(p.at(2.0, 540.0), [255, 255, 255, 255], "the border");
+    assert!(near(p.at(960.0, 540.0), [0, 191, 0, 255], 2), "the middle bar is green");
     run(&mut s, json!({"c": "blank.set", "mode": "off"}));
     assert_eq!(shot(&mut c, &s, false).at(1900.0, 1070.0), [0, 0, 255, 255]);
 }

@@ -12,6 +12,7 @@ struct Inspector: View {
     var body: some View {
         Form {
             Scenes(model: model)
+            Cues(model: model)
             background
             Section("Drawing area") {
                 Picker("Width", selection: command("area.set", "width", model.show.areaWidth)) {
@@ -53,6 +54,7 @@ struct Inspector: View {
                     Button(model.show.logo.isEmpty ? "Choose…" : "Change…") { model.chooseLogo() }
                         .accessibilityLabel("Choose the logo picture")
                 }
+                Toggle("Test pattern", isOn: Binding(get: { model.show.blank == "test" }, set: { _ in model.toggleBlank("test") }))
             }
             CanopyControls(model: model)
         }
