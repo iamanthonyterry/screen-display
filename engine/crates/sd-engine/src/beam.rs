@@ -399,9 +399,12 @@ mod tests {
         assert!(check_certificate(&cert, &key, "beam.example.org", &ca).unwrap_err().contains("is not for"));
         assert!(check_certificate(&cert, &other_key, "localhost", &ca).unwrap_err().contains("private key"));
         assert!(check_certificate("junk", &key, "localhost", &ca).unwrap_err().contains("PEM"));
-        // The self-made certificate is not one a phone would take.
-        let public = std::fs::read_to_string(PUBLIC_ROOTS).unwrap();
-        assert!(check_certificate(&cert, &key, "localhost", &public).unwrap_err().contains("would not trust"));
+        // The self-made certificate is not one a phone would take. Only macOS keeps its roots there.
+        #[cfg(target_os = "macos")]
+        {
+            let public = std::fs::read_to_string(PUBLIC_ROOTS).unwrap();
+            assert!(check_certificate(&cert, &key, "localhost", &public).unwrap_err().contains("would not trust"));
+        }
 
         save_domain(&dir, "beam.example.org", &cert, &key).unwrap();
         certificates(&dir, Ipv4Addr::new(10, 0, 0, 5)).unwrap();

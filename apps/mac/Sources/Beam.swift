@@ -75,10 +75,10 @@ struct BeamDomain: View {
             file("Private key", $key)
             Button("Use this certificate") {
                 guard let certificate, let key else { return }
-                refused = model.setBeamDomain(domain, certificate: certificate, key: key)
+                refused = model.setBeamDomain(name, certificate: certificate, key: key)
                 if refused.isEmpty { (domain, self.certificate, self.key) = ("", nil, nil) }
             }
-            .disabled(domain.isEmpty || certificate == nil || key == nil)
+            .disabled(name.isEmpty || certificate == nil || key == nil)
             if !beam.domain.isEmpty {
                 Button("Remove it") { refused = model.clearBeamDomain() }
             }
@@ -87,6 +87,9 @@ struct BeamDomain: View {
             }
         }
     }
+
+    /// A renewal keeps the name, so it need not be typed again.
+    private var name: String { domain.isEmpty ? beam.domain : domain }
 
     private func file(_ title: String, _ chosen: Binding<URL?>) -> some View {
         LabeledContent(title) {
