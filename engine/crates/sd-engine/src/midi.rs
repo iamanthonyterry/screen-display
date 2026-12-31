@@ -33,6 +33,8 @@ pub fn actions() -> Vec<Action> {
         ("nextPen", "Next pen", Some(62), Command::PenNext {}),
         ("prevPen", "Previous pen", Some(63), Command::PenPrev {}),
         ("undo", "Undo stroke", Some(70), Command::InkUndo {}),
+        ("go", "Go (next cue)", None, Command::CueGo {}),
+        ("back", "Back (previous cue)", None, Command::CueBack {}),
     ];
     let pens = PENS.iter().enumerate().map(|(i, pen)| Action {
         id: format!("pen{i}"),

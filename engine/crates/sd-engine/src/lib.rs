@@ -10,7 +10,7 @@ pub mod remote;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -70,6 +70,8 @@ pub struct Engine {
     videos: Videos,
     beam: beam::Beam,
     control: control::Control,
+    /// Saves the show as it changes; dropping the sender ends it.
+    saver: Mutex<Option<(Sender<()>, JoinHandle<()>)>>,
     previewing: AtomicBool,
     /// Phones the host asked to see, newest first, ahead of the other previews.
     preferred: Mutex<Vec<String>>,
@@ -99,6 +101,7 @@ impl Engine {
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
         let beam = beam::Beam::new(&dir)?;
         let control = control::Control::new(hub.clone(), midi.clone(), canopy)?;
+        let saver = Mutex::new(Some(autosave(hub.clone(), dir.clone())?));
         let engine = Engine {
             hub,
             tx,
@@ -111,6 +114,7 @@ impl Engine {
             videos,
             beam,
             control,
+            saver,
             previewing: AtomicBool::new(false),
             preferred: Mutex::default(),
         };
@@ -259,6 +263,25 @@ impl Engine {
         let _ = self.tx.send(Msg::Join(url));
     }
 
+    /// Uses the organization's own certificate for Beam; phones then join with nothing to install.
+    pub fn beam_set_domain(&self, domain: &str, cert: &str, key: &str) -> Result<(), String> {
+        self.beam.set_domain(domain, cert.as_ref(), key.as_ref())?;
+        self.beam_restart();
+        Ok(())
+    }
+
+    pub fn beam_clear_domain(&self) -> Result<(), String> {
+        self.beam.clear_domain()?;
+        self.beam_restart();
+        Ok(())
+    }
+
+    fn beam_restart(&self) {
+        if self.beam.wanted() {
+            self.beam_set_on(true);
+        }
+    }
+
     pub fn beam_status(&self) -> beam::Status {
         if self.beam.moved() {
             self.beam_set_on(true);
@@ -370,12 +393,41 @@ impl Engine {
         self.remote.close();
         self.beam.set_on(false);
         drop(self.listener.lock().unwrap_or_else(|e| e.into_inner()).take());
+        // Ended first, so it can't write at the same time as the last save.
+        if let Some((end, thread)) = self.saver.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            drop(end);
+            let _ = thread.join();
+        }
         let _ = self.tx.send(Msg::Stop);
         if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = t.join();
         }
         self.save()
     }
+}
+
+/// How much of a service a crash can lose.
+const AUTOSAVE: Duration = Duration::from_secs(2);
+
+/// On a thread of its own: writing waits for the disk, which mustn't stall a picture.
+fn autosave(hub: Hub, dir: PathBuf) -> Result<(Sender<()>, JoinHandle<()>), String> {
+    let (end, ended) = channel::<()>();
+    let mut saved = hub.show().clone();
+    let thread = std::thread::Builder::new()
+        .name("autosave".into())
+        .spawn(move || {
+            while let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(AUTOSAVE) {
+                let show = hub.show().clone();
+                if show != saved {
+                    match sd_store::save_show(&dir, &show) {
+                        Ok(()) => saved = show,
+                        Err(e) => eprintln!("{e}"),
+                    }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok((end, thread))
 }
 
 struct Window {
@@ -799,6 +851,23 @@ fn wanted_phones(show: &sd_core::Show, online: &[String], preview: bool, first: 
 #[cfg(test)]
 mod phone_tests {
     use super::*;
+
+    #[test]
+    fn a_change_is_saved_without_quitting() {
+        let dir = std::env::temp_dir().join(format!("sd-autosave-{}", std::process::id()));
+        let hub = sd_net::Hub::new(sd_core::Show::new());
+        let (end, thread) = super::autosave(hub.clone(), dir.clone()).unwrap();
+        hub.apply(serde_json::from_str(r#"{"c":"cue.add","id":"a"}"#).unwrap()).unwrap();
+        // A slow disk gets time.
+        let saved = |_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            sd_store::load(&dir).is_ok_and(|(_, show)| show.cues.len() == 1)
+        };
+        assert!((0..150).any(saved));
+        drop(end);
+        thread.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_phone_on_air_outlasts_the_previews() {

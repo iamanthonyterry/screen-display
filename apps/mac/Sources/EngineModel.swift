@@ -70,11 +70,54 @@ final class EngineModel {
     var fullScreen = false {
         didSet {
             if !fullScreen { wantedDisplay = "" }
+            fullScreenWaiting = false
             placeOutput(reopen: false)
+            saveOutputs()
         }
     }
-    var ndi = false { didSet { engine?.setNdi(on: ndi) } }
-    var syphon = false { didSet { engine?.setSyphon(on: syphon) } }
+    var ndi = false {
+        didSet {
+            engine?.setNdi(on: ndi)
+            saveOutputs()
+        }
+    }
+    var syphon = false {
+        didSet {
+            engine?.setSyphon(on: syphon)
+            saveOutputs()
+        }
+    }
+
+    /// Which outputs are on, kept beside the show so a restart or a crash brings them back.
+    private struct Outputs: Codable { var fullScreen, ndi, syphon: Bool }
+    @ObservationIgnored private var quitting = false
+    /// Full screen was on, and the second display hasn't turned up yet since the restart.
+    @ObservationIgnored private var fullScreenWaiting = false
+
+    private func saveOutputs() {
+        guard !quitting else { return }
+        do {
+            let data = try JSONEncoder().encode(Outputs(fullScreen: fullScreen || fullScreenWaiting, ndi: ndi, syphon: syphon))
+            try data.write(to: folder.appending(path: "outputs.json"), options: .atomic)
+        } catch {
+            NSLog("Screen Display could not save its outputs: %@", error.localizedDescription)
+        }
+    }
+
+    func restoreOutputs() {
+        guard let data = try? Data(contentsOf: folder.appending(path: "outputs.json")),
+              let was = try? JSONDecoder().decode(Outputs.self, from: data) else { return }
+        // Before the others, whose changes save all three.
+        fullScreenWaiting = was.fullScreen
+        ndi = was.ndi
+        syphon = was.syphon
+        openWaitingFullScreen()
+    }
+
+    /// With one display, full screen would cover the controls.
+    private func openWaitingFullScreen() {
+        if fullScreenWaiting, NSScreen.screens.count > 1 { fullScreen = true }
+    }
 
     init() {
         bringOver1x()
@@ -145,6 +188,19 @@ final class EngineModel {
     }
 
     private func shortcut(_ event: NSEvent) -> Bool {
+        // Page Down and Page Up, as a presentation clicker sends them: also while a name field
+        // has the cursor. A held key must not run through the show.
+        if !(event.window is NSPanel), event.keyCode == 121 || event.keyCode == 116 {
+            if !event.isARepeat { event.keyCode == 121 ? go() : back() }
+            return true
+        }
+        // ⌘Z and ⇧⌘Z, here so they work with the drawing toolbar folded away. A text field keeps its own.
+        if !(event.window is NSPanel), !(event.window?.firstResponder is NSText),
+           event.charactersIgnoringModifiers?.lowercased() == "z",
+           event.modifierFlags.intersection([.command, .control, .option]) == .command {
+            send(["c": event.modifierFlags.contains(.shift) ? "ink.redo" : "ink.undo"])
+            return true
+        }
         // Not while typing, and not in the color or file panels.
         guard !(event.window is NSPanel), !(event.window?.firstResponder is NSText),
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -229,6 +285,27 @@ final class EngineModel {
         beam = engine?.beamStatus()
     }
 
+    /// Returns why it was refused, or nothing.
+    func setBeamDomain(_ domain: String, certificate: URL, key: URL) -> String {
+        defer { beam = engine?.beamStatus() }
+        do {
+            try engine?.beamSetDomain(domain: domain, cert: certificate.path, key: key.path)
+            return ""
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func clearBeamDomain() -> String {
+        defer { beam = engine?.beamStatus() }
+        do {
+            try engine?.beamClearDomain()
+            return ""
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func setBeamLook(_ look: BeamLook) {
         engine?.beamSetLook(look: look)
         beam = engine?.beamStatus()
@@ -282,6 +359,7 @@ final class EngineModel {
     private func devicesChanged() {
         findCameras()
         screens = NSScreen.screens.map(\.localizedName)
+        openWaitingFullScreen()
         placeOutput(reopen: false)
     }
 
@@ -354,6 +432,17 @@ final class EngineModel {
     var cameraName: String {
         let device = show.sources.first { $0.id == show.background?.source }?.device ?? ""
         return camera(device)
+    }
+
+    // MARK: Cues
+
+    func go() { play(["c": "cue.go"]) }
+    func back() { play(["c": "cue.back"]) }
+    func jump(_ id: String) { play(["c": "cue.jump", "id": id]) }
+
+    private func play(_ command: [String: Any]) {
+        placing = nil
+        send(command)
     }
 
     // MARK: Black and logo
@@ -618,11 +707,20 @@ final class EngineModel {
             words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -90),
         ])
         outputNotice = words
-        let tools = NSHostingView(rootView: OutputTools(model: self))
+        // The open bar sits in the middle and folds to the bottom right corner.
+        var middle: NSLayoutConstraint?, corner: NSLayoutConstraint?
+        let tools = NSHostingView(rootView: DrawingTools(model: self, fullScreen: true) { folded in
+            // Off first, so the two never hold at once.
+            (folded ? middle : corner)?.isActive = false
+            (folded ? corner : middle)?.isActive = true
+        })
         tools.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(tools)
+        let folded = !UserDefaults.standard.bool(forKey: "outputTools")
+        middle = tools.centerXAnchor.constraint(equalTo: content.centerXAnchor)
+        corner = tools.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16)
+        (folded ? corner : middle)?.isActive = true
         NSLayoutConstraint.activate([
-            tools.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             tools.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
         ])
         window.contentView = content
@@ -635,6 +733,7 @@ final class EngineModel {
     }
 
     func quit() {
+        quitting = true
         fullScreen = false
         do {
             try engine?.stop()

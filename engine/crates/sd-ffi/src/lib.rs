@@ -75,6 +75,9 @@ pub struct BeamStatus {
     pub on: bool,
     pub url: String,
     pub error: String,
+    pub domain: String,
+    pub expires: String,
+    pub address: String,
     pub phones: Vec<BeamPhone>,
     pub look: BeamLook,
 }
@@ -292,6 +295,14 @@ impl Engine {
         self.0.beam_set_on(on)
     }
 
+    pub fn beam_set_domain(&self, domain: String, cert: String, key: String) -> Result<(), EngineError> {
+        self.0.beam_set_domain(&domain, &cert, &key).map_err(EngineError::Failed)
+    }
+
+    pub fn beam_clear_domain(&self) -> Result<(), EngineError> {
+        self.0.beam_clear_domain().map_err(EngineError::Failed)
+    }
+
     pub fn beam_status(&self) -> BeamStatus {
         let s = self.0.beam_status();
         let phones = s
@@ -308,7 +319,7 @@ impl Engine {
             })
             .collect();
         let look = BeamLook { color: s.look.color, pattern: s.look.pattern, screen_only: s.look.screen_only };
-        BeamStatus { on: s.on, url: s.url, error: s.error, phones, look }
+        BeamStatus { on: s.on, url: s.url, error: s.error, domain: s.domain, expires: s.expires, address: s.address, phones, look }
     }
 
     pub fn phone_video(&self) -> Vec<PhoneSample> {

@@ -23,9 +23,17 @@ fn certificate() -> (String, String) {
 
 async fn server() -> BeamServer {
     let (cert, key) = certificate();
-    BeamServer::start(BeamConfig { ip: std::net::Ipv4Addr::LOCALHOST, http_port: 0, https_port: 0, ca: cert.clone(), cert, key })
-        .await
-        .unwrap()
+    BeamServer::start(BeamConfig {
+        ip: std::net::Ipv4Addr::LOCALHOST,
+        http_port: 0,
+        https_port: 0,
+        ca: cert.clone(),
+        cert,
+        key,
+        domain: None,
+    })
+    .await
+    .unwrap()
 }
 
 /// Reads from `stream` until what has arrived holds `want`.
@@ -130,6 +138,7 @@ async fn a_port_in_use_is_refused() {
         ca: cert.clone(),
         cert,
         key,
+        domain: None,
     })
     .await;
     assert_eq!(again.err().unwrap().kind(), std::io::ErrorKind::AddrInUse);
@@ -244,4 +253,27 @@ async fn an_asked_phone_sends_its_camera() {
     // No longer wanted: told so, and nothing more is kept.
     server.want_video(&[]);
     until(&mut events, &mut seen, r#""action":"video","on":false"#).await;
+}
+
+#[tokio::test]
+async fn with_a_domain_plain_visits_go_to_the_name_and_there_is_nothing_to_install() {
+    let (cert, key) = certificate();
+    let ip = std::net::Ipv4Addr::LOCALHOST;
+    let domain = Some("beam.example.org".to_string());
+    let server = BeamServer::start(BeamConfig { ip, http_port: 0, https_port: 0, ca: String::new(), cert, key, domain }).await.unwrap();
+    for path in ["/", "/join", "/install", "/setup.html"] {
+        let head = get(server.http_port, path).await;
+        assert!(head.starts_with("HTTP/1.1 307"), "{path}: {head}");
+        assert!(head.contains(&format!("https://beam.example.org:{}/join", server.https_port)), "{head}");
+    }
+    assert!(get(server.http_port, "/ca.crt").await.starts_with("HTTP/1.1 404"));
+    server.stop().await;
+}
+
+async fn get(port: u16, path: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut all = String::new();
+    s.read_to_string(&mut all).await.unwrap();
+    all
 }

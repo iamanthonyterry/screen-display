@@ -73,6 +73,8 @@ pub enum Blank {
     Off,
     Black,
     Logo,
+    /// Color bars, for lining up a screen.
+    Test,
 }
 
 /// The drawing area, as 1.x and the Canopy `area.set` command name it.
@@ -140,6 +142,11 @@ pub struct Show {
     /// The logo's picture file in the settings folder, empty until one is chosen.
     #[serde(default)]
     pub logo: String,
+    #[serde(default)]
+    pub cues: Vec<crate::Cue>,
+    /// The id of the cue last played, empty before the first.
+    #[serde(default)]
+    pub cue: String,
 }
 
 impl Default for Show {
@@ -176,6 +183,8 @@ impl Show {
             take: None,
             blank: Blank::Off,
             logo: String::new(),
+            cues: Vec::new(),
+            cue: String::new(),
         }
     }
 
@@ -261,6 +270,17 @@ impl Show {
         }
         if !self.logo.is_empty() && !crate::command::valid_file(&self.logo) {
             self.logo.clear();
+        }
+        self.cues.truncate(crate::cue::MAX_CUES);
+        let mut seen = std::collections::HashSet::new();
+        self.cues.retain(|c| seen.insert(c.id.clone()));
+        for c in &mut self.cues {
+            if c.ms != 0 {
+                c.ms = c.ms.clamp(100, 5000);
+            }
+        }
+        if !self.cues.iter().any(|c| c.id == self.cue) {
+            self.cue.clear();
         }
         self.pen = self.pen.min(crate::PENS.len() - 1);
         self.size = self.size.clamp(0.5, 3.0);

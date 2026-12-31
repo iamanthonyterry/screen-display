@@ -37,7 +37,13 @@ fn reads_the_pictures_the_show_names() {
         .unwrap();
     assert!(format!("{:?}", engine.show()).contains("pAB12CD34"));
     engine.command(r#"{"c":"background.set","mode":"image","file":"gone.png"}"#).unwrap();
-    std::thread::sleep(Duration::from_millis(400));
+    // A busy CI runner can be slow to report it.
+    for _ in 0..200 {
+        if !engine.stats().error.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert!(engine.stats().error.starts_with("gone.png"), "{}", engine.stats().error);
     // Fit and Keep are sent on their own, and the error goes once nothing names the picture.
     engine.command(r#"{"c":"background.set","fit":"crop"}"#).unwrap();

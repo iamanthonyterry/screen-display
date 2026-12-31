@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = EngineModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["SD_PROOF"] == nil { model.restoreOutputs() }
         Proof.startIfAsked(model)
     }
 

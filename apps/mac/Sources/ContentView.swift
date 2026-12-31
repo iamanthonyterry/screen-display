@@ -3,6 +3,8 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var model: EngineModel
     @AppStorage("multiview") private var multiview = false
+    @AppStorage("canvasTools") private var toolsOpen = true
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,7 +20,7 @@ struct ContentView: View {
                 .accessibilityLabel("Writing surface")
                 .overlay(alignment: .top) {
                     if model.show.blank != "off" {
-                        Text(model.show.blank == "black" ? "Outputs are black" : "Outputs show the logo")
+                        Text(["black": "Outputs are black", "logo": "Outputs show the logo"][model.show.blank] ?? "Outputs show the test pattern")
                             .padding(.horizontal, 16).padding(.vertical, 8).background(.red, in: Capsule())
                             .foregroundStyle(.white).padding(.top, 16).allowsHitTesting(false)
                     }
@@ -27,8 +29,11 @@ struct ContentView: View {
                     if !model.notice.isEmpty {
                         Text(model.notice).padding(.horizontal, 16).padding(.vertical, 8)
                             .background(.black.opacity(0.85), in: Capsule()).foregroundStyle(.white)
-                            .padding(.bottom, 24).allowsHitTesting(false)
+                            .padding(.bottom, 80).allowsHitTesting(false)
                     }
+                }
+                .overlay(alignment: toolsOpen ? .bottom : .bottomTrailing) {
+                    DrawingTools(model: model, fullScreen: false).padding(12)
                 }
                 .onChange(of: model.notice) { _, text in
                     if !text.isEmpty { AccessibilityNotification.Announcement(text).post() }
@@ -42,25 +47,6 @@ struct ContentView: View {
             Inspector(model: model).inspectorColumnWidth(min: 260, ideal: 300, max: 400)
         }
         .toolbar {
-            Picker("Pen", selection: Binding(get: { model.show.pen }, set: { model.send(["c": "pen.set", "pen": $0]) })) {
-                ForEach(EngineModel.pens.indices, id: \.self) { Text(EngineModel.pens[$0]).tag($0) }
-            }
-            // Choosing a color also picks the custom pen.
-            ColorPicker("Pen color", selection: Binding(get: { Color(hex: model.show.customColor) },
-                                                        set: { model.send(["c": "pen.color", "color": $0.hex]) }),
-                        supportsOpacity: false)
-            Slider(value: Binding(get: { model.show.size }, set: { model.send(["c": "pen.size", "size": $0]) }), in: 0.5...3) {
-                Text("Size")
-            }
-            .frame(width: 120)
-            Button("Undo", systemImage: "arrow.uturn.backward") { model.send(["c": "ink.undo"]) }
-                .keyboardShortcut("z")
-            Button("Redo", systemImage: "arrow.uturn.forward") { model.send(["c": "ink.redo"]) }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-            Button("Clear", systemImage: "trash") { model.send(["c": "ink.clear"]) }
-            Button(model.show.ink.hidden ? "Show drawing" : "Hide drawing", systemImage: model.show.ink.hidden ? "eye.slash" : "eye") {
-                model.send(["c": "ink.toggle"])
-            }
             Toggle("Black", systemImage: "moon.fill", isOn: Binding(get: { model.show.blank == "black" },
                                                                     set: { _ in model.toggleBlank("black") }))
                 .help("Black on every output (B)")
@@ -73,7 +59,9 @@ struct ContentView: View {
             Toggle("NDI", systemImage: "antenna.radiowaves.left.and.right", isOn: $model.ndi)
             Toggle("Syphon", systemImage: "rectangle.on.rectangle", isOn: $model.syphon)
             Toggle("Full screen output", systemImage: "rectangle.inset.filled", isOn: $model.fullScreen)
-            Toggle("Controls", systemImage: "sidebar.right", isOn: $model.showControls)
+            Button("Show control", systemImage: "slider.horizontal.3") { openWindow(id: ShowControl.id) }
+                .help("Open show control")
+            Toggle("Side panel", systemImage: "sidebar.right", isOn: $model.showControls)
         }
     }
 }

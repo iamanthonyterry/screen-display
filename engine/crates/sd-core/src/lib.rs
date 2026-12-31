@@ -7,6 +7,7 @@
 
 pub mod color;
 pub mod command;
+pub mod cue;
 pub mod frame;
 pub mod ink;
 pub mod layer;
@@ -16,6 +17,7 @@ pub mod show;
 
 pub use color::Rgba;
 pub use command::{Applied, Command, CommandError};
+pub use cue::Cue;
 pub use frame::{LatestFrame, PixelLayout, VideoFrame};
 pub use ink::{Ink, Point, Stroke};
 pub use layer::{Background, Fit, Layer, LayerKind, Rect};

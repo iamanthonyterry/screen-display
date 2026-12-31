@@ -8,55 +8,75 @@ struct Inspector: View {
     @State private var showPage = false
     @State private var newPin = ""
     @State private var ndiName = ""
+    @AppStorage("inspectorTab") private var tab = "Show"
 
     var body: some View {
-        Form {
-            Scenes(model: model)
-            background
-            Section("Drawing area") {
-                Picker("Width", selection: command("area.set", "width", model.show.areaWidth)) {
-                    Text("Full").tag("full")
-                    Text("Half").tag("half")
-                    Text("Third").tag("third")
-                }
-                Picker("Side", selection: command("area.set", "side", model.show.areaSide)) {
-                    Text("Left").tag("left")
-                    Text("Center").tag("center")
-                    Text("Right").tag("right")
-                }
-                .disabled(model.show.areaWidth == "full")
+        VStack(spacing: 0) {
+            Picker("Section", selection: $tab) {
+                ForEach(["Show", "Picture", "Screens", "Beam", "Remote"], id: \.self) { Text($0).tag($0) }
             }
-            layers
-            network
-            video
-            midi
-            remote
-            BeamControls(model: model)
-            if let options = model.options {
-                webPage(options)
-                Section("Notices") {
-                    Toggle("Show notification text", isOn: Binding(get: { options.notify }, set: { on in model.setOptions { $0.notify = on } }))
-                }
-            }
-            if let options = model.options {
-                ndi(options)
-            }
-            Section("Output") {
-                Picker("Screen", selection: Binding(get: { model.outputScreen }, set: { model.outputScreen = $0 })) {
-                    Text("Last display").tag("")
-                    ForEach(model.screens, id: \.self) { Text($0).tag($0) }
-                    if !model.outputScreen.isEmpty, !model.screens.contains(model.outputScreen) {
-                        Text("\(model.outputScreen) (unplugged)").tag(model.outputScreen)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(8)
+            Form {
+                switch tab {
+                case "Picture":
+                    background
+                    Section("Drawing area") {
+                        Picker("Width", selection: command("area.set", "width", model.show.areaWidth)) {
+                            Text("Full").tag("full")
+                            Text("Half").tag("half")
+                            Text("Third").tag("third")
+                        }
+                        Picker("Side", selection: command("area.set", "side", model.show.areaSide)) {
+                            Text("Left").tag("left")
+                            Text("Center").tag("center")
+                            Text("Right").tag("right")
+                        }
+                        .disabled(model.show.areaWidth == "full")
                     }
+                    layers
+                    network
+                    video
+                case "Screens":
+                Section("Output") {
+                    Picker("Screen", selection: Binding(get: { model.outputScreen }, set: { model.outputScreen = $0 })) {
+                        Text("Last display").tag("")
+                        ForEach(model.screens, id: \.self) { Text($0).tag($0) }
+                        if !model.outputScreen.isEmpty, !model.screens.contains(model.outputScreen) {
+                            Text("\(model.outputScreen) (unplugged)").tag(model.outputScreen)
+                        }
+                    }
+                    LabeledContent("Logo") {
+                        Button(model.show.logo.isEmpty ? "Choose…" : "Change…") { model.chooseLogo() }
+                            .accessibilityLabel("Choose the logo picture")
+                    }
+                    Toggle("Test pattern", isOn: Binding(get: { model.show.blank == "test" }, set: { _ in model.toggleBlank("test") }))
                 }
-                LabeledContent("Logo") {
-                    Button(model.show.logo.isEmpty ? "Choose…" : "Change…") { model.chooseLogo() }
-                        .accessibilityLabel("Choose the logo picture")
+                    if let options = model.options {
+                        ndi(options)
+                        Section("Notices") {
+                            Toggle("Show notification text", isOn: Binding(get: { options.notify }, set: { on in model.setOptions { $0.notify = on } }))
+                        }
+                    }
+                case "Beam":
+                    BeamControls(model: model)
+                case "Remote":
+                    remote
+                    if let options = model.options {
+                        webPage(options)
+                    }
+                    midi
+                    CanopyControls(model: model)
+                default:
+                    Scenes(model: model)
+                    Cues(model: model)
                 }
             }
-            CanopyControls(model: model)
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
+        // The move handles' off switch is on the Picture tab.
+        .onChange(of: tab) { model.placing = nil }
     }
 
     private var network: some View {
