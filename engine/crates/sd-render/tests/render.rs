@@ -237,3 +237,22 @@ fn live_frames_draw_as_background_and_picture_in_picture() {
     let mix = p.at(1500.0, 200.0);
     assert!(near(mix, [128, 0, 127, 255], 3), "half red over blue: {mix:?}");
 }
+
+#[test]
+fn black_and_logo_replace_the_scene() {
+    let Some(g) = gpu() else { return };
+    let mut c = Compositor::new(g, W, H);
+    assert!(c.load_image("logo.png", &image::RgbaImage::from_pixel(100, 100, image::Rgba([0, 255, 0, 255]))));
+    let mut s = Show::new();
+    run(&mut s, json!({"c": "background.set", "mode": "blank", "color": "#0000ff"}));
+    draw(&mut s, &[(10.0, 10.0), (200.0, 10.0)]);
+    run(&mut s, json!({"c": "blank.set", "mode": "black"}));
+    assert_eq!(shot(&mut c, &s, false).at(100.0, 10.0), [0, 0, 0, 255], "the drawing is covered too");
+    run(&mut s, json!({"c": "logo.set", "file": "logo.png"}));
+    run(&mut s, json!({"c": "blank.set", "mode": "logo"}));
+    let p = shot(&mut c, &s, false);
+    assert_eq!(p.at(960.0, 540.0), [0, 255, 0, 255]);
+    assert_eq!(p.at(100.0, 540.0), [0, 0, 0, 255]);
+    run(&mut s, json!({"c": "blank.set", "mode": "off"}));
+    assert_eq!(shot(&mut c, &s, false).at(1900.0, 1070.0), [0, 0, 255, 255]);
+}

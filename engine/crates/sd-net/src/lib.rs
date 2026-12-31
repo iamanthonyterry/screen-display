@@ -7,6 +7,7 @@
 
 pub mod beam;
 pub mod control;
+pub mod host;
 mod hub;
 pub mod key;
 pub mod remote;

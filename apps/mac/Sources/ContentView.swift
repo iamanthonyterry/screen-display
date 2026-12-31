@@ -16,6 +16,13 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
                 .accessibilityLabel("Writing surface")
+                .overlay(alignment: .top) {
+                    if model.show.blank != "off" {
+                        Text(model.show.blank == "black" ? "Outputs are black" : "Outputs show the logo")
+                            .padding(.horizontal, 16).padding(.vertical, 8).background(.red, in: Capsule())
+                            .foregroundStyle(.white).padding(.top, 16).allowsHitTesting(false)
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if !model.notice.isEmpty {
                         Text(model.notice).padding(.horizontal, 16).padding(.vertical, 8)
@@ -54,6 +61,15 @@ struct ContentView: View {
             Button(model.show.ink.hidden ? "Show drawing" : "Hide drawing", systemImage: model.show.ink.hidden ? "eye.slash" : "eye") {
                 model.send(["c": "ink.toggle"])
             }
+            Toggle("Black", systemImage: "moon.fill", isOn: Binding(get: { model.show.blank == "black" },
+                                                                    set: { _ in model.toggleBlank("black") }))
+                .help("Black on every output (B)")
+            Toggle("Logo", systemImage: "seal", isOn: Binding(get: { model.show.blank == "logo" }, set: { _ in
+                // The first press asks for the picture.
+                if model.show.logo.isEmpty { model.chooseLogo() }
+                if !model.show.logo.isEmpty { model.toggleBlank("logo") }
+            }))
+                .help("Logo on every output (L)")
             Toggle("NDI", systemImage: "antenna.radiowaves.left.and.right", isOn: $model.ndi)
             Toggle("Syphon", systemImage: "rectangle.on.rectangle", isOn: $model.syphon)
             Toggle("Full screen output", systemImage: "rectangle.inset.filled", isOn: $model.fullScreen)

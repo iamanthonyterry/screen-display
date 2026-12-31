@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::ink::{MAX_POINTS, MAX_STROKES};
 use crate::layer::{Background, Crop, Fit, Layer, LayerKind, Rect};
 use crate::pens::{self, CUSTOM, ERASER, PENS};
-use crate::show::{AreaSide, AreaWidth, MAX_LAYERS, MAX_SCENES, MAX_SOURCES, Scene, Show, SourceDef, SourceKind, Take, ViewMode};
+use crate::show::{AreaSide, AreaWidth, Blank, MAX_LAYERS, MAX_SCENES, MAX_SOURCES, Scene, Show, SourceDef, SourceKind, Take, ViewMode};
 use crate::{Point, Rgba, Stroke};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -94,6 +94,13 @@ pub enum Command {
         #[serde(default)]
         scene: Option<String>,
     },
+
+    // ---- new: cover every output ----
+    #[serde(rename = "blank.set")]
+    BlankSet { mode: Blank },
+    /// An empty name takes the logo away.
+    #[serde(rename = "logo.set")]
+    LogoSet { file: String },
 
     // ---- new: live sources ----
     #[serde(rename = "source.add")]
@@ -389,6 +396,26 @@ impl Show {
                 };
                 let changed = *bg != next;
                 *bg = next;
+                Ok(changed_if(changed))
+            }
+
+            BlankSet { mode } => {
+                if mode == Blank::Logo && self.logo.is_empty() {
+                    return Err(bad("choose a logo first"));
+                }
+                let changed = self.blank != mode;
+                self.blank = mode;
+                Ok(changed_if(changed))
+            }
+            LogoSet { file } => {
+                if !file.is_empty() && !valid_file(&file) {
+                    return Err(bad("file must be a picture name in the settings folder"));
+                }
+                let changed = self.logo != file;
+                if file.is_empty() && self.blank == Blank::Logo {
+                    self.blank = Blank::Black;
+                }
+                self.logo = file;
                 Ok(changed_if(changed))
             }
 
@@ -731,7 +758,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 /// A picture kept in the settings folder: a plain name, never a path.
-fn valid_file(f: &str) -> bool {
+pub(crate) fn valid_file(f: &str) -> bool {
     plain_name(f, &["png", "jpg", "jpeg"])
 }
 

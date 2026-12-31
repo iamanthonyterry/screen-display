@@ -663,9 +663,10 @@ impl BeamServer {
     }
 
     /// One flash now.
-    pub fn flash(&self) {
+    pub fn flash(&self, on_ms: u32) {
+        let on_ms = on_ms.clamp(30, 2500);
         let at = now_ms() + 60;
-        lock(&self.room).tell(|_| json!({ "action": "flashNow", "at": at, "onMs": 120 }));
+        lock(&self.room).tell(|_| json!({ "action": "flashNow", "at": at, "onMs": on_ms }));
     }
 
     pub async fn stop(mut self) {

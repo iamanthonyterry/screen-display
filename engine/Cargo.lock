@@ -3047,6 +3047,7 @@ dependencies = [
 name = "sd-engine"
 version = "0.1.0"
 dependencies = [
+ "gethostname",
  "getrandom 0.4.4",
  "if-addrs",
  "image",

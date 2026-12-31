@@ -172,3 +172,25 @@ async fn preview_is_sent_only_to_clients_that_ask() {
     let _ = CloseCode::Normal;
     s.stop().await;
 }
+
+#[tokio::test]
+async fn the_apps_report_is_in_the_status_and_requests_reach_it() {
+    let (s, _) = server().await;
+    let report = |open: bool| {
+        json!({ "output": { "target": "window", "wanted": "", "displays": [], "available": { "ndi": true } },
+                "beam": { "available": true, "open": open }, "remote": { "on": false, "viewers": 0 } })
+    };
+    s.report(report(false));
+    let (mut ws, _) = pair(&s, KEY).await;
+    assert_eq!(until(&mut ws, "status").await["status"]["beam"]["open"], false);
+    send(&mut ws, json!({ "t": "cmd", "id": 1, "c": "canvas.output", "target": "ndi" })).await;
+    assert_eq!(until(&mut ws, "result").await["ok"], true);
+    assert_eq!(s.take_requests(), [json!({ "c": "canvas.output", "target": "ndi" })]);
+    // Still not something 2.0 does.
+    send(&mut ws, json!({ "t": "cmd", "id": 2, "c": "notes.clear" })).await;
+    assert_eq!(until(&mut ws, "result").await["error"], "notes.clear is not available in 2.0 yet");
+    s.report(report(true));
+    assert_eq!(until(&mut ws, "event").await["name"], "beam.opened");
+    assert_eq!(until(&mut ws, "status").await["status"]["beam"]["open"], true);
+    s.stop().await;
+}

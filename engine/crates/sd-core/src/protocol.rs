@@ -150,6 +150,7 @@ pub fn canvas_status(show: &Show) -> Value {
         "live": show.live,
         "program": show.program,
         "preview": show.preview,
+        "blank": show.blank,
     })
 }
 

@@ -26,6 +26,7 @@ use thiserror::Error;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
+use crate::host;
 use crate::hub::{Hub, Push};
 use crate::key;
 
@@ -101,7 +102,14 @@ struct Shared {
     preview: broadcast::Sender<Preview>,
     /// Told whenever the list of clients changes, so the status can be sent again.
     clients_changed: broadcast::Sender<()>,
+    /// How the app says its outputs, web remote and Beam stand; none without an app.
+    report: Mutex<Option<Value>>,
+    /// What controllers asked the app to do, oldest first.
+    requests: Mutex<Vec<Value>>,
 }
+
+/// More waiting than this and the app has stopped taking them.
+const MAX_REQUESTS: usize = 64;
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -124,7 +132,13 @@ impl Shared {
 
     fn status(&self) -> Value {
         let show = self.hub.show();
-        protocol::status(&show, &self.info, self.client_list())
+        let mut status = protocol::status(&show, &self.info, self.client_list());
+        if let Some(report) = lock(&self.report).as_ref() {
+            status["output"] = report["output"].clone();
+            status["beam"] = report["beam"].clone();
+            status["canvas"]["remote"] = report["remote"].clone();
+        }
+        status
     }
 }
 
@@ -158,6 +172,8 @@ impl ControlServer {
             seq: AtomicU64::new(0),
             preview: broadcast::channel(4).0,
             clients_changed: broadcast::channel(16).0,
+            report: Mutex::default(),
+            requests: Mutex::default(),
         });
         let app = Router::new().route("/", get(info)).route("/info", get(info)).route("/control", get(upgrade)).with_state(shared.clone());
         let (stop, mut stopped) = watch::channel(false);
@@ -189,6 +205,20 @@ impl ControlServer {
         let mut list: Vec<Client> = lock(&self.shared.clients).values().cloned().collect();
         list.sort_by_key(|c| c.id);
         list
+    }
+
+    /// Takes the app's latest report and tells controllers what changed.
+    pub fn report(&self, next: Value) {
+        let before = lock(&self.shared.report).replace(next.clone());
+        if before.as_ref() == Some(&next) {
+            return;
+        }
+        let events = before.map(|b| host::events(&b, &next)).unwrap_or_default();
+        self.shared.hub.emit(events);
+    }
+
+    pub fn take_requests(&self) -> Vec<Value> {
+        std::mem::take(&mut lock(&self.shared.requests))
     }
 
     /// A new pairing key: every connection closes and must pair again.
@@ -461,7 +491,25 @@ fn on_message(s: &Shared, id: u64, t: &str) -> Option<Message> {
                     let already = lock(&s.clients).get_mut(&id).map(|c| c.preview.take().is_none()).unwrap_or(true);
                     reply(true, already)
                 }
-                _ => s.hub.handle_protocol(t).map(|r| text(&r)),
+                _ => {
+                    let report = lock(&s.report);
+                    let Some(outcome) = report.as_ref().and_then(|r| host::run(r, &m)) else {
+                        drop(report);
+                        return s.hub.handle_protocol(t).map(|r| text(&r));
+                    };
+                    match outcome {
+                        Ok(None) => reply(true, true),
+                        Ok(Some(request)) => {
+                            let mut requests = lock(&s.requests);
+                            if requests.len() >= MAX_REQUESTS {
+                                return Some(text(&json!({ "t": "result", "id": cid, "ok": false, "error": "Screen Display is busy" })));
+                            }
+                            requests.push(request);
+                            reply(true, false)
+                        }
+                        Err(error) => Some(text(&json!({ "t": "result", "id": cid, "ok": false, "error": error }))),
+                    }
+                }
             }
         }
         _ => None,

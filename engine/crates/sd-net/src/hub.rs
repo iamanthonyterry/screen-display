@@ -81,6 +81,14 @@ impl Hub {
         let _ = self.tx.send(Push::Changed);
     }
 
+    /// Sends events that came from outside the show, then a fresh status.
+    pub(crate) fn emit(&self, events: Vec<(&'static str, Value)>) {
+        for (name, detail) in events {
+            let _ = self.tx.send(Push::Event(name, detail));
+        }
+        let _ = self.tx.send(Push::Changed);
+    }
+
     /// A web remote's line starting or ending. Not for each point, which would flood listeners.
     pub(crate) fn draw<T>(&self, change: impl FnOnce(&mut Show) -> T) -> T {
         let mut show = self.show();

@@ -49,7 +49,12 @@ struct Inspector: View {
                         Text("\(model.outputScreen) (unplugged)").tag(model.outputScreen)
                     }
                 }
+                LabeledContent("Logo") {
+                    Button(model.show.logo.isEmpty ? "Choose…" : "Change…") { model.chooseLogo() }
+                        .accessibilityLabel("Choose the logo picture")
+                }
             }
+            CanopyControls(model: model)
         }
         .formStyle(.grouped)
     }
