@@ -194,6 +194,13 @@ final class EngineModel {
             if !event.isARepeat { event.keyCode == 121 ? go() : back() }
             return true
         }
+        // ⌘Z and ⇧⌘Z, here so they work with the drawing toolbar folded away. A text field keeps its own.
+        if !(event.window is NSPanel), !(event.window?.firstResponder is NSText),
+           event.charactersIgnoringModifiers?.lowercased() == "z",
+           event.modifierFlags.intersection([.command, .control, .option]) == .command {
+            send(["c": event.modifierFlags.contains(.shift) ? "ink.redo" : "ink.undo"])
+            return true
+        }
         // Not while typing, and not in the color or file panels.
         guard !(event.window is NSPanel), !(event.window?.firstResponder is NSText),
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -679,11 +686,20 @@ final class EngineModel {
             words.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -90),
         ])
         outputNotice = words
-        let tools = NSHostingView(rootView: OutputTools(model: self))
+        // The open bar sits in the middle and folds to the bottom right corner.
+        var middle: NSLayoutConstraint?, corner: NSLayoutConstraint?
+        let tools = NSHostingView(rootView: DrawingTools(model: self, fullScreen: true) { folded in
+            // Off first, so the two never hold at once.
+            (folded ? middle : corner)?.isActive = false
+            (folded ? corner : middle)?.isActive = true
+        })
         tools.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(tools)
+        let folded = !UserDefaults.standard.bool(forKey: "outputTools")
+        middle = tools.centerXAnchor.constraint(equalTo: content.centerXAnchor)
+        corner = tools.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16)
+        (folded ? corner : middle)?.isActive = true
         NSLayoutConstraint.activate([
-            tools.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             tools.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
         ])
         window.contentView = content
