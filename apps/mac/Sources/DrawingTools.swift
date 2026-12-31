@@ -22,7 +22,7 @@ struct DrawingTools: View {
     var body: some View {
         Group {
             if !open {
-                capsule { button("Drawing tools", "pencil") { open = true } }.opacity(fullScreen ? 0.5 : 0.8)
+                capsule { button("Drawing tools", "pencil", size: 22) { open = true } }.opacity(fullScreen ? 0.7 : 1)
             } else if fullScreen {
                 capsule { tools }
             } else {
@@ -40,7 +40,9 @@ struct DrawingTools: View {
     private func capsule(@ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 4) { content() }
             .padding(8)
-            .background(.black.opacity(open ? 0.85 : 0.6), in: Capsule())
+            .background(Color(hex: "#14181d").opacity(0.94), in: Capsule())
+            // An edge, so it shows on a black picture.
+            .overlay(Capsule().strokeBorder(.white.opacity(0.3)).allowsHitTesting(false))
             // A click between the buttons must not draw on the picture underneath.
             .contentShape(Capsule())
             .onTapGesture {}
@@ -94,9 +96,9 @@ struct DrawingTools: View {
         .accessibilityAddTraits(model.show.pen == i ? .isSelected : [])
     }
 
-    private func button(_ name: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func button(_ name: String, _ symbol: String, size: CGFloat = 16, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 16)).frame(width: 32, height: 32).contentShape(Circle())
+            Image(systemName: symbol).font(.system(size: size)).frame(width: 32, height: 32).contentShape(Circle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
