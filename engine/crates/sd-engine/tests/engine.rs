@@ -49,7 +49,12 @@ fn reads_the_pictures_the_show_names() {
     engine.command(r#"{"c":"background.set","fit":"crop"}"#).unwrap();
     engine.command(r#"{"c":"background.set","crop":"left"}"#).unwrap();
     engine.command(r##"{"c":"background.set","mode":"blank","color":"#102030"}"##).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    for _ in 0..200 {
+        if engine.stats().error.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(engine.stats().error, "");
     // Moving a picture layer back under the drawing and forward again.
     engine.command(r#"{"c":"layer.move","id":"pAB12CD34","index":1}"#).unwrap();
