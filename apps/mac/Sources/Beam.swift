@@ -11,6 +11,7 @@ struct BeamControls: View {
         if let beam = model.beam {
             Section("Beam") {
                 Toggle("Let phones join", isOn: Binding(get: { beam.on }, set: { model.setBeam($0) }))
+                Button("Open the quiz") { openWindow(id: Quiz.id) }
                 if !beam.error.isEmpty {
                     Text(beam.error).foregroundStyle(.red)
                 }

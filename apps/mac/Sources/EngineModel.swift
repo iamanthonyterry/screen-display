@@ -436,6 +436,83 @@ final class EngineModel {
         return camera(device)
     }
 
+    // MARK: Quiz
+
+    static let quizScene = "quizlive"
+    /// The scene that was on air before the quiz took over.
+    @ObservationIgnored private var sceneBeforeQuiz = ""
+
+    /// `nil` if they can't be read, so that they are not then saved over.
+    func quizQuestions() -> [QuizQuestion]? {
+        guard let engine else { return nil }
+        do {
+            var all = try JSONDecoder().decode([QuizQuestion].self, from: Data(engine.quizQuestions().utf8))
+            // The editor always shows four boxes.
+            for i in all.indices { all[i].answers = Array((all[i].answers + ["", "", "", ""]).prefix(4)) }
+            return all
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+    }
+
+    func saveQuiz(_ questions: [QuizQuestion]) {
+        do {
+            try engine?.quizSave(json: String(decoding: JSONEncoder().encode(questions), as: UTF8.self))
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    func quizState() -> QuizState {
+        let json = engine?.quizView() ?? ""
+        return (try? JSONDecoder().decode(QuizState.self, from: Data(json.utf8))) ?? QuizState()
+    }
+
+    @discardableResult private func quiz(_ action: String) -> Bool {
+        do {
+            try engine?.quizDo(action: action)
+            problem = ""
+            return true
+        } catch {
+            problem = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Lets phones in, opens the lobby and puts the quiz on air in a scene kept for it.
+    func startQuiz() {
+        if beam?.on != true { setBeam(true) }
+        guard quiz("start") else { return }
+        if !show.scenes.contains(where: { $0.id == Self.quizScene }) {
+            send(["c": "scene.new", "id": Self.quizScene, "name": "Quiz"])
+            guard problem.isEmpty else { return }
+        }
+        if show.program != Self.quizScene {
+            sceneBeforeQuiz = show.program
+            placing = nil
+            send(["c": "scene.go", "id": Self.quizScene])
+        }
+        if !show.layers.contains(where: { $0.type == "quiz" }) {
+            add(["id": "quiz", "name": "Quiz", "type": "quiz", "rect": ["x": 0, "y": 0, "w": 1920, "h": 1080]])
+        }
+        // The drawing is shared between scenes, so keep it off the questions.
+        for ink in show.layers where ink.type == "ink" && ink.visible {
+            send(["c": "layer.update", "id": ink.id, "visible": false])
+        }
+    }
+
+    func nextQuiz(_ phase: String) {
+        if phase == "final" { endQuiz() } else { quiz("next") }
+    }
+
+    func endQuiz() {
+        quiz("end")
+        guard show.program == Self.quizScene else { return }
+        let back = show.scenes.first { $0.id == sceneBeforeQuiz } ?? show.scenes.first { $0.id != Self.quizScene }
+        if let back { send(["c": "scene.go", "id": back.id]) }
+    }
+
     // MARK: Saved shows
 
     func saveShow() {

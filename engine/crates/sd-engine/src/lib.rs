@@ -16,8 +16,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use sd_core::layer::{Background, LayerKind};
+use sd_core::quiz::Question;
 use sd_core::{Command, LatestFrame, Show, SourceKind, VideoFrame};
 use sd_net::Hub;
+use sd_net::beam::QuizScreen;
 use sd_render::{Compositor, Gpu, Output, PixelFormat};
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -87,19 +89,20 @@ impl Engine {
         let gpu = Gpu::headless().map_err(|e| e.to_string())?;
         let videos = Videos::default();
         let canopy = control::Slot::default();
+        let beam = beam::Beam::new(&dir)?;
+        let quiz = beam.screen.clone();
         let thread = {
             let canopy = canopy.clone();
             let (hub, stats, videos) = (hub.clone(), stats.clone(), videos.clone());
             let images = dir.join(IMAGES);
             std::thread::Builder::new()
                 .name("engine".into())
-                .spawn(move || run(gpu, hub, stats, rx, &images, &videos, &canopy))
+                .spawn(move || run(gpu, hub, stats, rx, &images, &videos, &canopy, &quiz))
                 .map_err(|e| e.to_string())?
         };
         let midi = Arc::new(midi::Map::new(hub.clone(), dir.clone(), settings));
         let listener = Mutex::new(Some(midi::Listener::start(midi.clone())));
         let remote = remote::Remote::new(hub.clone(), midi.clone())?;
-        let beam = beam::Beam::new(&dir)?;
         let control = control::Control::new(hub.clone(), midi.clone(), canopy)?;
         let saver = Mutex::new(Some(autosave(hub.clone(), dir.clone())?));
         let engine = Engine {
@@ -377,6 +380,42 @@ impl Engine {
         self.beam.with(|s| _ = s.start_show(bpm, seconds, flashes));
     }
 
+    /// The quiz's questions as JSON, empty before any are written.
+    pub fn quiz_questions(&self) -> Result<String, String> {
+        let questions = sd_store::load_quiz(&self.dir).map_err(|e| e.to_string())?;
+        serde_json::to_string(&questions).map_err(|e| e.to_string())
+    }
+
+    /// Keeps the questions as written, unfinished ones too; they are checked when the quiz starts.
+    pub fn quiz_save(&self, json: &str) -> Result<(), String> {
+        let questions: Vec<Question> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        sd_store::save_quiz(&self.dir, &questions).map_err(|e| e.to_string())
+    }
+
+    /// "start" opens the lobby, "next" moves on a step, "end" stops.
+    pub fn quiz_do(&self, action: &str) -> Result<(), String> {
+        if !self.beam.running() {
+            return Err("Let phones join first".into());
+        }
+        let mut done = Ok(());
+        match action {
+            "start" => {
+                let questions = sd_store::load_quiz(&self.dir).map_err(|e| e.to_string())?;
+                self.beam.with(|s| done = s.quiz_start(questions));
+            }
+            "next" => self.beam.with(|s| s.quiz_next()),
+            "end" => self.beam.with(|s| s.quiz_end()),
+            _ => done = Err("start, next or end".into()),
+        }
+        done
+    }
+
+    /// The quiz as it stands, as JSON.
+    pub fn quiz_view(&self) -> String {
+        let view = self.beam.screen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        serde_json::to_string(&view).unwrap_or_default()
+    }
+
     /// When the sequence's first step is, in Unix milliseconds; 0 while phones can't join.
     pub fn beam_sequence(&self, bpm: f64, rows: &[u16]) -> u64 {
         let mut start = 0;
@@ -580,7 +619,17 @@ impl Camera {
     }
 }
 
-fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, images: &Path, videos: &Videos, canopy: &control::Slot) {
+#[allow(clippy::too_many_arguments)]
+fn run(
+    gpu: Arc<Gpu>,
+    hub: Hub,
+    stats: Arc<Mutex<Stats>>,
+    rx: Receiver<Msg>,
+    images: &Path,
+    videos: &Videos,
+    canopy: &control::Slot,
+    quiz: &QuizScreen,
+) {
     let mut c = Compositor::new(gpu.clone(), WIDTH, HEIGHT);
     let mut program = c.output(PixelFormat::None);
     // One sender for Program and, if asked for, one for the clean feed (true).
@@ -612,6 +661,9 @@ fn run(gpu: Arc<Gpu>, hub: Hub, stats: Arc<Mutex<Stats>>, rx: Receiver<Msg>, ima
     let mut shown: Option<Output> = None;
     let mut preview_due = Instant::now();
     loop {
+        // Cloned, so that drawing it doesn't hold up the phones' answers.
+        let view = quiz.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        c.set_quiz(&view);
         let mut restart_ndi = false;
         while let Ok(msg) = rx.try_recv() {
             match msg {

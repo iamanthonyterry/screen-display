@@ -24,6 +24,11 @@ struct ScreenDisplayApp: App {
         }
         // Tall enough to show the sequencer without scrolling.
         .defaultSize(width: 1100, height: 900)
+        Window("Quiz", id: Quiz.id) {
+            Quiz(model: delegate.model)
+                .frame(minWidth: 820, minHeight: 600)
+        }
+        .defaultSize(width: 960, height: 760)
     }
 }
 

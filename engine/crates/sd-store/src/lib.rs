@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use sd_core::layer::{Background, Crop, Fit};
+use sd_core::quiz::Question;
 use sd_core::show::{AreaSide, AreaWidth};
 use sd_core::{Command, PENS, Rgba, Show, SourceDef, SourceKind};
 use serde::de::DeserializeOwned;
@@ -17,6 +18,7 @@ pub use import::{EXPORT_FILE, Imported, parse_export};
 
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const SHOW_FILE: &str = "show.json";
+pub const QUIZ_FILE: &str = "quiz.json";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -199,6 +201,14 @@ fn merge(from_1x: Settings, current: Settings) -> Settings {
         }
     }
     serde_json::from_value(out).expect("both sides were settings")
+}
+
+pub fn load_quiz(dir: &Path) -> Result<Vec<Question>, StoreError> {
+    Ok(read(&dir.join(QUIZ_FILE))?.unwrap_or_default())
+}
+
+pub fn save_quiz(dir: &Path, questions: &[Question]) -> Result<(), StoreError> {
+    write(&dir.join(QUIZ_FILE), &questions)
 }
 
 pub fn save_settings(dir: &Path, settings: &Settings) -> Result<(), StoreError> {

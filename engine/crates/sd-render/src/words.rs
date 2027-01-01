@@ -55,6 +55,11 @@ impl Look {
         })
     }
 
+    /// White words in a box, for the quiz screen.
+    pub(crate) fn tile(words: &str, size: f32, width: u32, height: u32, fill: Option<[u8; 4]>) -> Look {
+        Look { title: false, words: words.into(), color: [255; 4], fill, size, width, height }
+    }
+
     pub fn key(&self) -> String {
         let Look { title, words, color, fill, size, width, height } = self;
         format!("text:{title}{color:?}{fill:?}{size}:{width}x{height}:{words}")

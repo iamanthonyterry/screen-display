@@ -678,6 +678,20 @@ body.out video { display: block; width: 100vw; height: 100vh; object-fit: contai
 }
 .quiz-score-list li.mine { border-color: var(--accent); background: #15304a; }
 
+/* Screen Display's game quiz: a color for each answer, as on its screen. */
+.mode-view.game .quiz-option.tone-0 { background: #7b3fe4; border-color: #7b3fe4; color: #fff; }
+.mode-view.game .quiz-option.tone-1 { background: #c85c00; border-color: #c85c00; color: #fff; }
+.mode-view.game .quiz-option.tone-2 { background: #0b7d6d; border-color: #0b7d6d; color: #fff; }
+.mode-view.game .quiz-option.tone-3 { background: #c42562; border-color: #c42562; color: #fff; }
+.mode-view.game .quiz-option { min-height: 84px; }
+.mode-view.game .quiz-option .letter { background: none; border: none; color: #fff; font-size: 24px; }
+.mode-view.game .quiz-option.chosen { border-color: #fff; }
+.mode-view.game .quiz-option.correct { border-color: var(--ok); box-shadow: 0 0 0 4px var(--ok); }
+.mode-view.game .quiz-option.wrong, .mode-view.game .quiz-option:disabled:not(.chosen):not(.correct) { opacity: 0.4; }
+#quiz-name { display: grid; gap: 10px; }
+#quiz-name input { font-size: 20px; padding: 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel-2); color: var(--text); text-align: center; }
+#quiz-name button { font-size: 17px; padding: 14px; }
+
 /* ---------- output stage: team board and quiz screen ---------- */
 
 #stage {

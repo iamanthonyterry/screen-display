@@ -232,7 +232,11 @@ impl Output {
 
     /// Waits for every frame in flight and returns the newest, for tests and saving a picture.
     pub fn read_now(&mut self, gpu: &Gpu) -> Option<Vec<u8>> {
-        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        // On a shared device another thread's poll can be the one running our callback, so wait for it.
+        while self.slots.iter().any(|s| s.state.load(Ordering::Acquire) == MAPPING) {
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            std::thread::yield_now();
+        }
         let mut last = None;
         let (w, stride, bpp) = (self.width as usize, self.stride as usize, if self.format == PixelFormat::Rgba { 4 } else { 2 });
         self.collect(|fr| {

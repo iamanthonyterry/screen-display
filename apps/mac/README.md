@@ -31,3 +31,7 @@ The files are copied, so choose them again after each renewal. The private key s
 ## Saved shows and first-run setup
 
 The first start asks for the output display, logo and NDI name (again under Screen Display ▸ Set Up Screen Display…). File ▸ Save Show As… (⌘S) writes the scenes and cues to a file, and Open Show… (⌘O) puts one back. The drawing is not saved, and pictures and videos stay in this Mac's settings folder, so a show moved to another Mac misses them.
+
+## Quiz
+
+Beam tab ▸ Open the quiz. Write questions with two to four answers and a time limit, then Start a quiz: phones join from the code on the screen, pick a name and answer with colored buttons. A right answer is worth 1000 points at once and 500 at the last moment. Questions are kept in `quiz.json`. Scores last until the quiz ends, Beam is switched off or the network address changes.

@@ -13,6 +13,7 @@ pub mod ink;
 pub mod layer;
 pub mod pens;
 pub mod protocol;
+pub mod quiz;
 pub mod show;
 
 pub use color::Rgba;
