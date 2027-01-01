@@ -469,9 +469,9 @@ final class EngineModel {
         return (try? JSONDecoder().decode(QuizState.self, from: Data(json.utf8))) ?? QuizState()
     }
 
-    @discardableResult private func quiz(_ action: String) -> Bool {
+    @discardableResult private func quiz(_ action: String, teams: Int = 0) -> Bool {
         do {
-            try engine?.quizDo(action: action)
+            try engine?.quizDo(action: action, teams: UInt32(teams))
             problem = ""
             return true
         } catch {
@@ -481,9 +481,9 @@ final class EngineModel {
     }
 
     /// Lets phones in, opens the lobby and puts the quiz on air in a scene kept for it.
-    func startQuiz() {
+    func startQuiz(teams: Int) {
         if beam?.on != true { setBeam(true) }
-        guard quiz("start") else { return }
+        guard quiz("start", teams: teams) else { return }
         if !show.scenes.contains(where: { $0.id == Self.quizScene }) {
             send(["c": "scene.new", "id": Self.quizScene, "name": "Quiz"])
             guard problem.isEmpty else { return }

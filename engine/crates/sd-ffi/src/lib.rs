@@ -140,8 +140,8 @@ impl Engine {
     }
 
     /// "start", "next" or "end".
-    pub fn quiz_do(&self, action: String) -> Result<(), EngineError> {
-        self.0.quiz_do(&action).map_err(EngineError::Failed)
+    pub fn quiz_do(&self, action: String, teams: u32) -> Result<(), EngineError> {
+        self.0.quiz_do(&action, teams).map_err(EngineError::Failed)
     }
 
     pub fn quiz_view(&self) -> String {

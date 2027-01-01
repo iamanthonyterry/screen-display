@@ -307,7 +307,7 @@ async fn phones_play_a_quiz() {
     let (_b, _) = open(server.http_port, "b").await;
     online(&server, 2).await;
     let question = Question { text: "2+2?".into(), answers: vec!["3".into(), "4".into()], correct: 1, seconds: 60 };
-    server.quiz_start(vec![question]).unwrap();
+    server.quiz_start(vec![question], 0).unwrap();
     until(&mut a, &mut seen_a, r#""phase":"lobby""#).await;
     // The screen hears of phones that join or leave in the lobby, and forgets the ones that left.
     let (c, _) = open(server.http_port, "c").await;
@@ -338,5 +338,54 @@ async fn phones_play_a_quiz() {
     assert!(view.board[0].score > 900 && view.board[1].score == 0);
     server.quiz_end();
     until(&mut a, &mut seen_a, r#""mode":"show""#).await;
+    server.stop().await;
+}
+
+/// The team a phone is told it is on.
+async fn team(stream: &mut TcpStream, seen: &mut String) -> String {
+    until(stream, seen, r#""team":{"index":"#).await;
+    let rest = seen.split(r#""team":{"index":"#).nth(1).unwrap();
+    rest.split(',').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_team_game_deals_phones_and_averages_their_scores() {
+    use sd_core::quiz::{Question, TEAMS};
+    let server = server_with(Default::default()).await;
+    let (mut a, mut seen_a) = open(server.http_port, "a").await;
+    let (mut b, mut seen_b) = open(server.http_port, "b").await;
+    online(&server, 2).await;
+    let question = Question { text: "2+2?".into(), answers: vec!["3".into(), "4".into()], correct: 1, seconds: 60 };
+    server.quiz_start(vec![question.clone()], 2).unwrap();
+    let (first, second) = (team(&mut a, &mut seen_a).await, team(&mut b, &mut seen_b).await);
+    assert_ne!(first, second);
+    // A late joiner is dealt in, and a reconnect keeps its team.
+    let (mut c, mut seen_c) = open(server.http_port, "c").await;
+    let third = team(&mut c, &mut seen_c).await;
+    drop(c);
+    online(&server, 2).await;
+    let (mut c, mut seen_c) = open(server.http_port, "c").await;
+    assert_eq!(team(&mut c, &mut seen_c).await, third);
+    online(&server, 3).await;
+
+    server.quiz_next();
+    until(&mut a, &mut seen_a, r#""phase":"question""#).await;
+    let asked = seen_a.split(r#""question":{"id":"#).nth(1).unwrap().split(',').next().unwrap().to_string();
+    // Only "a" is right, so its team of two (with "c") or of one scores by average.
+    for (id, option) in [("a", 1), ("b", 0), ("c", 0)] {
+        post(server.http_port, "/api/quiz/answer", &format!(r#"{{"id":"{id}","questionId":{asked},"option":{option}}}"#)).await;
+    }
+    server.quiz_next();
+    let view = server.quiz_view();
+    let winners = TEAMS[first.parse::<usize>().unwrap()];
+    assert_eq!((view.teams, view.board.len(), view.board[0].name.as_str()), (2, 2, winners));
+    let sharers = if third == first { 2 } else { 1 };
+    assert!(view.board[0].score > 900 / sharers && view.board[0].score <= 1000 / sharers, "{view:?}");
+    assert_eq!(view.board[1].score, 0);
+
+    // More teams than players leaves empty ones at 0.
+    server.quiz_start(vec![question], 5).unwrap();
+    server.quiz_next();
+    assert_eq!(server.quiz_view().board.len(), 5);
     server.stop().await;
 }
