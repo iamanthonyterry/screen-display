@@ -46,6 +46,7 @@ struct ContentView: View {
         .inspector(isPresented: $model.showControls) {
             Inspector(model: model).inspectorColumnWidth(min: 260, ideal: 300, max: 400)
         }
+        .sheet(isPresented: $model.showSetup) { Setup(model: model) }
         .toolbar {
             Toggle("Black", systemImage: "moon.fill", isOn: Binding(get: { model.show.blank == "black" },
                                                                     set: { _ in model.toggleBlank("black") }))

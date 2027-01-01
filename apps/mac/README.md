@@ -27,3 +27,7 @@ By default Beam makes its own certificate, which every phone has to install once
 4. In the Beam tab, under Your domain, enter the name and choose `fullchain.pem` and `privkey.pem`.
 
 The files are copied, so choose them again after each renewal. The private key stays on this Mac.
+
+## Saved shows and first-run setup
+
+The first start asks for the output display, logo and NDI name (again under Screen Display ▸ Set Up Screen Display…). File ▸ Save Show As… (⌘S) writes the scenes and cues to a file, and Open Show… (⌘O) puts one back. The drawing is not saved, and pictures and videos stay in this Mac's settings folder, so a show moved to another Mac misses them.

@@ -40,8 +40,10 @@ struct Scenes: View {
                 Button("Rename", action: rename)
             }
         }
-        .onChange(of: model.show.program, initial: true) { name = model.show.scenes.first { $0.id == model.show.program }?.name ?? "" }
+        .onChange(of: onAirName, initial: true) { name = onAirName }
     }
+
+    private var onAirName: String { model.show.scenes.first { $0.id == model.show.program }?.name ?? "" }
 
     private func rename() {
         let wanted = name.trimmingCharacters(in: .whitespaces)

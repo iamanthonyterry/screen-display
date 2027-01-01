@@ -67,6 +67,8 @@ final class EngineModel {
         }
     }
     var showControls = true
+    /// The first-run sheet; not in an unattended check, which has nobody to close it.
+    var showSetup = !UserDefaults.standard.bool(forKey: "setupDone") && ProcessInfo.processInfo.environment["SD_PROOF"] == nil
     var fullScreen = false {
         didSet {
             if !fullScreen { wantedDisplay = "" }
@@ -432,6 +434,38 @@ final class EngineModel {
     var cameraName: String {
         let device = show.sources.first { $0.id == show.background?.source }?.device ?? ""
         return camera(device)
+    }
+
+    // MARK: Saved shows
+
+    func saveShow() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Show.json"
+        panel.message = "Saves scenes and cues. The drawing is not saved, and pictures and videos stay on this Mac."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try engine?.saveShowAs(path: url.path)
+            problem = ""
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    func openShow() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Replaces the show on screen and clears the drawing. Save the current show first to keep it."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try engine?.openShow(path: url.path)
+            problem = ""
+            placing = nil
+            sceneBeforePhone = ""
+            refresh()
+        } catch {
+            problem = error.localizedDescription
+        }
     }
 
     // MARK: Cues

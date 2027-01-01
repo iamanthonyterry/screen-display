@@ -128,6 +128,15 @@ impl Engine {
         self.hub.apply(cmd).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    pub fn save_show_as(&self, path: &str) -> Result<(), String> {
+        sd_store::save_show_file(Path::new(path), self.show()).map_err(|e| e.to_string())
+    }
+
+    pub fn open_show(&self, path: &str) -> Result<(), String> {
+        self.hub.replace(sd_store::open_show_file(Path::new(path)).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
     /// A frame of a video source the app is playing. Only the newest one is kept.
     pub fn video_frame(&self, source: &str, frame: VideoFrame) {
         let known = matches!(self.hub.show().source(source).map(|s| &s.kind), Some(SourceKind::Video { .. } | SourceKind::Phone { .. }));
