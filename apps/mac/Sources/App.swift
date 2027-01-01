@@ -9,6 +9,15 @@ struct ScreenDisplayApp: App {
             ContentView(model: delegate.model)
                 .frame(minWidth: 1000, minHeight: 600)
         }
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Open Show…") { delegate.model.openShow() }.keyboardShortcut("o")
+                Button("Save Show As…") { delegate.model.saveShow() }.keyboardShortcut("s")
+            }
+            CommandGroup(after: .appSettings) {
+                Button("Set Up Screen Display…") { delegate.model.showSetup = true }
+            }
+        }
         Window("Show Control", id: ShowControl.id) {
             ShowControl(model: delegate.model)
                 .frame(minWidth: 900, minHeight: 760)

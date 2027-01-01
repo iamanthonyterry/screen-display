@@ -131,6 +131,16 @@ impl Engine {
         self.0.command(&json).map_err(EngineError::Failed)
     }
 
+    /// Writes the show, without the drawing, to a file the operator chose.
+    pub fn save_show_as(&self, path: String) -> Result<(), EngineError> {
+        self.0.save_show_as(&path).map_err(EngineError::Failed)
+    }
+
+    /// Puts a saved show in place of the one on screen.
+    pub fn open_show(&self, path: String) -> Result<(), EngineError> {
+        self.0.open_show(&path).map_err(EngineError::Failed)
+    }
+
     /// The whole show as JSON, in the shape `show.json` is saved in.
     pub fn show_json(&self) -> String {
         serde_json::to_string(&self.0.show()).unwrap_or_default()

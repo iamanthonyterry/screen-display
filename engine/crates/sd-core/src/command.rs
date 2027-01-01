@@ -746,6 +746,19 @@ impl Show {
         }
     }
 
+    /// For a show file from anywhere: repaired, then refused unless the commands that build a
+    /// show would accept its sources and layers, so no file can name a path of its own.
+    pub fn checked(self) -> Result<Self, CommandError> {
+        let mut show = self.repaired();
+        for source in std::mem::take(&mut show.sources) {
+            show.apply(Command::SourceAdd { source })?;
+        }
+        for layer in show.scenes.iter().flat_map(|s| &s.layers) {
+            show.check_layer(layer)?;
+        }
+        Ok(show)
+    }
+
     fn check_layer(&self, layer: &Layer) -> Result<(), CommandError> {
         if !valid_id(&layer.id) {
             return Err(bad("layer id must be 1 to 16 letters or digits"));

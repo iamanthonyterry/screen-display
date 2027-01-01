@@ -71,6 +71,12 @@ struct Inspector: View {
                 default:
                     Scenes(model: model)
                     Cues(model: model)
+                    Section("Saved show") {
+                        HStack {
+                            Button("Open…") { model.openShow() }.accessibilityLabel("Open a saved show")
+                            Button("Save as…") { model.saveShow() }.accessibilityLabel("Save this show")
+                        }
+                    }
                 }
             }
             .formStyle(.grouped)

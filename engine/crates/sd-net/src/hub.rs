@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use sd_core::pens::PENS;
 use sd_core::protocol::{self, EventState};
-use sd_core::{Applied, Command, CommandError, Show};
+use sd_core::{Applied, Command, CommandError, Ink, Show};
 use serde_json::Value;
 use tokio::sync::{broadcast, watch};
 
@@ -104,6 +104,24 @@ impl Hub {
         drop(show);
         self.after(&before, &after, true);
         result
+    }
+
+    /// Puts a saved show on screen in place of this one. Outputs that are covered stay covered.
+    pub fn replace(&self, mut next: Show) {
+        let mut show = self.show();
+        let before = EventState::of(&show);
+        next.blank = show.blank;
+        // The logo is the organization's: a show saved without one leaves it.
+        if next.logo.is_empty() {
+            next.logo = show.logo.clone();
+        }
+        // Stroke ids go on from here, so a web remote can't take a new line for an old one.
+        next.ink = Ink { next_id: show.ink.next_id, ..Default::default() };
+        *show = next;
+        let after = EventState::of(&show);
+        drop(show);
+        self.revision.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.after(&before, &after, true);
     }
 
     /// Runs a command from any input.

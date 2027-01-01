@@ -24,6 +24,8 @@ pub enum StoreError {
     Io(PathBuf, io::Error),
     #[error("{0} can't be read ({1}); move it away to start fresh")]
     Unreadable(PathBuf, String),
+    #[error("{0} is not a show this app can open: {1}")]
+    NotAShow(PathBuf, String),
 }
 
 /// A PIN as 1.1.1 and 2.0 keep it: scrypt (Node's defaults) over a salt used as its hex text.
@@ -144,6 +146,26 @@ fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
     file.sync_all().map_err(io_err)?;
     fs::rename(&tmp, path).map_err(io_err)
 }
+
+/// A show saved where the operator chose, without the drawing or the place in the cue list.
+pub fn save_show_file(path: &Path, mut show: Show) -> Result<(), StoreError> {
+    show.ink = Default::default();
+    show.cue.clear();
+    write(path, &show)
+}
+
+/// Reads such a file. It may come from anywhere, so all of it is checked.
+pub fn open_show_file(path: &Path) -> Result<Show, StoreError> {
+    let bad = |why: String| StoreError::NotAShow(path.into(), why);
+    if fs::metadata(path).map_err(|e| StoreError::Io(path.into(), e))?.len() > MAX_SHOW_BYTES {
+        return Err(bad("it is too big".into()));
+    }
+    let text = fs::read_to_string(path).map_err(|e| StoreError::Io(path.into(), e))?;
+    let show: Show = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    show.checked().map_err(|e| bad(e.to_string()))
+}
+
+const MAX_SHOW_BYTES: u64 = 32 << 20;
 
 /// Loads what was saved, and reads the 1.x export the first time there is one. That may be after
 /// 2.0 has already run, so only what is still at its default is taken from it then.

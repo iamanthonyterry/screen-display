@@ -96,3 +96,44 @@ fn ndi_names_are_cleaned_and_kept() {
     assert_eq!((again.ndi_name.as_str(), again.ndi_clean), ("MainHall", true));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_saved_show_opens_again_and_a_file_naming_a_path_is_refused() {
+    let dir = std::env::temp_dir().join(format!("sd-saved-{}", std::process::id()));
+    let engine = sd_engine::Engine::start(dir.join("data")).expect("engine starts");
+    let file = dir.join("sunday.json");
+    let path = file.to_str().unwrap();
+    engine.command(r#"{"c":"scene.new","id":"welcome","name":"Welcome"}"#).unwrap();
+    for command in [
+        r#"{"c":"source.add","source":{"id":"v1","name":"Loop","kind":"video","file":"loop.mp4"}}"#,
+        r#"{"c":"layer.add","layer":{"id":"live","name":"Loop","type":"live","source":"v1","rect":{"x":0,"y":0,"w":640,"h":360}}}"#,
+        r#"{"c":"layer.add","layer":{"id":"pic","name":"Pic","type":"image","file":"pic.png","rect":{"x":0,"y":0,"w":640,"h":360}}}"#,
+        r#"{"c":"layer.add","layer":{"id":"words","name":"Words","type":"text","text":"Welcome","rect":{"x":0,"y":0,"w":640,"h":360}}}"#,
+        r#"{"c":"cue.add","id":"q1","name":"One","scene":"welcome","ms":0}"#,
+        r#"{"c":"cue.go"}"#,
+    ] {
+        engine.command(command).unwrap();
+    }
+    // Saved before there was a logo: opening it keeps the one chosen since.
+    engine.save_show_as(path).unwrap();
+    engine.command(r#"{"c":"logo.set","file":"logo.png"}"#).unwrap();
+    engine.command(r#"{"c":"scene.new","id":"extra","name":"Extra"}"#).unwrap();
+    engine.command(r#"{"c":"blank.set","mode":"black"}"#).unwrap();
+    engine.open_show(path).unwrap();
+    let show = engine.show();
+    assert!(show.scene("welcome").is_some() && show.scene("extra").is_none());
+    assert_eq!(show.blank, sd_core::Blank::Black, "covered outputs stay covered");
+    assert_eq!((show.logo.as_str(), show.cues.len(), show.cue.as_str()), ("logo.png", 1, ""));
+    assert!(show.source("v1").is_some());
+    assert_eq!(show.scenes.iter().flat_map(|s| &s.layers).filter(|l| ["live", "pic", "words"].contains(&l.id.as_str())).count(), 3);
+
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""file": "loop.mp4""#));
+    std::fs::write(&file, text.replace("loop.mp4", "../../loop.mp4")).unwrap();
+    assert!(engine.open_show(path).is_err());
+    std::fs::write(&file, "{}").unwrap();
+    assert!(engine.open_show(path).is_err());
+    assert!(engine.show().scene("welcome").is_some(), "a refused file changes nothing");
+    engine.stop().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
