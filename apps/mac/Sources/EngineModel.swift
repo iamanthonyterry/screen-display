@@ -446,14 +446,53 @@ final class EngineModel {
     func quizQuestions() -> [QuizQuestion]? {
         guard let engine else { return nil }
         do {
-            var all = try JSONDecoder().decode([QuizQuestion].self, from: Data(engine.quizQuestions().utf8))
-            // The editor always shows four boxes.
-            for i in all.indices { all[i].answers = Array((all[i].answers + ["", "", "", ""]).prefix(4)) }
-            return all
+            return try decodeQuiz(Data(engine.quizQuestions().utf8))
         } catch {
             problem = error.localizedDescription
             return nil
         }
+    }
+
+    private func decodeQuiz(_ data: Data) throws -> [QuizQuestion] {
+        var all = try JSONDecoder().decode([QuizQuestion].self, from: data)
+        // The editor always shows four boxes.
+        for i in all.indices where all[i].answers.count < 4 {
+            all[i].answers += Array(repeating: "", count: 4 - all[i].answers.count)
+        }
+        return all
+    }
+
+    func exportQuiz(_ questions: [QuizQuestion]) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Quiz.json"
+        panel.message = "Saves the questions, to open on another computer."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try JSONEncoder().encode(questions).write(to: url, options: .atomic)
+            problem = ""
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    /// The questions in a chosen file, or `nil` if none was chosen or it isn't a quiz.
+    func importQuiz() -> [QuizQuestion]? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Replaces the questions here. Export them first to keep them."
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        // The file may be anyone's, and what is returned is saved over the quiz at once.
+        guard let data = try? Data(contentsOf: url), var all = try? decodeQuiz(data),
+              (1...100).contains(all.count),
+              all.allSatisfy({ $0.answers.count == 4 && (0..<4).contains($0.correct) })
+        else {
+            problem = "That file isn't a quiz"
+            return nil
+        }
+        for i in all.indices { all[i].seconds = min(max(all[i].seconds, 5), 120) }
+        problem = ""
+        return all
     }
 
     func saveQuiz(_ questions: [QuizQuestion]) {
