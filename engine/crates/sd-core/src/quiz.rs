@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_QUESTIONS: usize = 100;
 pub const MAX_ANSWERS: usize = 4;
+/// As many as the leaderboard screen has room for.
+pub const TEAMS: [&str; 5] = ["Red team", "Blue team", "Green team", "Gold team", "Grey team"];
 /// What a right answer is worth at once; at the last moment it is worth half.
 pub const TOP_POINTS: u32 = 1000;
 
@@ -81,16 +83,41 @@ pub struct Game {
     scores: BTreeMap<String, u32>,
     /// What the question just closed gave each phone.
     gained: BTreeMap<String, u32>,
+    /// How many teams play; 0 when everyone plays alone.
+    teams: usize,
+    team_of: BTreeMap<String, usize>,
 }
 
 impl Game {
-    /// A new game in the lobby, with nobody's score carried over.
-    pub fn start(questions: Vec<Question>) -> Result<Game, String> {
+    /// A new game in the lobby, with nobody's score carried over. Fewer than two `teams` is none.
+    pub fn start(questions: Vec<Question>, teams: usize) -> Result<Game, String> {
         let questions = checked(questions)?;
         if questions.is_empty() {
             return Err("Write a question first".into());
         }
-        Ok(Game { questions, phase: Phase::Lobby, ..Game::default() })
+        let teams = if teams < 2 { 0 } else { teams.min(TEAMS.len()) };
+        Ok(Game { questions, phase: Phase::Lobby, teams, ..Game::default() })
+    }
+
+    pub fn teams(&self) -> usize {
+        self.teams
+    }
+
+    pub fn team_of(&self, phone: &str) -> Option<usize> {
+        self.team_of.get(phone).copied()
+    }
+
+    /// Puts a phone in the team with the fewest of the phones `here`. A phone keeps its team.
+    pub fn deal<'a>(&mut self, phone: &str, here: impl Iterator<Item = &'a str>) {
+        if self.teams == 0 || self.team_of.contains_key(phone) {
+            return;
+        }
+        let mut sizes = vec![0; self.teams];
+        for team in here.filter_map(|p| self.team_of.get(p)) {
+            sizes[*team] += 1;
+        }
+        let fewest = (0..self.teams).min_by_key(|i| sizes[*i]).unwrap_or(0);
+        self.team_of.insert(phone.to_string(), fewest);
     }
 
     pub fn phase(&self) -> Phase {
@@ -218,8 +245,10 @@ pub struct QuizView {
     pub players: usize,
     /// Whole seconds left on the question.
     pub seconds_left: u64,
-    /// Best first.
+    /// Best first: players, or teams once a team game is under way.
     pub board: Vec<Standing>,
+    /// How many teams play; 0 when everyone plays alone.
+    pub teams: usize,
     /// Where phones join, for the lobby screen.
     pub join: String,
 }
@@ -234,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_game_runs_from_lobby_to_off_and_faster_scores_more() {
-        let mut g = Game::start(vec![question(), question()]).unwrap();
+        let mut g = Game::start(vec![question(), question()], 0).unwrap();
         g.next(1000);
         assert_eq!((g.phase(), g.closes()), (Phase::Question, 11_000));
         g.answer("quick", 11_000, 1, 1000).unwrap();
@@ -255,6 +284,21 @@ mod tests {
     }
 
     #[test]
+    fn phones_are_dealt_to_the_smallest_team_and_stay_there() {
+        let mut g = Game::start(vec![question()], 2).unwrap();
+        g.deal("a", ["a"].into_iter());
+        g.deal("b", ["a", "b"].into_iter());
+        assert_ne!(g.team_of("a"), g.team_of("b"));
+        // "a" has left, so its team is the empty one.
+        g.deal("c", ["b", "c"].into_iter());
+        assert_eq!(g.team_of("c"), g.team_of("a"));
+        g.deal("a", ["b"].into_iter());
+        assert_eq!(g.team_of("a"), g.team_of("c"));
+        assert_eq!(Game::start(vec![question()], 1).unwrap().teams(), 0);
+        assert_eq!(Game::start(vec![question()], 9).unwrap().teams(), TEAMS.len());
+    }
+
+    #[test]
     fn blank_answers_are_dropped_and_the_right_one_follows() {
         let mut q = question();
         q.answers = vec!["".into(), "3".into(), " ".into(), "4".into()];
@@ -264,6 +308,6 @@ mod tests {
         for bad in [Question { text: " ".into(), ..question() }, Question { correct: 5, ..question() }] {
             assert!(checked(vec![bad]).is_err());
         }
-        assert!(Game::start(Vec::new()).is_err());
+        assert!(Game::start(Vec::new(), 0).is_err());
     }
 }

@@ -765,12 +765,16 @@ function renderTeam() {
   ui.teamNote.textContent = `Team ${team.number} of ${team.total}`;
 }
 
+// In Screen Display's team order, the same colors as its screen.
+const QUIZ_TEAM_COLORS = ['#be2828', '#1e5fc8', '#237d32', '#8c6900', '#5f646e'];
+
 function renderQuiz() {
   if (!ui.quizView) return;
   renderName();
   const q = conf.quiz;
   clearInterval(quizClock);
   ui.quizView.classList.toggle('game', q?.style === 'game');
+  ui.quizScore.style.cssText = q?.team ? `background:${QUIZ_TEAM_COLORS[q.team.index]};color:#fff;padding:4px 12px;border-radius:99px` : '';
   if (q?.style === 'game' && q.phase === 'lobby') return renderLobby(q);
   ui.quizOptions.replaceChildren();
   ui.quizResult.textContent = '';
@@ -784,14 +788,14 @@ function renderQuiz() {
 
   if (q.phase === 'scores') {
     ui.quizProgress.textContent = 'Scoreboard';
-    ui.quizQuestion.textContent = q.style !== 'game' || q.final ? 'Final scores' : 'Top players';
+    ui.quizQuestion.textContent = q.style !== 'game' || q.final ? 'Final scores' : q.team ? 'Top teams' : 'Top players';
     const list = document.createElement('ol');
     list.className = 'quiz-score-list';
     for (const row of q.scores || []) {
       const li = document.createElement('li');
       if (row.mine) li.className = 'mine';
       const name = document.createElement('span');
-      name.textContent = row.name + (row.mine ? ' (you)' : '');
+      name.textContent = row.name + (row.mine ? (q.team ? ' (your team)' : ' (you)') : '');
       const score = document.createElement('strong');
       score.textContent = String(row.score);
       li.append(name, score);
@@ -799,7 +803,8 @@ function renderQuiz() {
     }
     ui.quizOptions.append(list);
     ui.quizResult.textContent = `Your score: ${q.yourScore ?? 0}`;
-    if (q.style === 'game' && q.rank) ui.quizScore.textContent = `You are ${q.rank} of ${q.players}`;
+    if (q.team) ui.quizScore.textContent = `${q.team.name} is ${q.team.rank} of ${q.team.total}`;
+    else if (q.style === 'game' && q.rank) ui.quizScore.textContent = `You are ${q.rank} of ${q.players}`;
     return;
   }
 
@@ -841,10 +846,11 @@ function renderQuiz() {
     ui.quizResult.textContent = 'Choose your answer.';
   }
   ui.quizScore.textContent = `Your score: ${q.yourScore ?? 0}`;
+  if (q.team) ui.quizScore.textContent += ` · ${q.team.name}`;
   if (q.style !== 'game') return;
   if (revealed) {
     ui.quizResult.textContent = chosen === q.correct ? `Correct! +${q.gained}` : chosen === null ? 'Out of time' : 'Not this time';
-    if (q.rank) ui.quizScore.textContent += ` · ${q.rank} of ${q.players}`;
+    if (q.rank && !q.team) ui.quizScore.textContent += ` · ${q.rank} of ${q.players}`;
   } else {
     const tick = () => {
       if (!clock.synced) return;
@@ -860,7 +866,7 @@ function renderQuiz() {
 function renderLobby(q) {
   ui.quizProgress.textContent = '';
   ui.quizQuestion.textContent = 'You are in! Watch the screen.';
-  ui.quizScore.textContent = q.name ? `You are ${q.name}` : '';
+  ui.quizScore.textContent = [q.name && `You are ${q.name}`, q.team?.name].filter(Boolean).join(' · ');
   ui.quizPlayer.hidden = true;
   if (document.getElementById('quiz-name')) return;
   const form = document.createElement('form');

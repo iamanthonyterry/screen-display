@@ -1,7 +1,7 @@
 //! The quiz as the room sees it, as one full-frame picture.
 
 use image::{RgbaImage, imageops};
-use sd_core::quiz::{Phase, QuizView};
+use sd_core::quiz::{Phase, QuizView, TEAMS};
 
 use crate::words::{Look, Words};
 
@@ -10,6 +10,9 @@ const PANEL: [u8; 4] = [48, 38, 78, 255];
 /// Each answer's color and shape, the same as on the phones (`beam/public/style.css`).
 const ANSWERS: [([u8; 4], &str); 4] =
     [([123, 63, 228, 255], "★"), ([200, 92, 0, 255], "●"), ([11, 125, 109, 255], "■"), ([196, 37, 98, 255], "♥\u{FE0E}")];
+
+/// In `TEAMS` order, the same as on the phones (`beam/public/join.js`).
+const TEAM_COLORS: [[u8; 4]; 5] = [[190, 40, 40, 255], [30, 95, 200, 255], [35, 125, 50, 255], [140, 105, 0, 255], [95, 100, 110, 255]];
 
 /// Where the lobby's join code goes.
 pub(crate) const CODE: sd_core::Rect = sd_core::Rect { x: 710.0, y: 330.0, w: 500.0, h: 500.0 };
@@ -32,7 +35,8 @@ pub(crate) fn draw(words: &mut Words, view: &QuizView) -> RgbaImage {
             tile("Join the quiz", 130.0, (0, 40, 1920, 180), None);
             tile(&view.join, 56.0, (0, 220, 1920, 90), None);
             let players = if view.players == 1 { "1 player".to_string() } else { format!("{} players", view.players) };
-            tile(&players, 60.0, (0, 850, 1920, 90), None);
+            let teams = if view.teams > 0 { format!(" in {} teams", view.teams) } else { String::new() };
+            tile(&format!("{players}{teams}"), 60.0, (0, 850, 1920, 90), None);
             let names: Vec<&str> = view.board.iter().map(|s| s.name.as_str()).collect();
             let more = if view.players > names.len() { "  …" } else { "" };
             tile(&format!("{}{more}", names.join("  ·  ")), 34.0, (60, 950, 1800, 110), None);
@@ -65,10 +69,19 @@ pub(crate) fn draw(words: &mut Words, view: &QuizView) -> RgbaImage {
             }
         }
         Phase::Scores | Phase::Final => {
-            let title = if view.phase == Phase::Final { "Winners" } else { "Leaderboard" };
+            let title = match (view.phase == Phase::Final, view.teams > 0) {
+                (true, true) => "Winning teams",
+                (true, false) => "Winners",
+                (false, true) => "Team leaderboard",
+                (false, false) => "Leaderboard",
+            };
             tile(title, 110.0, (0, 40, 1920, 170), None);
             for (i, standing) in view.board.iter().take(5).enumerate() {
-                let fill = if i == 0 { ANSWERS[0].0 } else { PANEL };
+                let fill = match TEAMS.iter().position(|name| view.teams > 0 && standing.name == *name) {
+                    Some(team) => TEAM_COLORS[team],
+                    None if i == 0 => ANSWERS[0].0,
+                    None => PANEL,
+                };
                 let text = format!("{}.  {}   —   {}", i + 1, standing.name, standing.score);
                 tile(&text, 60.0, (360, 250 + 150 * i as u32, 1200, 130), Some(fill));
             }

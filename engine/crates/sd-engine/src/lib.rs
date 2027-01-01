@@ -392,8 +392,8 @@ impl Engine {
         sd_store::save_quiz(&self.dir, &questions).map_err(|e| e.to_string())
     }
 
-    /// "start" opens the lobby, "next" moves on a step, "end" stops.
-    pub fn quiz_do(&self, action: &str) -> Result<(), String> {
+    /// "start" opens the lobby, "next" moves on a step, "end" stops. `teams` counts only at the start.
+    pub fn quiz_do(&self, action: &str, teams: u32) -> Result<(), String> {
         if !self.beam.running() {
             return Err("Let phones join first".into());
         }
@@ -401,7 +401,7 @@ impl Engine {
         match action {
             "start" => {
                 let questions = sd_store::load_quiz(&self.dir).map_err(|e| e.to_string())?;
-                self.beam.with(|s| done = s.quiz_start(questions));
+                self.beam.with(|s| done = s.quiz_start(questions, teams as usize));
             }
             "next" => self.beam.with(|s| s.quiz_next()),
             "end" => self.beam.with(|s| s.quiz_end()),

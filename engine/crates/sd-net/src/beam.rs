@@ -17,7 +17,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use sd_core::quiz::{Game, Phase, Question, QuizView, Standing};
+use sd_core::quiz::{Game, Phase, Question, QuizView, Standing, TEAMS};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc, watch};
@@ -243,6 +243,26 @@ impl Room {
         all
     }
 
+    /// Deals a connected phone into a team, in a team game.
+    fn deal(&mut self, id: &str) {
+        let here = self.seats.values().filter(|s| s.phone.online).map(|s| s.phone.id.as_str());
+        self.game.deal(id, here);
+    }
+
+    /// Teams by their players' average score, so a bigger team has no edge. Best first.
+    // shortcut: a late joiner's 0 pulls the average down; bank each question's average if that matters.
+    fn team_standings(&self) -> Vec<(usize, u32)> {
+        let players = self.standings();
+        let mut all: Vec<_> = (0..self.game.teams())
+            .map(|team| {
+                let scores: Vec<u32> = players.iter().filter(|p| self.game.team_of(p.0) == Some(team)).map(|p| p.2).collect();
+                (team, scores.iter().sum::<u32>() / scores.len().max(1) as u32)
+            })
+            .collect();
+        all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        all
+    }
+
     fn view(&self, now: u64) -> QuizView {
         let g = &self.game;
         if g.phase() == Phase::Off {
@@ -260,7 +280,12 @@ impl Room {
             answered: g.answered(),
             players: self.seats.values().filter(|s| s.phone.online).count(),
             seconds_left: if g.phase() == Phase::Question { g.closes().saturating_sub(now).div_ceil(1000) } else { 0 },
-            board: self.standings().into_iter().take(10).map(|(_, name, score)| Standing { name: name.into(), score }).collect(),
+            board: if g.teams() > 0 && g.phase() != Phase::Lobby {
+                self.team_standings().into_iter().map(|(team, score)| Standing { name: TEAMS[team].into(), score }).collect()
+            } else {
+                self.standings().into_iter().take(10).map(|(_, name, score)| Standing { name: name.into(), score }).collect()
+            },
+            teams: g.teams(),
             join: self.join.clone(),
         }
     }
@@ -278,10 +303,18 @@ impl Room {
             Phase::Scores | Phase::Final => "scores",
         };
         let q = g.question();
-        let scores: Vec<Value> = if matches!(g.phase(), Phase::Scores | Phase::Final) {
-            board.iter().take(5).map(|(seat, name, score)| json!({ "name": name, "score": score, "mine": *seat == id })).collect()
-        } else {
+        let mine = g.team_of(id);
+        let teams = self.team_standings();
+        let team = mine.and_then(|mine| {
+            let at = teams.iter().position(|t| t.0 == mine)?;
+            Some(json!({ "index": mine, "name": TEAMS[mine], "score": teams[at].1, "rank": at + 1, "total": teams.len() }))
+        });
+        let scores: Vec<Value> = if !matches!(g.phase(), Phase::Scores | Phase::Final) {
             Vec::new()
+        } else if g.teams() > 0 {
+            teams.iter().map(|(t, score)| json!({ "name": TEAMS[*t], "score": score, "mine": Some(*t) == mine })).collect()
+        } else {
+            board.iter().take(5).map(|(seat, name, score)| json!({ "name": name, "score": score, "mine": *seat == id })).collect()
         };
         json!({
             "action": "quiz",
@@ -291,7 +324,7 @@ impl Room {
                 "question": q.map(|q| json!({ "id": g.closes(), "text": q.text, "options": q.answers })),
                 "yourAnswer": g.answer_of(id), "yourScore": g.score(id), "gained": g.gained(id),
                 "correct": q.filter(|_| g.phase() == Phase::Reveal).map(|q| q.correct),
-                "closesAt": g.closes(), "rank": rank, "players": board.len(), "scores": scores,
+                "closesAt": g.closes(), "rank": rank, "players": board.len(), "scores": scores, "team": team,
                 "name": self.seats.get(id).map(|s| s.phone.name.as_str()),
             },
         })
@@ -610,6 +643,7 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         }
         seat.phone.online = true;
         seat.to = Some(tx.clone());
+        room.deal(&id);
         let playing = room.game.phase() != Phase::Off;
         let _ = tx.try_send(command(json!({ "action": "mode", "mode": if playing { "quiz" } else { "show" } })));
         if playing {
@@ -895,9 +929,13 @@ impl BeamServer {
     }
 
     /// Opens a quiz in the lobby.
-    pub fn quiz_start(&self, questions: Vec<Question>) -> Result<(), String> {
+    pub fn quiz_start(&self, questions: Vec<Question>, teams: usize) -> Result<(), String> {
         let mut room = lock(&self.room);
-        room.game = Game::start(questions)?;
+        room.game = Game::start(questions, teams)?;
+        let here: Vec<String> = room.seats.values().filter(|s| s.phone.online).map(|s| s.phone.id.clone()).collect();
+        for id in here {
+            room.deal(&id);
+        }
         room.sequence = None;
         room.tell(|_| json!({ "action": "stopBeats" }));
         room.push_quiz();

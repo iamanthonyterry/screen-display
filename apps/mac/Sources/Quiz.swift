@@ -26,6 +26,7 @@ struct QuizState: Decodable, Equatable {
     var players = 0
     var secondsLeft = 0
     var board: [Standing] = []
+    var teams = 0
 }
 
 struct Quiz: View {
@@ -33,6 +34,7 @@ struct Quiz: View {
     var model: EngineModel
     @State private var questions: [QuizQuestion] = []
     @State private var loaded = false
+    @AppStorage("quizTeams") private var teams = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -81,9 +83,13 @@ struct Quiz: View {
         Form {
             Section("Game") {
                 if state.phase == "off" {
-                    Button("Start a quiz") { model.startQuiz() }
+                    Picker("Teams", selection: $teams) {
+                        Text("No teams").tag(0)
+                        ForEach(2...5, id: \.self) { Text("\($0) teams").tag($0) }
+                    }
+                    Button("Start a quiz") { model.startQuiz(teams: teams) }
                         .disabled(questions.isEmpty)
-                    Text("Players scan the code on the screen and pick a name. Faster right answers score more.")
+                    Text("Players scan the code on the screen and pick a name. Faster right answers score more. Teams are dealt for you, and a team scores its players' average.")
                         .foregroundStyle(.secondary)
                 } else {
                     LabeledContent("Players", value: "\(state.players)")
