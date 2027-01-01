@@ -63,7 +63,7 @@ fn beam(report: &Value, m: &Value, c: &str) -> Outcome {
     match c {
         "beam.mode" => match m["mode"].as_str() {
             Some("show") => Ok(None),
-            Some("teams" | "quiz") => Err("Teams and quiz are not available in 2.0 yet".into()),
+            Some("teams" | "quiz") => Err("Canopy can't start teams or a quiz yet; run the quiz from Screen Display".into()),
             _ => Err("Mode is show, teams or quiz".into()),
         },
         "beam.color" => match m["color"].as_str().filter(|n| BEAM_COLORS.contains(n)) {

@@ -1,6 +1,7 @@
 //! Beam's phones: 1.x's own join page (`beam/public`), served over HTTPS, and the light show sent
 //! to every phone that has it open. The messages are the ones 1.x's server sends. Nothing here
-//! changes the show from the network: the app is the only host.
+//! changes the show from the network: the app is the only host. A phone can only name itself and
+//! answer the quiz.
 
 mod video;
 
@@ -16,6 +17,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use sd_core::quiz::{Game, Phase, Question, QuizView, Standing};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc, watch};
@@ -74,7 +76,12 @@ pub struct BeamConfig {
     /// The organization's own name, when the certificate is a public one for it: phones then
     /// have nothing to install.
     pub domain: Option<String>,
+    /// Kept up to date with the quiz, for the screen.
+    pub quiz: QuizScreen,
 }
+
+/// The quiz as it stands, shared with whoever draws it.
+pub type QuizScreen = Arc<Mutex<QuizView>>;
 
 /// What the host sets and every phone follows, including phones that join later.
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +183,9 @@ impl Sequence {
 
 #[derive(Default)]
 struct Room {
+    game: Game,
+    join: String,
+    screen: QuizScreen,
     sequence: Option<Sequence>,
     seats: BTreeMap<String, Seat>,
     look: Look,
@@ -216,6 +226,108 @@ impl Room {
     /// Sends a command to every connected phone, made for each from its number.
     fn tell(&self, make: impl Fn(u32) -> Value) -> usize {
         self.seats.values().filter(|s| s.to.as_ref().is_some_and(|to| to.try_send(command(make(s.phone.number))).is_ok())).count()
+    }
+}
+
+impl Room {
+    /// What phones call themselves, best score first.
+    fn standings(&self) -> Vec<(&str, &str, u32)> {
+        // Phones that left without scoring are not players.
+        let mut all: Vec<_> = self
+            .seats
+            .values()
+            .filter(|s| s.phone.online || self.game.score(&s.phone.id) > 0)
+            .map(|s| (s.phone.id.as_str(), s.phone.name.as_str(), self.game.score(&s.phone.id)))
+            .collect();
+        all.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(b.1)));
+        all
+    }
+
+    fn view(&self, now: u64) -> QuizView {
+        let g = &self.game;
+        if g.phase() == Phase::Off {
+            return QuizView::default();
+        }
+        let q = g.question();
+        QuizView {
+            phase: g.phase(),
+            index: g.index(),
+            total: g.total(),
+            question: q.map(|q| q.text.clone()).unwrap_or_default(),
+            answers: q.map(|q| q.answers.clone()).unwrap_or_default(),
+            correct: q.map_or(0, |q| q.correct),
+            counts: g.counts(),
+            answered: g.answered(),
+            players: self.seats.values().filter(|s| s.phone.online).count(),
+            seconds_left: if g.phase() == Phase::Question { g.closes().saturating_sub(now).div_ceil(1000) } else { 0 },
+            board: self.standings().into_iter().take(10).map(|(_, name, score)| Standing { name: name.into(), score }).collect(),
+            join: self.join.clone(),
+        }
+    }
+
+    /// What one phone is shown. The right answer is not sent while the question is open.
+    fn quiz_for(&self, id: &str) -> Value {
+        let g = &self.game;
+        let board = self.standings();
+        let rank = board.iter().position(|(seat, ..)| *seat == id).map(|i| i + 1);
+        let phase = match g.phase() {
+            Phase::Off => "idle",
+            Phase::Lobby => "lobby",
+            Phase::Question => "question",
+            Phase::Reveal => "revealed",
+            Phase::Scores | Phase::Final => "scores",
+        };
+        let q = g.question();
+        let scores: Vec<Value> = if matches!(g.phase(), Phase::Scores | Phase::Final) {
+            board.iter().take(5).map(|(seat, name, score)| json!({ "name": name, "score": score, "mine": *seat == id })).collect()
+        } else {
+            Vec::new()
+        };
+        json!({
+            "action": "quiz",
+            "quiz": {
+                "style": "game", "active": g.phase() != Phase::Off, "phase": phase, "final": g.phase() == Phase::Final,
+                "index": g.index(), "total": g.total(),
+                "question": q.map(|q| json!({ "id": g.closes(), "text": q.text, "options": q.answers })),
+                "yourAnswer": g.answer_of(id), "yourScore": g.score(id), "gained": g.gained(id),
+                "correct": q.filter(|_| g.phase() == Phase::Reveal).map(|q| q.correct),
+                "closesAt": g.closes(), "rank": rank, "players": board.len(), "scores": scores,
+                "name": self.seats.get(id).map(|s| s.phone.name.as_str()),
+            },
+        })
+    }
+
+    /// Tells every phone where the quiz is, and the screen.
+    fn push_quiz(&self) {
+        let mode = json!({ "action": "mode", "mode": if self.game.phase() == Phase::Off { "show" } else { "quiz" } });
+        for (id, seat) in &self.seats {
+            if let Some(to) = &seat.to {
+                let _ = to.try_send(command(mode.clone()));
+                let _ = to.try_send(command(self.quiz_for(id)));
+            }
+        }
+        self.show_quiz();
+    }
+
+    fn show_quiz(&self) {
+        *self.screen.lock().unwrap_or_else(|e| e.into_inner()) = self.view(now_ms());
+    }
+
+    /// Moves the clock on: closes a question whose time is up or that everyone has answered.
+    fn tick(&mut self, now: u64) {
+        if self.game.phase() != Phase::Question {
+            // The lobby's players come and go.
+            self.show_quiz();
+            return;
+        }
+        let online = || self.seats.values().filter(|s| s.phone.online);
+        let all_in = online().next().is_some() && online().all(|s| self.game.has_answered(&s.phone.id));
+        if now >= self.game.closes() || all_in {
+            self.game.close();
+            self.push_quiz();
+        } else {
+            self.show_quiz();
+        }
     }
 }
 
@@ -403,6 +515,8 @@ fn routes(app: App, secure: bool, ca: &str) -> Router {
         .route("/api/time", get(|| async { Json(json!({ "t": now_ms() })) }))
         .route("/api/events", get(events))
         .route("/api/report", post(report))
+        .route("/api/quiz/answer", post(answer))
+        .route("/api/quiz/name", post(name))
         .route("/api/signal", post(signal).layer(DefaultBodyLimit::max(256 * 1024)))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(app);
@@ -423,11 +537,14 @@ fn routes(app: App, secure: bool, ca: &str) -> Router {
 }
 
 async fn info(State(app): State<App>) -> Json<Value> {
-    let look = lock(&app.room).look.clone();
+    let (look, mode) = {
+        let room = lock(&app.room);
+        (room.look.clone(), if room.game.phase() == Phase::Off { "show" } else { "quiz" })
+    };
     Json(json!({
         "publicDomain": "",
         "httpsPort": app.https_port,
-        "mode": "show",
+        "mode": mode,
         "settings": {
             "lightMode": if look.screen_only { "screen" } else { "auto" },
             "video": "off",
@@ -482,7 +599,7 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         let hello = json!({ "id": id, "index": number, "name": name });
         let _ = tx.try_send(Event::default().retry(Duration::from_secs(1)).event("hello").data(hello.to_string()));
         let [light, pattern, color] = looks(&look, number);
-        for m in [light, json!({ "action": "video", "on": seat.wanted }), pattern, color, json!({ "action": "mode", "mode": "show" })] {
+        for m in [light, json!({ "action": "video", "on": seat.wanted }), pattern, color] {
             let _ = tx.try_send(command(m));
         }
         // After a reload or a drop, the phone picks up where its buttons say it is.
@@ -493,6 +610,11 @@ async fn events(State(app): State<App>, uri: Uri) -> Response {
         }
         seat.phone.online = true;
         seat.to = Some(tx.clone());
+        let playing = room.game.phase() != Phase::Off;
+        let _ = tx.try_send(command(json!({ "action": "mode", "mode": if playing { "quiz" } else { "show" } })));
+        if playing {
+            let _ = tx.try_send(command(room.quiz_for(&id)));
+        }
     }
     let line = Line { room: app.room.clone(), id, mine: tx, rx };
     // The stream ends when the server stops, or a graceful shutdown would wait for every phone.
@@ -535,6 +657,50 @@ async fn signal(State(app): State<App>, Json(body): Json<Value>) -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
+async fn answer(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    let id = body["id"].as_str().unwrap_or_default();
+    let (Some(question), Some(option)) = (body["questionId"].as_u64(), body["option"].as_u64()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let mut room = lock(&app.room);
+    // Only a phone that is in the room plays.
+    if !room.seats.get(id).is_some_and(|s| s.phone.online) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": "Join first" }))).into_response();
+    }
+    let now = now_ms();
+    if let Err(why) = room.game.answer(id, question, option as usize, now) {
+        return Json(json!({ "ok": false, "error": why })).into_response();
+    }
+    let chosen = room.game.answer_of(id);
+    room.tick(now);
+    Json(json!({ "ok": true, "option": chosen })).into_response()
+}
+
+/// A player's own name, chosen in the lobby.
+async fn name(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    let id = body["id"].as_str().unwrap_or_default();
+    let words: Vec<&str> = body["name"].as_str().unwrap_or_default().split_whitespace().collect();
+    let wanted: String = words.join(" ").chars().filter(|c| !c.is_control()).take(20).collect();
+    let refuse = |why: &str| Json(json!({ "ok": false, "error": why })).into_response();
+    let mut room = lock(&app.room);
+    if room.game.phase() != Phase::Lobby {
+        return refuse("The game has started");
+    }
+    if wanted.is_empty() {
+        return refuse("Type a name");
+    }
+    if room.seats.values().any(|s| s.phone.online && s.phone.id != id && s.phone.name.eq_ignore_ascii_case(&wanted)) {
+        return refuse("Someone has that name");
+    }
+    let Some(seat) = room.seats.get_mut(id) else { return StatusCode::BAD_REQUEST.into_response() };
+    seat.phone.name = wanted.clone();
+    if let Some(to) = seat.to.clone() {
+        let _ = to.try_send(command(room.quiz_for(id)));
+    }
+    room.show_quiz();
+    Json(json!({ "ok": true, "name": wanted })).into_response()
+}
+
 async fn report(State(app): State<App>, Json(body): Json<Value>) -> Response {
     let id = body["id"].as_str().unwrap_or_default();
     if !valid_id(id) || lock(&app.room).seat(id).is_none() {
@@ -549,12 +715,26 @@ impl BeamServer {
         let plain = bind(cfg.http_port).await?;
         let secure = bind(cfg.https_port).await?;
         let (http_port, addr) = (plain.local_addr()?.port(), secure.local_addr()?);
-        let room = Shared::default();
+        let join = match &cfg.domain {
+            Some(domain) => format!("{domain}:{}/join", addr.port()),
+            None => format!("{}:{http_port}/join", cfg.ip),
+        };
+        let room: Shared = Arc::new(Mutex::new(Room { screen: cfg.quiz, join, ..Room::default() }));
         let (stop, stopped) = watch::channel(false);
         let app = App { room: room.clone(), https_port: addr.port(), ip: cfg.ip, domain: cfg.domain, stop: stopped.clone() };
         let (ready_tx, ready) = mpsc::channel(64);
         let mut tasks = JoinSet::new();
         tasks.spawn(handshakes(secure, tls, ready_tx));
+        let clock = room.clone();
+        tasks.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let mut room = lock(&clock);
+                if room.game.phase() != Phase::Off {
+                    room.tick(now_ms());
+                }
+            }
+        });
         let (router, mut done) = (routes(app.clone(), false, &cfg.ca), stopped.clone());
         tasks.spawn(async move {
             let _ = axum::serve(plain, router)
@@ -712,6 +892,33 @@ impl BeamServer {
         let mut room = lock(&self.room);
         room.sequence = None;
         room.tell(|_| json!({ "action": "stopBeats" }));
+    }
+
+    /// Opens a quiz in the lobby.
+    pub fn quiz_start(&self, questions: Vec<Question>) -> Result<(), String> {
+        let mut room = lock(&self.room);
+        room.game = Game::start(questions)?;
+        room.sequence = None;
+        room.tell(|_| json!({ "action": "stopBeats" }));
+        room.push_quiz();
+        Ok(())
+    }
+
+    /// Moves the quiz on a step.
+    pub fn quiz_next(&self) {
+        let mut room = lock(&self.room);
+        room.game.next(now_ms());
+        room.push_quiz();
+    }
+
+    pub fn quiz_end(&self) {
+        let mut room = lock(&self.room);
+        room.game = Game::default();
+        room.push_quiz();
+    }
+
+    pub fn quiz_view(&self) -> QuizView {
+        lock(&self.room).view(now_ms())
     }
 
     /// One flash now.

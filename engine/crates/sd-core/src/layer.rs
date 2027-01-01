@@ -147,6 +147,8 @@ pub enum LayerKind {
         #[serde(default = "join_caption")]
         caption: String,
     },
+    /// Beam's quiz as the room sees it; nothing while no quiz runs.
+    Quiz,
 }
 
 fn white() -> Rgba {

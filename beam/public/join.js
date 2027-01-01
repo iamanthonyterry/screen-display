@@ -720,6 +720,9 @@ async function blinkScreen(times = 3, onMs = 300, offMs = 240) {
 // ---------- modes: teams and quiz ----------
 
 const QUIZ_LETTERS = ['A', 'B', 'C', 'D'];
+// Screen Display's game quiz: the same shapes and order as its screen.
+const QUIZ_SHAPES = ['★', '●', '■', '♥\uFE0E'];
+let quizClock = 0;
 let quizLocalAnswer = null; // { questionId, option } until the laptop confirms
 
 function renderName() {
@@ -766,6 +769,9 @@ function renderQuiz() {
   if (!ui.quizView) return;
   renderName();
   const q = conf.quiz;
+  clearInterval(quizClock);
+  ui.quizView.classList.toggle('game', q?.style === 'game');
+  if (q?.style === 'game' && q.phase === 'lobby') return renderLobby(q);
   ui.quizOptions.replaceChildren();
   ui.quizResult.textContent = '';
   ui.quizScore.textContent = '';
@@ -778,7 +784,7 @@ function renderQuiz() {
 
   if (q.phase === 'scores') {
     ui.quizProgress.textContent = 'Scoreboard';
-    ui.quizQuestion.textContent = 'Final scores';
+    ui.quizQuestion.textContent = q.style !== 'game' || q.final ? 'Final scores' : 'Top players';
     const list = document.createElement('ol');
     list.className = 'quiz-score-list';
     for (const row of q.scores || []) {
@@ -793,6 +799,7 @@ function renderQuiz() {
     }
     ui.quizOptions.append(list);
     ui.quizResult.textContent = `Your score: ${q.yourScore ?? 0}`;
+    if (q.style === 'game' && q.rank) ui.quizScore.textContent = `You are ${q.rank} of ${q.players}`;
     return;
   }
 
@@ -808,6 +815,7 @@ function renderQuiz() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'quiz-option';
+    if (q.style === 'game') btn.classList.add(`tone-${i}`);
     if (chosen === i) btn.classList.add('chosen');
     if (revealed && q.correct === i) btn.classList.add('correct');
     if (revealed && chosen === i && q.correct !== i) btn.classList.add('wrong');
@@ -815,7 +823,7 @@ function renderQuiz() {
     btn.dataset.option = String(i);
     const letter = document.createElement('span');
     letter.className = 'letter';
-    letter.textContent = QUIZ_LETTERS[i] || String(i + 1);
+    letter.textContent = (q.style === 'game' ? QUIZ_SHAPES[i] : QUIZ_LETTERS[i]) || String(i + 1);
     const label = document.createElement('span');
     label.textContent = text;
     btn.append(letter, label);
@@ -833,6 +841,57 @@ function renderQuiz() {
     ui.quizResult.textContent = 'Choose your answer.';
   }
   ui.quizScore.textContent = `Your score: ${q.yourScore ?? 0}`;
+  if (q.style !== 'game') return;
+  if (revealed) {
+    ui.quizResult.textContent = chosen === q.correct ? `Correct! +${q.gained}` : chosen === null ? 'Out of time' : 'Not this time';
+    if (q.rank) ui.quizScore.textContent += ` · ${q.rank} of ${q.players}`;
+  } else {
+    const tick = () => {
+      if (!clock.synced) return;
+      const left = Math.max(0, Math.ceil((serverToPerf(q.closesAt) - performance.now()) / 1000));
+      ui.quizProgress.textContent = `Question ${q.index + 1} of ${q.total} · ${left}s`;
+    };
+    tick();
+    quizClock = setInterval(tick, 250);
+  }
+}
+
+// Before the first question: the player picks a name. The box is kept as it is while typing.
+function renderLobby(q) {
+  ui.quizProgress.textContent = '';
+  ui.quizQuestion.textContent = 'You are in! Watch the screen.';
+  ui.quizScore.textContent = q.name ? `You are ${q.name}` : '';
+  ui.quizPlayer.hidden = true;
+  if (document.getElementById('quiz-name')) return;
+  const form = document.createElement('form');
+  form.id = 'quiz-name';
+  const input = document.createElement('input');
+  input.maxLength = 20;
+  input.placeholder = 'Your name';
+  input.setAttribute('aria-label', 'Your name');
+  input.autocomplete = 'nickname';
+  const button = document.createElement('button');
+  button.textContent = 'Use this name';
+  form.append(input, button);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    try {
+      const res = await fetch('/api/quiz/name', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, name: input.value }),
+      });
+      const out = await res.json();
+      if (out.ok) {
+        conf.name = out.name;
+        input.blur();
+      }
+      ui.quizResult.textContent = out.ok ? '' : out.error;
+    } catch {
+      ui.quizResult.textContent = 'Could not reach the laptop. Try again.';
+    }
+  };
+  ui.quizOptions.replaceChildren(form);
 }
 
 async function answerQuestion(questionId, option) {

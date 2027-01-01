@@ -7,6 +7,7 @@
 pub mod fit;
 pub mod ink_mesh;
 mod output;
+mod quiz;
 mod words;
 
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use sd_core::layer::{Background, Crop, Fit, LayerKind};
+use sd_core::quiz::Phase;
 use sd_core::{Blank, FRAME_H, FRAME_W, Rect, Scene, Show};
 use thiserror::Error;
 use wgpu::util::DeviceExt;
@@ -38,6 +40,9 @@ pub enum RenderError {
 }
 
 /// The graphics device, shared by the compositor and every output.
+/// The quiz picture's name among the images; a colon can't be in a file's name.
+const QUIZ: &str = "quiz:";
+
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -100,6 +105,7 @@ enum Src<'a> {
     Image(&'a str),
     Live(&'a str),
     Join,
+    Quiz,
     Ink,
     Fade,
     Words(&'a sd_core::Layer),
@@ -143,6 +149,7 @@ pub struct Compositor {
     now: chrono::DateTime<chrono::Local>,
     live: HashMap<String, LiveTex>,
     join: Option<(String, Tex)>,
+    quiz: sd_core::quiz::QuizView,
     ink: Tex,
     ink_ms: wgpu::TextureView,
     stencil: wgpu::TextureView,
@@ -411,6 +418,7 @@ impl Compositor {
             now: chrono::Local::now(),
             live: HashMap::new(),
             join: None,
+            quiz: Default::default(),
             ink,
             ink_ms,
             stencil,
@@ -455,6 +463,7 @@ impl Compositor {
             Src::Image(name) => self.images.get(name),
             Src::Live(id) => self.live.get(id).map(|l| &l.tex),
             Src::Join => self.join.as_ref().map(|(_, t)| t),
+            Src::Quiz => self.images.get(QUIZ).filter(|_| self.quiz.phase != Phase::Off),
             Src::Ink => Some(&self.ink),
             Src::Fade => Some(&self.fade),
             Src::Words(l) => self.images.get(&words::Look::of(l, self.now)?.key()),
@@ -541,6 +550,19 @@ impl Compositor {
     /// Drops a live source's picture: its layers draw nothing until a new frame comes.
     pub fn forget_live(&mut self, source: &str) {
         self.live.remove(source);
+    }
+
+    /// The quiz as it stands; its layers draw it, and nothing while none runs.
+    pub fn set_quiz(&mut self, view: &sd_core::quiz::QuizView) {
+        if self.quiz == *view {
+            return;
+        }
+        self.quiz = view.clone();
+        self.images.remove(QUIZ);
+        if view.phase != Phase::Off {
+            let picture = quiz::draw(&mut self.words, view);
+            self.load_image(QUIZ, &picture);
+        }
     }
 
     /// Sets the address Beam's join code points at. Join layers draw nothing until it is set.
@@ -693,6 +715,7 @@ impl Compositor {
                     picture(Src::Live(source), *f, *crop)
                 }
                 LayerKind::BeamJoin { .. } => picture(Src::Join, Fit::Contain, Crop::Center),
+                LayerKind::Quiz => picture(Src::Quiz, Fit::Fill, Crop::Center),
                 LayerKind::Text { .. } | LayerKind::Clock { .. } | LayerKind::Timer { .. } => {
                     Some(QuadDraw { src: Src::Words(l), inst: QuadInstance::new(to_clip(l.rect), [0.0, 0.0, 1.0, 1.0], tint) })
                 }
@@ -706,6 +729,16 @@ impl Compositor {
                 }
             };
             out.extend(q);
+            // The lobby's join code lies over the quiz picture, within the layer's box.
+            if matches!(l.kind, LayerKind::Quiz) && self.quiz.phase == Phase::Lobby {
+                let (sx, sy) = (l.rect.w / FRAME_W, l.rect.h / FRAME_H);
+                let r = quiz::CODE;
+                let rect = Rect { x: l.rect.x + r.x * sx, y: l.rect.y + r.y * sy, w: r.w * sx, h: r.h * sy };
+                if let Some(t) = self.tex(Src::Join) {
+                    let p = fit::fit(t.w as f32, t.h as f32, rect, Fit::Contain, Crop::Center);
+                    out.push(QuadDraw { src: Src::Join, inst: QuadInstance::new(to_clip(p.dest), p.uv, tint) });
+                }
+            }
         }
         out
     }

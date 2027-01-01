@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use sd_net::beam::{BeamConfig, BeamServer, CA_NAME, Look, Phone, check_certificate};
+use sd_net::beam::{BeamConfig, BeamServer, CA_NAME, Look, Phone, QuizScreen, check_certificate};
 use tokio::runtime::Runtime;
 
 /// 1.x's ports: the setup page sends phones to 8443.
@@ -45,6 +45,8 @@ struct Live {
 }
 
 pub(crate) struct Beam {
+    /// The quiz as the screen shows it; the engine's thread reads it each frame.
+    pub(crate) screen: QuizScreen,
     dir: PathBuf,
     runtime: Runtime,
     live: Mutex<Live>,
@@ -243,7 +245,7 @@ impl Beam {
         let dir = dir.join("beam");
         let domain = saved_domain(&dir).ok().flatten().map(|d| d.0).unwrap_or_default();
         let expires = if domain.is_empty() { String::new() } else { expiry(&dir) };
-        Ok(Beam { dir, runtime, live: Mutex::new(Live { domain, expires, ..Live::default() }) })
+        Ok(Beam { screen: Default::default(), dir, runtime, live: Mutex::new(Live { domain, expires, ..Live::default() }) })
     }
 
     fn live(&self) -> MutexGuard<'_, Live> {
@@ -287,6 +289,8 @@ impl Beam {
         if let Some(server) = live.server.take() {
             self.runtime.block_on(server.stop());
         }
+        // shortcut: a quiz ends when Beam stops or restarts; keep the game here if a network move mid-quiz ever matters.
+        *self.screen.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         live.ip = None;
         live.wanted = on;
         live.error.clear();
@@ -316,7 +320,7 @@ impl Beam {
                 Some(domain) => format!("https://{domain}:{HTTPS_PORT}/join"),
                 None => url(ip),
             };
-            let cfg = BeamConfig { ip, http_port: HTTP_PORT, https_port: HTTPS_PORT, cert, key, ca, domain };
+            let cfg = BeamConfig { ip, http_port: HTTP_PORT, https_port: HTTPS_PORT, cert, key, ca, domain, quiz: self.screen.clone() };
             let server = self.runtime.block_on(BeamServer::start(cfg)).map_err(|e| match e.kind() {
                 std::io::ErrorKind::AddrInUse => format!("Beam's {e}. Is Screen Display 1.x running?"),
                 _ => e.to_string(),
@@ -371,6 +375,10 @@ impl Beam {
         } else {
             live.look = look;
         }
+    }
+
+    pub(crate) fn running(&self) -> bool {
+        self.live().server.is_some()
     }
 
     pub(crate) fn with(&self, f: impl FnOnce(&BeamServer)) {

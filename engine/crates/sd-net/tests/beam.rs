@@ -22,6 +22,10 @@ fn certificate() -> (String, String) {
 }
 
 async fn server() -> BeamServer {
+    server_with(Default::default()).await
+}
+
+async fn server_with(quiz: sd_net::beam::QuizScreen) -> BeamServer {
     let (cert, key) = certificate();
     BeamServer::start(BeamConfig {
         ip: std::net::Ipv4Addr::LOCALHOST,
@@ -31,6 +35,7 @@ async fn server() -> BeamServer {
         cert,
         key,
         domain: None,
+        quiz,
     })
     .await
     .unwrap()
@@ -139,6 +144,7 @@ async fn a_port_in_use_is_refused() {
         cert,
         key,
         domain: None,
+        quiz: Default::default(),
     })
     .await;
     assert_eq!(again.err().unwrap().kind(), std::io::ErrorKind::AddrInUse);
@@ -260,7 +266,10 @@ async fn with_a_domain_plain_visits_go_to_the_name_and_there_is_nothing_to_insta
     let (cert, key) = certificate();
     let ip = std::net::Ipv4Addr::LOCALHOST;
     let domain = Some("beam.example.org".to_string());
-    let server = BeamServer::start(BeamConfig { ip, http_port: 0, https_port: 0, ca: String::new(), cert, key, domain }).await.unwrap();
+    let server =
+        BeamServer::start(BeamConfig { ip, http_port: 0, https_port: 0, ca: String::new(), cert, key, domain, quiz: Default::default() })
+            .await
+            .unwrap();
     for path in ["/", "/join", "/install", "/setup.html"] {
         let head = get(server.http_port, path).await;
         assert!(head.starts_with("HTTP/1.1 307"), "{path}: {head}");
@@ -276,4 +285,58 @@ async fn get(port: u16, path: &str) -> String {
     let mut all = String::new();
     s.read_to_string(&mut all).await.unwrap();
     all
+}
+
+async fn shows(screen: &sd_net::beam::QuizScreen, players: usize) {
+    for _ in 0..600 {
+        let view = screen.lock().unwrap().clone();
+        if view.players == players && view.board.len() == players {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the screen never showed {players} players");
+}
+
+#[tokio::test]
+async fn phones_play_a_quiz() {
+    use sd_core::quiz::Question;
+    let screen = sd_net::beam::QuizScreen::default();
+    let server = server_with(screen.clone()).await;
+    let (mut a, mut seen_a) = open(server.http_port, "a").await;
+    let (_b, _) = open(server.http_port, "b").await;
+    online(&server, 2).await;
+    let question = Question { text: "2+2?".into(), answers: vec!["3".into(), "4".into()], correct: 1, seconds: 60 };
+    server.quiz_start(vec![question]).unwrap();
+    until(&mut a, &mut seen_a, r#""phase":"lobby""#).await;
+    // The screen hears of phones that join or leave in the lobby, and forgets the ones that left.
+    let (c, _) = open(server.http_port, "c").await;
+    shows(&screen, 3).await;
+    drop(c);
+    shows(&screen, 2).await;
+    let named = post(server.http_port, "/api/quiz/name", r#"{"id":"a","name":"  Ada   L "}"#).await;
+    assert!(named.contains(r#""name":"Ada L""#), "{named}");
+    assert!(post(server.http_port, "/api/quiz/name", r#"{"id":"b","name":"ada l"}"#).await.contains(r#""ok":false"#));
+
+    server.quiz_next();
+    until(&mut a, &mut seen_a, r#""phase":"question""#).await;
+    let asked = seen_a.split(r#""question":{"id":"#).nth(1).unwrap().split(',').next().unwrap().to_string();
+    // The right answer stays on the laptop while the question is open.
+    assert!(!seen_a.contains(r#""correct":1"#));
+    let right = post(server.http_port, "/api/quiz/answer", &format!(r#"{{"id":"a","questionId":{asked},"option":1}}"#)).await;
+    assert!(right.contains(r#""ok":true"#), "{right}");
+    assert!(
+        post(server.http_port, "/api/quiz/answer", &format!(r#"{{"id":"stranger","questionId":{asked},"option":1}}"#))
+            .await
+            .starts_with("HTTP/1.1 400")
+    );
+    // The last answer in closes the question without waiting for the clock.
+    post(server.http_port, "/api/quiz/answer", &format!(r#"{{"id":"b","questionId":{asked},"option":0}}"#)).await;
+    until(&mut a, &mut seen_a, r#""phase":"revealed""#).await;
+    let view = server.quiz_view();
+    assert_eq!((view.counts.clone(), view.board[0].name.as_str()), (vec![1, 1], "Ada L"));
+    assert!(view.board[0].score > 900 && view.board[1].score == 0);
+    server.quiz_end();
+    until(&mut a, &mut seen_a, r#""mode":"show""#).await;
+    server.stop().await;
 }

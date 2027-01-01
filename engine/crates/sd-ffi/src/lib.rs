@@ -131,6 +131,23 @@ impl Engine {
         self.0.command(&json).map_err(EngineError::Failed)
     }
 
+    pub fn quiz_questions(&self) -> Result<String, EngineError> {
+        self.0.quiz_questions().map_err(EngineError::Failed)
+    }
+
+    pub fn quiz_save(&self, json: String) -> Result<(), EngineError> {
+        self.0.quiz_save(&json).map_err(EngineError::Failed)
+    }
+
+    /// "start", "next" or "end".
+    pub fn quiz_do(&self, action: String) -> Result<(), EngineError> {
+        self.0.quiz_do(&action).map_err(EngineError::Failed)
+    }
+
+    pub fn quiz_view(&self) -> String {
+        self.0.quiz_view()
+    }
+
     /// Writes the show, without the drawing, to a file the operator chose.
     pub fn save_show_as(&self, path: String) -> Result<(), EngineError> {
         self.0.save_show_as(&path).map_err(EngineError::Failed)
