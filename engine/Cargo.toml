@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/sd-core", "crates/sd-render", "crates/sd-net", "crates/sd-ndi", "crates/sd-share", "crates/sd-media", "crates/sd-store", "crates/sd-engine", "crates/sd-ffi", "crates/sd-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
 license = "UNLICENSED"
 publish = false

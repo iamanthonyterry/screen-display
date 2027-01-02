@@ -16,7 +16,7 @@ final class EngineModel {
     var canopy: ControlStatus?
     @ObservationIgnored var revision: UInt64 = 0
     @ObservationIgnored private let folder = ProcessInfo.processInfo.environment["SD_DATA"].map { URL(filePath: $0) }
-        ?? URL.applicationSupportDirectory.appending(path: "screen-display-engine-dev")
+        ?? URL.applicationSupportDirectory.appending(path: "screen-display")
     /// The tempo both the beat show and the sequencer play at.
     var bpm = 120.0 { didSet { if sequenceStart != nil { playSequence() } } }
     /// The sequencer's rows, one per group of phones, sixteen steps each from bit 0.
@@ -122,7 +122,6 @@ final class EngineModel {
     }
 
     init() {
-        bringOver1x()
         do {
             engine = try Engine(dataDir: folder.path)
             refresh()
@@ -233,20 +232,6 @@ final class EngineModel {
         let played = next.heard != midi?.heard
         midi = next
         if played { refresh() }
-    }
-
-    /// This development build keeps a folder of its own, so the settings 1.x exports are copied
-    /// into it at each start; the engine reads them only the first time. `SD_1X` names another 1.x folder, for trying it out.
-    private func bringOver1x() {
-        let env = ProcessInfo.processInfo.environment
-        guard env["SD_DATA"] == nil || env["SD_1X"] != nil else { return }
-        let old = env["SD_1X"].map { URL(filePath: $0) } ?? URL.applicationSupportDirectory.appending(path: "screen-display")
-        let name = "settings-export.json"
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let source = old.appending(path: name), copy = folder.appending(path: name)
-        guard FileManager.default.fileExists(atPath: source.path) else { return }
-        try? FileManager.default.removeItem(at: copy)
-        try? FileManager.default.copyItem(at: source, to: copy)
     }
 
     private func readNotice() {

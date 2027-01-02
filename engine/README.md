@@ -1,10 +1,9 @@
-# Screen Display engine (2.0, in progress)
+# Screen Display engine
 
 The shared Rust engine for Screen Display 2.0: a show canvas made of layers, with a writing
 surface over a blank screen or a picture, Beam's join code as a layer, scenes, and both ways of
 running a show (Preview/Program, or one canvas with Live and Edit). Native apps (SwiftUI/AppKit on
-the Mac, WinUI 3 on Windows) will sit on top of it. The 1.x app at the repo root is untouched, and
-the Electron 2.0 drafts (PRs 7 to 12) are kept only as the spec.
+the Mac) sit on top of it.
 
 Plan: Mossy HQ, `Ideas/2026-12-30 Screen Display 2.0 native rebuild plan`.
 

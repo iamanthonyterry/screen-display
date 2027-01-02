@@ -16,6 +16,13 @@ for size in 16 32 128 256 512; do
   sips -z $((size * 2)) $((size * 2)) ../../build/icon.png --out "$icons/icon_${size}x$size@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
+# The terms (also shown in the About window) and the licenses of what is inside.
+res="$app/Contents/Resources"
+cp LICENSE.txt NOTICES.txt "$res/"
+textutil -convert rtf -output "$res/Credits.rtf" LICENSE.txt
+python3 third-party.py > "$res/Third-party licenses.txt"
+nditerms="/Library/NDI SDK for Apple/lib/macOS/libndi_licenses.txt"
+[ -f "$nditerms" ] && cp "$nditerms" "$res/"
 codesign -f -s - "$app"
 ndi="/Library/NDI SDK for Apple/lib/macOS/libndi.dylib"
 if [ -f "$ndi" ]; then
@@ -24,8 +31,8 @@ if [ -f "$ndi" ]; then
   codesign -f -s - "$app/Contents/Frameworks/libndi.dylib"
   codesign -f -s - "$app"
 fi
-# Syphon's framework: the one `pnpm run setup` fetches for 1.x (pinned there), or SYPHON_FRAMEWORK.
-syphon="${SYPHON_FRAMEWORK:-../../node_modules/node-syphon/dist/Frameworks/Syphon.framework}"
+# Syphon's framework: the one ./fetch-syphon.sh puts in Vendor/, or SYPHON_FRAMEWORK.
+syphon="${SYPHON_FRAMEWORK:-Vendor/Syphon.framework}"
 if [ -d "$syphon" ]; then
   mkdir -p "$app/Contents/Frameworks"
   rm -rf "$app/Contents/Frameworks/Syphon.framework"

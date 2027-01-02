@@ -444,11 +444,11 @@ fn bench(args: &[String]) -> Result<(), String> {
 /// picture of the scene on air while it asks for one.
 fn serve(args: &[String]) -> Result<(), String> {
     let (_, opts) = parse(args)?;
-    // This is a development tool, so it stays out of the folder the released app uses unless told.
+    // This is a development tool, so it stays out of the app's folder unless told.
     let dir = opts
         .get("data")
         .map(PathBuf::from)
-        .or_else(|| sd_store::default_dir().map(|d| d.with_file_name("screen-display-engine-dev")))
+        .or_else(|| sd_store::default_dir().map(|d| d.with_file_name("screen-display-cli")))
         .ok_or("give --data <folder>")?;
     let (mut settings, mut show) = sd_store::load(&dir).map_err(|e| e.to_string())?;
     let port: u16 = opts.get("port").map_or(Ok(settings.control_port), |p| p.parse().map_err(|_| "--port must be a number".to_string()))?;
