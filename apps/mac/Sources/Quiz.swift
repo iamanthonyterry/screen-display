@@ -54,6 +54,11 @@ struct Quiz: View {
 
     private var editor: some View {
         Form {
+            HStack {
+                Button("Import…") { if let imported = model.importQuiz() { questions = imported } }
+                Button("Export…") { model.exportQuiz(questions) }
+                    .disabled(questions.isEmpty)
+            }
             ForEach($questions) { $question in
                 let number = (questions.firstIndex { $0.id == question.id } ?? 0) + 1
                 Section("Question \(number)") {
