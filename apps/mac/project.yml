@@ -2,6 +2,11 @@ name: ScreenDisplay
 options:
   deploymentTarget:
     macOS: "15.0"
+packages:
+  # Updates. Pinned; release.sh signs its parts and makes the appcast with its tools.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: "2.9.4"
 targets:
   ScreenDisplay:
     type: application
@@ -12,16 +17,22 @@ targets:
       # The licence of the title font built into the engine has to travel with the app.
       - path: ../../engine/crates/sd-render/fonts/Fraunces-OFL.txt
         buildPhase: resources
+    dependencies:
+      - package: Sparkle
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: Screen Display
         CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "2"
+        CFBundleVersion: "3"
         CFBundleIconFile: AppIcon
         NSCameraUsageDescription: Screen Display shows your camera behind the drawing.
         NSLocalNetworkUsageDescription: Screen Display sends its picture to NDI receivers, and lets phones and iPads join, on your network.
         NSBonjourServices: [_ndi._tcp, _screendisplay._tcp]
+        SUFeedURL: https://github.com/iamanthonyterry/screen-display/releases/latest/download/appcast.xml
+        SUPublicEDKey: IdVQPAGOXjruuLtPzqy1ZTI6lbSyuAm/aXY5V4lx7ws=
+        SUEnableAutomaticChecks: true
+        SUAutomaticallyUpdate: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.screendisplay.app

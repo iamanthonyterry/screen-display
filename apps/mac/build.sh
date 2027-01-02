@@ -21,6 +21,7 @@ res="$app/Contents/Resources"
 cp LICENSE.txt NOTICES.txt "$res/"
 textutil -convert rtf -output "$res/Credits.rtf" LICENSE.txt
 python3 third-party.py > "$res/Third-party licenses.txt"
+cp -f build/SourcePackages/checkouts/Sparkle/LICENSE "$res/Sparkle-LICENSE.txt"
 nditerms="/Library/NDI SDK for Apple/lib/macOS/libndi_licenses.txt"
 [ -f "$nditerms" ] && cp "$nditerms" "$res/"
 codesign -f -s - "$app"

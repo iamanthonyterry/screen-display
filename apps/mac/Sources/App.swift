@@ -14,6 +14,9 @@ struct ScreenDisplayApp: App {
                 Button("Open Show…") { delegate.model.openShow() }.keyboardShortcut("o")
                 Button("Save Show As…") { delegate.model.saveShow() }.keyboardShortcut("s")
             }
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { delegate.updater.check() }
+            }
             CommandGroup(after: .appSettings) {
                 Button("Set Up Screen Display…") { delegate.model.showSetup = true }
             }
@@ -35,10 +38,12 @@ struct ScreenDisplayApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = EngineModel()
+    private(set) lazy var updater = Updater(model: model)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ProcessInfo.processInfo.environment["SD_PROOF"] == nil { model.restoreOutputs() }
         Proof.startIfAsked(model)
+        _ = updater
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
