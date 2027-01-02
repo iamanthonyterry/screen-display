@@ -1,7 +1,14 @@
+.DS_Store
+
+# engine and app
+engine/target/
+apps/mac/build/
+apps/mac/Generated/
+apps/mac/Info.plist
+apps/mac/*.xcodeproj/
+apps/mac/Vendor/
+
+# Left from 1.x on computers that built it
 node_modules/
 dist/
 beam/certs/
-.DS_Store
-
-# engine
-engine/target/

@@ -1,14 +1,14 @@
 # Canopy control
 
-Canopy (or any show controller) on the same Mac or another computer on the local network can read Screen Display's status, get events and a small preview picture, and send commands. It's off until someone turns on **Let Canopy control this app** on the home page.
+Canopy (or any show controller) on the same Mac or another computer on the local network can read Screen Display's status, get events and a small preview picture, and send commands. It's off until someone turns on Canopy control in the side panel.
 
-Code: `control-protocol.js` (checks and events, no sockets), `control-server.js` (the connection), and the "Canopy control" section of `main.js`. Canvas commands are run by the Canvas window (`canvas.js`, "Canopy control").
+Code: `engine/crates/sd-net/src/control.rs` (the connection) and `host.rs` (what each command does).
 
 ## Finding and pairing
 
 - Port 8791 by default, `ws://<computer>:8791/control`. `GET /info` answers `{ app, name, version, protocol }` without pairing.
-- On a Mac the app announces itself over Bonjour as `_screendisplay._tcp`, named "Screen Display on <computer name>", with TXT `protocol` and `version`. On Windows, or when Bonjour doesn't reach, type the address and port into Canopy: the home window's Canopy section shows this computer's network addresses and the port. Use 127.0.0.1 when Canopy runs on the same Mac.
-- The pairing key is 12 letters and digits shown as `ABCD-EFGH-JKMN` (no 0, O, 1 or I). Case, dashes and spaces don't matter. **New key** on the home page drops every connection.
+- On a Mac the app announces itself over Bonjour as `_screendisplay._tcp`, named "Screen Display on <computer name>", with TXT `protocol` and `version`. When Bonjour doesn't reach, type the address and port into Canopy: the side panel shows them. Use 127.0.0.1 when Canopy runs on the same Mac.
+- The pairing key is 12 letters and digits shown as `ABCD-EFGH-JKMN` (no 0, O, 1 or I). Case, dashes and spaces don't matter. **New key** drops every connection.
 - Browsers are refused: a connection that sends an `Origin` header is closed (4003), so a web page on the network can't drive the show.
 
 ## Messages
@@ -98,7 +98,7 @@ Added in 2.0 (1.x answers "Unknown command"):
 }
 ```
 
-`canvas` has only `open: false` while Canvas is closed. `output.wanted` is the output last asked for, from the home page or a controller; when `target` differs from it, the output was lost.
+`canvas` has only `open: false` while Canvas is closed. `output.wanted` is the output last asked for, from the app or a controller; when `target` differs from it, the output was lost.
 
 ## Events
 

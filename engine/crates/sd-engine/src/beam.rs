@@ -322,7 +322,7 @@ impl Beam {
             };
             let cfg = BeamConfig { ip, http_port: HTTP_PORT, https_port: HTTPS_PORT, cert, key, ca, domain, quiz: self.screen.clone() };
             let server = self.runtime.block_on(BeamServer::start(cfg)).map_err(|e| match e.kind() {
-                std::io::ErrorKind::AddrInUse => format!("Beam's {e}. Is Screen Display 1.x running?"),
+                std::io::ErrorKind::AddrInUse => format!("Beam's {e}. Is another copy of Screen Display running?"),
                 _ => e.to_string(),
             })?;
             Ok((server, url))

@@ -2,10 +2,10 @@ name: Engine
 
 on:
   pull_request:
-    paths: ['engine/**', 'remote.html', '.github/workflows/engine.yml']
+    paths: ['engine/**', 'beam/**', 'remote.html', '.github/workflows/engine.yml']
   push:
     branches: [main]
-    paths: ['engine/**', 'remote.html', '.github/workflows/engine.yml']
+    paths: ['engine/**', 'beam/**', 'remote.html', '.github/workflows/engine.yml']
 
 permissions:
   contents: read
@@ -28,6 +28,8 @@ jobs:
       - name: Software Vulkan for the picture tests, ALSA for MIDI
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libasound2-dev
+      - name: Phone page
+        run: node --test ../beam/join.test.mjs
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

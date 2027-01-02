@@ -91,7 +91,7 @@ impl Control {
                 *lock(&self.server) = Some(server);
                 error.clear();
             }
-            Err(e) => *error = format!("{e}. Is Screen Display 1.x running?"),
+            Err(e) => *error = format!("{e}. Is another copy of Screen Display running?"),
         }
     }
 

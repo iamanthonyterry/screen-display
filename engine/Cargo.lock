@@ -3020,7 +3020,7 @@ dependencies = [
 
 [[package]]
 name = "sd-cli"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "gethostname",
  "image",
@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "sd-core"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "sd-engine"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "gethostname",
  "getrandom 0.4.4",
@@ -3066,7 +3066,7 @@ dependencies = [
 
 [[package]]
 name = "sd-ffi"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "sd-core",
  "sd-engine",
@@ -3078,7 +3078,7 @@ dependencies = [
 
 [[package]]
 name = "sd-media"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "nokhwa",
  "sd-core",
@@ -3087,7 +3087,7 @@ dependencies = [
 
 [[package]]
 name = "sd-ndi"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "libloading 0.9.1",
  "sd-core",
@@ -3096,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "sd-net"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3116,7 +3116,7 @@ dependencies = [
 
 [[package]]
 name = "sd-render"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -3133,7 +3133,7 @@ dependencies = [
 
 [[package]]
 name = "sd-share"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "libloading 0.9.1",
  "objc2",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "sd-store"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "getrandom 0.4.4",
  "hex",

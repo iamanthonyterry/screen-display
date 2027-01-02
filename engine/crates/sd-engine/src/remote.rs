@@ -208,7 +208,7 @@ impl Remote {
                 live.error.clear();
             }
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                live.error = format!("Port {port} is in use. Is Screen Display 1.x running?");
+                live.error = format!("Port {port} is in use. Is another copy of Screen Display running?");
             }
             Err(e) => live.error = format!("The remote could not start: {e}"),
         }
