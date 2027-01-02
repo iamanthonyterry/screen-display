@@ -19,7 +19,9 @@ Unattended check (turns on camera, NDI and full screen, then quits):
 
     ./release.sh
 
-builds, signs, notarizes and zips the app. It needs the Developer ID certificate and a `notarytool` keychain profile (`SIGN_ID` and `NOTARY_PROFILE` name others), and uploads the app to Apple. Set the version in `project.yml` and `engine/Cargo.toml` first. Installed copies do not update themselves.
+builds, signs, notarizes and zips the app. It needs the Developer ID certificate and a `notarytool` keychain profile (`SIGN_ID` and `NOTARY_PROFILE` name others), and uploads the app to Apple. Set the version in `project.yml` and `engine/Cargo.toml` first, and raise `CFBundleVersion`: Sparkle compares that number.
+
+Installed copies update from the `appcast.xml` on the latest GitHub release, so every release needs both the zip and `appcast.xml`, on a tag named `v<version>`. The appcast is signed with the Sparkle key in this Mac's keychain, which Canopy's releases use too. An update downloads on its own and goes in when the app quits; nothing is checked on its own while an output or Beam is on.
 
 ## Phones without a certificate to install
 
